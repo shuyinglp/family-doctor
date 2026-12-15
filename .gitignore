@@ -20,3 +20,8 @@ Thumbs.db
 
 # 日志
 *.log
+
+# 本地健康数据（原始报告与 SQLite 数据库，禁止入库）
+data/
+*.sqlite3
+*.db

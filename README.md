@@ -4,7 +4,7 @@
 
 ## 项目状态
 
-产品需求文档已完成，详见 [docs/PRD.md](docs/PRD.md)（需求基线：[docs/requirements.md](docs/requirements.md)）。当前阶段：系统界面设计。
+需求、原型与详细设计已完成：[docs/PRD.md](docs/PRD.md)（产品需求）、[docs/design.md](docs/design.md)（系统详细设计）、[docs/requirements.md](docs/requirements.md)（需求基线）、`prototype/index.html`（九页原型）。当前阶段：准备开发 P0。
 
 ## 约定
 
