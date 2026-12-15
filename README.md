@@ -4,7 +4,7 @@
 
 ## 项目状态
 
-需求基线已完成，详见 [docs/requirements.md](docs/requirements.md)。功能代码待开发。
+产品需求文档已完成，详见 [docs/PRD.md](docs/PRD.md)（需求基线：[docs/requirements.md](docs/requirements.md)）。当前阶段：系统界面设计。
 
 ## 约定
 
