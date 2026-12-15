@@ -4,9 +4,10 @@
 
 ## 项目状态
 
-项目已初始化，具体功能代码待开发。
+需求基线已完成，详见 [docs/requirements.md](docs/requirements.md)。功能代码待开发。
 
 ## 约定
 
 - 项目根目录：`family-doctor/`
 - 所有开发内容均在此目录内进行
+- 本地私有部署，健康数据不离开本机；调用 DeepSeek 前需做去标识化处理
