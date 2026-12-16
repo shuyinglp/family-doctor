@@ -72,18 +72,17 @@ def _normalize(data: object) -> list[dict]:
     return result
 
 
-def extract_fields(text: str) -> list[dict]:
+def call_deepseek(system: str, user: str, temperature: float = 0.2) -> str:
     api_key = settings.deepseek_api_key
     if not api_key:
-        raise RuntimeError("DEEPSEEK_API_KEY 未配置，无法识别报告")
-
+        raise RuntimeError("DEEPSEEK_API_KEY 未配置，无法调用模型")
     payload = {
         "model": "deepseek-chat",
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": text[:16000]},
+            {"role": "system", "content": system},
+            {"role": "user", "content": user[:24000]},
         ],
-        "temperature": 0,
+        "temperature": temperature,
         "response_format": {"type": "json_object"},
     }
     with httpx.Client(timeout=180, trust_env=True) as client:
@@ -93,5 +92,9 @@ def extract_fields(text: str) -> list[dict]:
             json=payload,
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
+        return response.json()["choices"][0]["message"]["content"]
+
+
+def extract_fields(text: str) -> list[dict]:
+    content = call_deepseek(SYSTEM_PROMPT, text[:16000], temperature=0)
     return _normalize(_parse_json(content))

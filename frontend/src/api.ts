@@ -90,6 +90,83 @@ export interface ParseJob {
   retry_count: number
 }
 
+export interface Insight {
+  id: number
+  member_id: number
+  scope_start: string | null
+  scope_end: string | null
+  content: string
+  evidence_json: string
+  model: string
+  created_at: string
+  invalidated_at: string | null
+}
+
+export interface Evidence {
+  index: number
+  observation_id: number
+  report_id: number | null
+  member_id: number
+  label: string
+  item_name: string
+  date: string
+  value: string
+  unit: string
+  flag: string
+  ref_text: string
+}
+
+export interface SummaryContent {
+  summary: string
+  trends: { text: string; evidence: number[] }[]
+  attention: { text: string; evidence: number[] }[]
+  questions: string[]
+}
+
+export interface ChatMessage {
+  id: number
+  role: string
+  content: string
+  evidence_json: string
+  created_at: string
+}
+
+export interface VisitPlan {
+  member_name: string
+  visit_date: string
+  department: string
+  reports: { id: number; name: string; type: string; date: string | null }[]
+  changes: { item: string; value: string; unit: string; flag: string; date: string }[]
+  questions: string[]
+}
+
+export interface Reminder {
+  id: number
+  member_id: number
+  type: string
+  due_date: string
+  content: string
+  status: string
+}
+
+export interface GrowthPoint {
+  date: string
+  height: number | null
+  weight: number | null
+  head: number | null
+  height_percentile: number | null
+  weight_percentile: number | null
+  head_percentile: number | null
+  reference_note: string
+}
+
+export interface WearableReading {
+  date: string
+  item_code: string
+  value: number
+  unit: string
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init)
   if (!response.ok) {

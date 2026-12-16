@@ -2,17 +2,18 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from ..models import (
+    ChatMessage,
     ExtractedField,
     Insight,
     Member,
     Observation,
     ObservationEditLog,
     ParseJob,
-    ReferenceRange,
     Reminder,
     Report,
     TimelineEvent,
 )
+from .seed import seed_reference_ranges
 from .storage import remove_file
 
 
@@ -42,6 +43,7 @@ def purge_all(db: Session) -> None:
     for report in db.query(Report).all():
         remove_file(report.source_file)
     for model in (
+        ChatMessage,
         ExtractedField,
         ParseJob,
         ObservationEditLog,
@@ -51,7 +53,8 @@ def purge_all(db: Session) -> None:
         Reminder,
         Report,
         Member,
-        ReferenceRange,
     ):
         db.execute(delete(model))
+    # 参考区间是系统基础数据，不属于用户健康档案，清理后需恢复
+    seed_reference_ranges(db)
     db.commit()

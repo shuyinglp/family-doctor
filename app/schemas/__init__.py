@@ -174,3 +174,87 @@ class ParseJobOut(ORMModel):
     status: str
     error: str | None
     retry_count: int
+
+
+class InsightOut(ORMModel):
+    id: int
+    member_id: int
+    scope_start: date | None
+    scope_end: date | None
+    content: str
+    evidence_json: str
+    model: str
+    created_at: datetime
+    invalidated_at: datetime | None
+
+
+class InsightRequest(BaseModel):
+    member_ids: list[int] = Field(min_length=1)
+    start: date | None = None
+    end: date | None = None
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1)
+    member_ids: list[int] = Field(min_length=1)
+
+
+class ChatMessageOut(ORMModel):
+    id: int
+    role: str
+    content: str
+    evidence_json: str
+    created_at: datetime
+
+
+class VisitRequest(BaseModel):
+    member_id: int
+    visit_date: date | None = None
+    department: str = ""
+
+
+class ReminderCreate(BaseModel):
+    member_id: int
+    type: str
+    due_date: date
+    content: str = ""
+    status: str = "open"
+
+
+class ReminderUpdate(BaseModel):
+    type: str | None = None
+    due_date: date | None = None
+    content: str | None = None
+    status: str | None = None
+
+
+class ReminderOut(ORMModel):
+    id: int
+    member_id: int
+    type: str
+    due_date: date
+    content: str
+    status: str
+
+
+class GrowthPoint(BaseModel):
+    date: date
+    height: float | None = None
+    weight: float | None = None
+    head: float | None = None
+    height_percentile: float | None = None
+    weight_percentile: float | None = None
+    head_percentile: float | None = None
+    reference_note: str = ""
+
+
+class WearableReading(BaseModel):
+    date: date
+    item_code: str
+    value: float
+    unit: str = ""
+
+
+class WearableImport(BaseModel):
+    member_id: int
+    readings: list[WearableReading] = Field(min_length=1)

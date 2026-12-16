@@ -3,17 +3,25 @@ import type { FormEvent, ReactNode } from 'react'
 import {
   api,
   jsonInit,
+  type ChatMessage,
+  type Evidence,
   type ExtractedField,
+  type GrowthPoint,
+  type Insight,
   type Member,
   type Observation,
   type ParseJob,
+  type Reminder,
   type Report,
   type Stats,
+  type SummaryContent,
   type TimelineEvent,
   type TrendPoint,
+  type VisitPlan,
+  type WearableReading,
 } from './api'
 
-type Page = 'dashboard' | 'members' | 'reports' | 'proof' | 'observations' | 'timeline' | 'trends' | 'settings'
+type Page = 'dashboard' | 'members' | 'reports' | 'proof' | 'observations' | 'timeline' | 'trends' | 'insights' | 'visit' | 'reminders' | 'growth' | 'wearable' | 'settings'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -24,6 +32,12 @@ const ICONS: Record<string, ReactNode> = {
   chart: <><path d="M3 19h18" /><path d="m4 15 4.5-5 4 3.5L20 6" /></>,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2" /></>,
+  spark: <><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z" /><path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></>,
+  chat: <><path d="M4 5h16v10H9l-5 4z" /><path d="M8 9h8M8 12h5" /></>,
+  bag: <><path d="M5 8h14l-1 12H6z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></>,
+  bell: <><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4z" /><path d="M10 20h4" /></>,
+  growth: <><path d="M3 20h18" /><path d="m4 17 5-6 4 3 7-9" /><path d="M17 5h3v3" /></>,
+  watch: <><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M9 7V4h6v3M9 17v3h6v-3" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   upload: <><path d="M12 16V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4 16v3.5h16V16" /></>,
   download: <><path d="M12 4v11" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M4 19h16" /></>,
@@ -41,6 +55,11 @@ const NAV: { id: Page; label: string; icon: string; group: string }[] = [
   { id: 'observations', label: '指标记录', icon: 'activity', group: '档案' },
   { id: 'reports', label: '报告导入', icon: 'upload', group: '报告与分析' },
   { id: 'trends', label: '指标趋势', icon: 'chart', group: '报告与分析' },
+  { id: 'insights', label: 'AI 分析助手', icon: 'spark', group: '智能工具' },
+  { id: 'visit', label: '就诊准备', icon: 'bag', group: '智能工具' },
+  { id: 'reminders', label: '提醒随访', icon: 'bell', group: '智能工具' },
+  { id: 'growth', label: '儿童生长曲线', icon: 'growth', group: '智能工具' },
+  { id: 'wearable', label: '可穿戴导入', icon: 'watch', group: '智能工具' },
   { id: 'settings', label: '设置', icon: 'settings', group: '工具' },
 ]
 
@@ -67,6 +86,25 @@ export default function App() {
   const [proofFields, setProofFields] = useState<ExtractedField[]>([])
   const [proofJob, setProofJob] = useState<ParseJob | null>(null)
   const [checkedFields, setCheckedFields] = useState<number[]>([])
+  const [insights, setInsights] = useState<Insight[]>([])
+  const [summary, setSummary] = useState<Insight | null>(null)
+  const [summaryView, setSummaryView] = useState(false)
+  const [scopeStart, setScopeStart] = useState('')
+  const [scopeEnd, setScopeEnd] = useState('')
+  const [analysisAll, setAnalysisAll] = useState(false)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [chatInput, setChatInput] = useState('')
+  const [chatBusy, setChatBusy] = useState(false)
+  const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
+  const [visitDate, setVisitDate] = useState('')
+  const [department, setDepartment] = useState('')
+  const [visitChecked, setVisitChecked] = useState<number[]>([])
+  const [reminders, setReminders] = useState<Reminder[]>([])
+  const [reminderForm, setReminderForm] = useState({ type: '复查', due_date: '', content: '' })
+  const [growth, setGrowth] = useState<GrowthPoint[]>([])
+  const [wearableDraft, setWearableDraft] = useState<WearableReading[]>([])
+  const [wearableForm, setWearableForm] = useState({ date: new Date().toISOString().slice(0, 10), item_code: 'GLU', value: '', unit: '' })
+  const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -86,12 +124,24 @@ export default function App() {
       if (target === 'timeline' && selectedMember) {
         setEvents(await api<TimelineEvent[]>(`/timeline?member_id=${selectedMember}`))
       }
+      if (target === 'insights') {
+        if (selectedMember) setInsights(await api<Insight[]>(`/insights?member_id=${selectedMember}`))
+        setChatMessages(await api<ChatMessage[]>('/chat/messages'))
+      }
+      if (target === 'reminders') setReminders(await api<Reminder[]>('/reminders'))
+      if (target === 'growth' && selectedMember) setGrowth(await api<GrowthPoint[]>(`/growth?member_id=${selectedMember}`))
     } catch (e) {
       setError((e as Error).message)
     }
   }
 
   useEffect(() => { void load(page) }, [page, selectedMember])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   useEffect(() => {
     const proofId = Number(new URLSearchParams(window.location.search).get('proof'))
@@ -226,6 +276,119 @@ export default function App() {
       setNotice('全部数据已删除')
       await load()
     } catch (err) { setError((err as Error).message) }
+  }
+
+  const analysisMemberIds = () => analysisAll ? members.map((m) => m.id) : (selectedMember ? [selectedMember] : [])
+
+  async function generateInsight() {
+    const ids = analysisMemberIds()
+    if (!ids.length) { setError('请先选择分析对象'); return }
+    setBusy('summary')
+    try {
+      const body: { member_ids: number[]; start?: string; end?: string } = { member_ids: ids }
+      if (scopeStart) body.start = scopeStart
+      if (scopeEnd) body.end = scopeEnd
+      const created = await api<Insight>('/insights', jsonInit('POST', body))
+      setSummary(created)
+      setSummaryView(true)
+      setInsights(await api<Insight[]>(`/insights?member_id=${ids[0]}`))
+      setNotice(created.model === 'local-fallback' ? '已生成摘要（本地规则，未调用模型）' : '已生成摘要')
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
+  function contentOf(insight: Insight | null): SummaryContent {
+    if (!insight) return { summary: '', trends: [], attention: [], questions: [] }
+    try { return JSON.parse(insight.content) as SummaryContent }
+    catch { return { summary: insight.content, trends: [], attention: [], questions: [] } }
+  }
+
+  function evidenceOf(insight: Insight | null): Evidence[] {
+    if (!insight) return []
+    try { return JSON.parse(insight.evidence_json) as Evidence[] }
+    catch { return [] }
+  }
+
+  async function sendChat(e: FormEvent) {
+    e.preventDefault()
+    const ids = analysisMemberIds()
+    if (!chatInput.trim() || !ids.length) { setError('请输入问题并选择分析对象'); return }
+    const question = chatInput
+    setChatInput('')
+    setChatBusy(true)
+    setError('')
+    try {
+      await api('/chat', jsonInit('POST', { question, member_ids: ids }))
+      setChatMessages(await api<ChatMessage[]>('/chat/messages'))
+    } catch (err) { setError((err as Error).message); setChatInput(question) }
+    finally { setChatBusy(false) }
+  }
+
+  async function prepareVisit() {
+    if (!selectedMember) { setError('请先选择成员'); return }
+    setBusy('visit')
+    try {
+      const body: { member_id: number; department?: string; visit_date?: string } = { member_id: selectedMember }
+      if (department) body.department = department
+      if (visitDate) body.visit_date = visitDate
+      const plan = await api<VisitPlan>('/visit/prepare', jsonInit('POST', body))
+      setVisitPlan(plan)
+      setVisitChecked(plan.reports.map((r) => r.id))
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
+  async function addReminder(e: FormEvent) {
+    e.preventDefault()
+    if (!selectedMember || !reminderForm.due_date) { setError('请选择成员与到期日期'); return }
+    try {
+      await api('/reminders', jsonInit('POST', { ...reminderForm, member_id: selectedMember }))
+      setReminderForm({ type: '复查', due_date: '', content: '' })
+      setReminders(await api<Reminder[]>('/reminders'))
+      setNotice('提醒已添加')
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  async function autoReminders() {
+    if (!selectedMember) { setError('请先选择成员'); return }
+    try {
+      const created = await api<Reminder[]>(`/reminders/auto?member_id=${selectedMember}`, { method: 'POST' })
+      setReminders(await api<Reminder[]>('/reminders'))
+      setNotice(created.length ? `已根据异常指标生成 ${created.length} 条复查提醒` : '没有需要新增的复查提醒')
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  async function updateReminder(reminder: Reminder, patch: Partial<Reminder>) {
+    try {
+      await api(`/reminders/${reminder.id}`, jsonInit('PATCH', patch))
+      setReminders(await api<Reminder[]>('/reminders'))
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  async function deleteReminder(reminder: Reminder) {
+    try {
+      await api(`/reminders/${reminder.id}`, { method: 'DELETE' })
+      setReminders(await api<Reminder[]>('/reminders'))
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  function addWearableReading() {
+    const value = Number(wearableForm.value)
+    if (!wearableForm.value || Number.isNaN(value)) { setError('请输入有效数值'); return }
+    setError('')
+    setWearableDraft((rows) => [...rows, { date: wearableForm.date, item_code: wearableForm.item_code, value, unit: wearableForm.unit }])
+    setWearableForm({ ...wearableForm, value: '' })
+  }
+
+  async function importWearable() {
+    if (!selectedMember || !wearableDraft.length) { setError('请选择成员并添加至少一条读数'); return }
+    setBusy('wearable')
+    try {
+      const ids = await api<number[]>('/wearable/import', jsonInit('POST', { member_id: selectedMember, readings: wearableDraft }))
+      setWearableDraft([])
+      setNotice(`已导入 ${ids.length} 条读数，可在指标记录中查看`)
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
   }
 
   function renderDashboard() {
@@ -424,6 +587,187 @@ export default function App() {
     </div>
   }
 
+  function evMark(evid: Evidence[], n: number, key: string) {
+    const e = evid.find((x) => x.index === n)
+    return <abbr key={key} className="ev" title={e ? `${e.label} · ${e.item_name} ${e.value}${e.unit}（${e.date}）${e.flag === 'high' ? '偏高' : e.flag === 'low' ? '偏低' : ''}` : '来源不可用'}>#{n}</abbr>
+  }
+
+  function renderInsights() {
+    const content = contentOf(summary)
+    const evid = evidenceOf(summary)
+    const showList = (items: { text: string; evidence: number[] }[]) => items.map((item, i) => <li key={i}>
+      <span>{item.text}</span>
+      <span className="ev-list">{(item.evidence ?? []).map((n) => evMark(evid, n, `e${i}-${n}`))}</span>
+    </li>)
+    return <div className="two-col">
+      <div className="stack">
+        <div className="card">
+          <div className="card-head"><h2>生成健康摘要</h2><div className="spacer" /><span className="muted">调用前已去标识化</span></div>
+          <div className="form-row">
+            <label>分析对象<select value={analysisAll ? 'all' : selectedMember} onChange={(e) => { if (e.target.value === 'all') setAnalysisAll(true); else { setAnalysisAll(false); setSelectedMember(Number(e.target.value)) } }}>
+              <option value="all">全家成员（{members.length} 人）</option>
+              {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select></label>
+            <label>起始日期<input type="date" value={scopeStart} onChange={(e) => setScopeStart(e.target.value)} /></label>
+            <label>结束日期<input type="date" value={scopeEnd} onChange={(e) => setScopeEnd(e.target.value)} /></label>
+            <button className="btn accent" onClick={generateInsight} disabled={busy === 'summary'}>{busy === 'summary' ? '生成中…' : <><Icon name="spark" />生成摘要</>}</button>
+          </div>
+          {summary && <div className="summary-card">
+            <div className="summary-title">健康摘要 <span className="tag">{summary.model === 'local-fallback' ? '本地规则' : summary.model}</span></div>
+            <p className="summary-lead">{content.summary}</p>
+            {content.trends.length > 0 && <><h3>趋势变化</h3><ul className="ev-ul">{showList(content.trends)}</ul></>}
+            {content.attention.length > 0 && <><h3>需关注项</h3><ul className="ev-ul">{showList(content.attention)}</ul></>}
+            {content.questions.length > 0 && <><h3>建议咨询医生</h3><ul>{content.questions.map((q, i) => <li key={i}>{q}</li>)}</ul></>}
+            <div className="muted" style={{ fontSize: 12, marginTop: 12 }}>每条结论后的 #编号 可悬停查看来源指标；点击来源可到指标记录核对。</div>
+          </div>}
+          {insights.length > 0 && <div style={{ marginTop: 16 }}>
+            <h3>历史摘要</h3>
+            {insights.map((ins) => <button key={ins.id} className={`insight-row ${summary?.id === ins.id ? 'active' : ''}`} onClick={() => { setSummary(ins); setSummaryView(true) }}>
+              <span className="num muted">{ins.created_at.slice(0, 16)}</span><span>{contentOf(ins).summary.slice(0, 48)}…</span><span className="tag">{ins.model === 'local-fallback' ? '本地' : 'AI'}</span>
+            </button>)}
+          </div>}
+        </div>
+      </div>
+      <div className="card chat-card">
+        <div className="card-head"><h2>健康问答</h2><div className="spacer" /><span className="muted">{analysisAll ? '全家' : selectedMember ? memberName(selectedMember) : '未选择'}</span></div>
+        <div className="chat-log">
+          {chatMessages.length === 0 && <p className="muted">试着问：“近一年血糖有什么变化？” 回答会标注来源，不提供诊断。</p>}
+          {chatMessages.map((msg) => {
+            const evid = (() => { try { return JSON.parse(msg.evidence_json) as Evidence[] } catch { return [] } })()
+            const parts = msg.content.split(/(\[\d+\]|#\d+)/g)
+            return <div key={msg.id} className={`bubble ${msg.role}`}>
+              <div className="bubble-role">{msg.role === 'user' ? '你' : '助手'}</div>
+              <div>{parts.map((part, i) => {
+                const m = part.match(/\[(\d+)\]|#(\d+)/)
+                return m ? evMark(evid, Number(m[1] ?? m[2]), `${msg.id}-${i}`) : <span key={i}>{part}</span>
+              })}</div>
+            </div>
+          })}
+          {chatBusy && <div className="bubble assistant"><div className="bubble-role">助手</div><div className="muted">正在整理带来源的回答…</div></div>}
+        </div>
+        <form className="chat-form" onSubmit={sendChat}>
+          <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="输入问题，回车发送" aria-label="问答输入" />
+          <button className="btn accent" type="submit" disabled={chatBusy}>发送</button>
+        </form>
+        <div className="disclaimer" style={{ marginTop: 12 }}>仅整理档案内已有数据，不构成医疗诊断；调用模型前姓名、医院等信息已剥离。</div>
+      </div>
+    </div>
+  }
+
+  function renderVisit() {
+    return <div className="two-col">
+      <div className="stack">
+        <div className="card">
+          <div className="card-head"><h2>生成就诊清单</h2></div>
+          <div className="form-row">
+            <label>就诊成员<select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+            <label>就诊日期<input type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} /></label>
+            <label>科室<input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="如：内分泌科" /></label>
+            <button className="btn accent" onClick={prepareVisit} disabled={busy === 'visit'}>{busy === 'visit' ? '生成中…' : '生成清单'}</button>
+          </div>
+        </div>
+        {visitPlan && <div className="card">
+          <div className="card-head"><h2>{visitPlan.member_name} · 就诊准备</h2><div className="spacer" /><button className="btn sm" onClick={() => window.print()}><Icon name="download" />打印 / 导出</button></div>
+          <div className="meta-row"><span>日期 <b className="num">{visitPlan.visit_date}</b></span><span>科室 <b>{visitPlan.department || '未填写'}</b></span></div>
+          <h3>需携带报告</h3>
+          {visitPlan.reports.length ? visitPlan.reports.map((r) => <label key={r.id} className="check-row"><input type="checkbox" checked={visitChecked.includes(r.id)} onChange={(e) => setVisitChecked((ids) => e.target.checked ? [...ids, r.id] : ids.filter((id) => id !== r.id))} /> {r.name} <span className="muted">· {r.type} · {r.date || '日期未知'}</span></label>) : <p className="muted">该成员暂无归档报告</p>}
+          <h3>建议向医生提出的问题</h3>
+          {visitPlan.questions.map((q, i) => <div key={i} className="edit-row"><span className="num muted">{i + 1}</span><input value={q} onChange={(e) => setVisitPlan({ ...visitPlan, questions: visitPlan.questions.map((x, j) => j === i ? e.target.value : x) })} /></div>)}
+          <h3>近期指标变化</h3>
+          {visitPlan.changes.length ? <table><thead><tr><th>项目</th><th>结果</th><th>标记</th><th>日期</th></tr></thead><tbody>{visitPlan.changes.map((c, i) => <tr key={i}><td>{c.item}</td><td className="num">{c.value} {c.unit}</td><td><span className={`tag ${c.flag}`}>{c.flag === 'high' ? '偏高' : c.flag === 'low' ? '偏低' : c.flag}</span></td><td className="num muted">{c.date}</td></tr>)}</tbody></table> : <p className="muted">暂无偏高或偏低的指标</p>}
+        </div>}
+      </div>
+      <div className="disclaimer">清单仅基于档案内真实数据生成，问题可编辑。请结合医生面诊判断，不构成诊断或治疗建议。</div>
+    </div>
+  }
+
+  function renderReminders() {
+    const visible = reminders.filter((r) => !selectedMember || r.member_id === selectedMember)
+    return <div className="two-col">
+      <div className="stack">
+        <div className="card">
+          <div className="card-head"><h2>新增提醒</h2><div className="spacer" /><select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+          <form className="form-row" onSubmit={addReminder}>
+            <label>类型<select value={reminderForm.type} onChange={(e) => setReminderForm({ ...reminderForm, type: e.target.value })}><option>复查</option><option>体检</option><option>用药</option><option>疫苗</option><option>其他</option></select></label>
+            <label>到期日期<input type="date" value={reminderForm.due_date} onChange={(e) => setReminderForm({ ...reminderForm, due_date: e.target.value })} required /></label>
+            <label>内容<input value={reminderForm.content} onChange={(e) => setReminderForm({ ...reminderForm, content: e.target.value })} placeholder="如：复查空腹血糖" /></label>
+            <button className="btn accent" type="submit"><Icon name="plus" />添加</button>
+          </form>
+          <button className="btn sm" onClick={autoReminders}>根据异常指标生成复查提醒</button>
+        </div>
+        <div className="card">
+          <div className="card-head"><h2>提醒列表</h2><div className="spacer" /><span className="muted">{visible.length} 条</span></div>
+          <table><thead><tr><th>成员</th><th>类型</th><th>到期</th><th>内容</th><th>状态</th><th className="r">操作</th></tr></thead><tbody>{visible.map((r) => <tr key={r.id} className={r.status === 'done' ? 'done-row' : ''}>
+            <td>{memberName(r.member_id)}</td><td>{r.type}</td><td className="num">{r.due_date}</td><td>{r.content || '—'}</td>
+            <td><span className={`tag ${r.status === 'done' ? 'accent' : ''}`}>{r.status === 'done' ? '已完成' : '待办'}</span></td>
+            <td className="r"><button className="btn sm" onClick={() => updateReminder(r, { status: r.status === 'done' ? 'open' : 'done' })}>{r.status === 'done' ? '重启' : '完成'}</button> <button className="btn sm danger" onClick={() => deleteReminder(r)}>删除</button></td>
+          </tr>)}</tbody></table>
+          {visible.length === 0 && <p className="muted">暂无提醒</p>}
+        </div>
+      </div>
+      <div className="disclaimer">复查提醒按异常指标日期 +90 天自动生成，到期前请留意。本站提醒不会主动推送消息。</div>
+    </div>
+  }
+
+  function sparkline(values: (number | null)[], color: string) {
+    const pts = values.map((v, i) => ({ v, i })).filter((p): p is { v: number; i: number } => p.v !== null)
+    if (!pts.length) return <p className="muted">暂无数据</p>
+    const min = Math.min(...pts.map((p) => p.v)), max = Math.max(...pts.map((p) => p.v)), span = max - min || 1
+    const coords = pts.map((p) => `${20 + p.i * (560 / Math.max(pts.length - 1, 1))},${110 - ((p.v - min) / span) * 90}`).join(' ')
+    return <svg className="chart" viewBox="0 0 600 130" role="img" aria-label="百分位趋势">
+      <line x1="20" y1="110" x2="580" y2="110" stroke="rgba(31,27,22,.12)" />
+      <line x1="20" y1="65" x2="580" y2="65" stroke="rgba(47,107,90,.18)" strokeDasharray="4 4" />
+      <polyline points={coords} fill="none" stroke={color} strokeWidth="2" />
+      {pts.map((p) => <circle key={p.i} cx={20 + p.i * (560 / Math.max(pts.length - 1, 1))} cy={110 - ((p.v - min) / span) * 90} r="3.5" fill={color} />)}
+    </svg>
+  }
+
+  function renderGrowth() {
+    const child = members.find((m) => m.id === selectedMember)
+    const isChild = child?.birth_date ? ageMonths(child.birth_date) < 144 : false
+    return <div className="two-col">
+      <div className="stack">
+        <div className="card">
+          <div className="card-head"><h2>生长曲线</h2><div className="spacer" /><select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+          {!child?.birth_date && <p className="muted">该成员未填写出生日期，无法计算月龄与百分位。</p>}
+          {child?.birth_date && !isChild && <p className="secondary">该成员已超过 12 岁，本页仅提供儿童生长观察，成人请参考常规体检。</p>}
+          {child?.birth_date && isChild && <>
+            <div className="meta-row"><span>月龄 <b className="num">{ageMonths(child.birth_date)}</b></span><span>性别 <b>{child.gender === 'female' ? '女' : child.gender === 'male' ? '男' : '未填写'}</b></span></div>
+            <h3>身高百分位</h3>{sparkline(growth.map((g) => g.height_percentile), 'var(--accent)')}
+            <h3>体重百分位</h3>{sparkline(growth.map((g) => g.weight_percentile), '#a2600f')}
+            <h3>头围百分位</h3>{sparkline(growth.map((g) => g.head_percentile), '#6b5ca5')}
+            <table style={{ marginTop: 16 }}><thead><tr><th>日期</th><th>身高</th><th>体重</th><th>头围</th></tr></thead><tbody>{growth.map((g, i) => <tr key={i}><td className="num">{g.date}</td><td className="num">{g.height ?? '—'} <span className="muted">{g.height_percentile !== null ? `P${g.height_percentile}` : ''}</span></td><td className="num">{g.weight ?? '—'} <span className="muted">{g.weight_percentile !== null ? `P${g.weight_percentile}` : ''}</span></td><td className="num">{g.head ?? '—'} <span className="muted">{g.head_percentile !== null ? `P${g.head_percentile}` : ''}</span></td></tr>)}</tbody></table>
+            {growth.length === 0 && <p className="muted">暂无生长数据，可在指标记录中录入身高（HEIGHT）、体重（WEIGHT）、头围（HEAD_CIRC）。</p>}
+          </>}
+        </div>
+      </div>
+      <div className="disclaimer">百分位参考数据为近似值，仅用于家庭内部趋势观察，不作为医学诊断依据。儿童指标一律使用儿科区间，不套用成人阈值。</div>
+    </div>
+  }
+
+  function renderWearable() {
+    return <div className="two-col">
+      <div className="stack">
+        <div className="card">
+          <div className="card-head"><h2>添加读数</h2><div className="spacer" /><select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+          <div className="form-row">
+            <label>日期<input type="date" value={wearableForm.date} onChange={(e) => setWearableForm({ ...wearableForm, date: e.target.value })} /></label>
+            <label>项目<select value={wearableForm.item_code} onChange={(e) => setWearableForm({ ...wearableForm, item_code: e.target.value })}><option value="GLU">空腹血糖 GLU</option><option value="BP_SYS">收缩压</option><option value="BP_DIA">舒张压</option><option value="HR">心率</option><option value="WEIGHT">体重</option><option value="HEIGHT">身高</option><option value="HEAD_CIRC">头围</option></select></label>
+            <label>数值<input value={wearableForm.value} onChange={(e) => setWearableForm({ ...wearableForm, value: e.target.value })} inputMode="decimal" /></label>
+            <label>单位<input value={wearableForm.unit} onChange={(e) => setWearableForm({ ...wearableForm, unit: e.target.value })} placeholder="mmol/L" /></label>
+            <button className="btn" onClick={addWearableReading}><Icon name="plus" />加入队列</button>
+          </div>
+          {wearableDraft.length > 0 && <>
+            <table><thead><tr><th>日期</th><th>项目</th><th>数值</th><th>单位</th><th className="r">操作</th></tr></thead><tbody>{wearableDraft.map((r, i) => <tr key={i}><td className="num">{r.date}</td><td>{r.item_code}</td><td className="num">{r.value}</td><td>{r.unit || '—'}</td><td className="r"><button className="btn sm danger" onClick={() => setWearableDraft((rows) => rows.filter((_, j) => j !== i))}>移除</button></td></tr>)}</tbody></table>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}><button className="btn accent" onClick={importWearable} disabled={busy === 'wearable'}>{busy === 'wearable' ? '导入中…' : `导入 ${wearableDraft.length} 条`}</button></div>
+          </>}
+          {wearableDraft.length === 0 && <p className="muted">添加读数后可一次性导入，导入后成为正式指标。</p>}
+        </div>
+      </div>
+      <div className="disclaimer">导入时按项目、月龄与性别匹配参考区间；12 岁以下仅使用儿科区间，若无对应儿科区间则不套用成人阈值，判定标记为“无法判定”。</div>
+    </div>
+  }
+
   function renderSettings() {
     return <div className="two-col">
       <div className="stack">
@@ -450,24 +794,29 @@ export default function App() {
     observations: ['指标记录', '录入与修订家庭成员的健康指标'],
     timeline: ['健康时间线', '按时间查看检查与就诊事件'],
     trends: ['指标趋势', '同一指标的历次结果变化'],
+    insights: ['AI 分析助手', '带来源的健康摘要与自然语言问答'],
+    visit: ['就诊准备', '生成需携带报告与建议问题清单'],
+    reminders: ['提醒随访', '复查与随访到期提醒'],
+    growth: ['儿童生长曲线', '身高、体重、头围的月龄百分位观察'],
+    wearable: ['可穿戴导入', '批量导入设备读数并按儿科规则判定'],
     settings: ['设置', '数据导出与清理'],
   }
 
   return <div className="app">
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">家庭健康档案</div><div className="brand-sub">本机私有部署</div></div></div>
-      {['档案', '报告与分析', '工具'].map((group) => <div key={group}>
+      {['档案', '报告与分析', '智能工具', '工具'].map((group) => <div key={group}>
         <div className="nav-label">{group}</div>
         <nav className="nav-group">{NAV.filter((n) => n.group === group).map((n) => <button key={n.id} className={`nav-item ${page === n.id ? 'active' : ''}`} onClick={() => setPage(n.id)}><Icon name={n.icon} />{n.label}</button>)}</nav>
       </div>)}
       <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
     <div className="main">
-      <header className="topbar"><strong>家庭医生 Agent</strong><span className="spacer" /><span className="muted">P1 本地版本</span></header>
+      <header className="topbar"><strong>家庭医生 Agent</strong><span className="spacer" /><span className="muted">本地版本</span></header>
       <main className="page">
         <div className="page-head"><div><h1>{titles[page][0]}</h1><p className="secondary">{titles[page][1]}</p></div></div>
         {error && <div className="error">{error}</div>}
-        {notice && <div className="disclaimer" style={{ marginBottom: 16 }} onAnimationEnd={() => setNotice('')}>{notice}</div>}
+        {notice && <div className="disclaimer" style={{ marginBottom: 16 }}>{notice}</div>}
         {page === 'dashboard' && renderDashboard()}
         {page === 'members' && renderMembers()}
         {page === 'reports' && renderReports()}
@@ -475,15 +824,24 @@ export default function App() {
         {page === 'observations' && renderObservations()}
         {page === 'timeline' && renderTimeline()}
         {page === 'trends' && renderTrends()}
+        {page === 'insights' && renderInsights()}
+        {page === 'visit' && renderVisit()}
+        {page === 'reminders' && renderReminders()}
+        {page === 'growth' && renderGrowth()}
+        {page === 'wearable' && renderWearable()}
         {page === 'settings' && renderSettings()}
       </main>
     </div>
   </div>
 }
 
-function ageText(birth: string) {
+function ageMonths(birth: string) {
   const b = new Date(birth)
   const now = new Date()
-  const months = (now.getFullYear() - b.getFullYear()) * 12 + now.getMonth() - b.getMonth()
+  return (now.getFullYear() - b.getFullYear()) * 12 + now.getMonth() - b.getMonth()
+}
+
+function ageText(birth: string) {
+  const months = ageMonths(birth)
   return months < 24 ? `${months} 个月` : `${Math.floor(months / 12)} 岁`
 }

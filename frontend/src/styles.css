@@ -105,4 +105,34 @@ tr.needs-confirm td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
 .tl-item{position:relative;margin-bottom:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
 .tl-item:before{content:"";position:absolute;left:-23px;top:22px;width:9px;height:9px;border-radius:50%;background:var(--card);border:1.5px solid var(--accent)}
 
+/* P2/P3: 摘要、问答、就诊准备、提醒、生长曲线、可穿戴 */
+.summary-card{border-left:3px solid var(--accent);padding:4px 0 4px 16px}
+.summary-title{font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px}
+.summary-lead{color:var(--text-2);margin:8px 0 12px}
+.summary-card h3{font-size:13px;font-weight:500;color:var(--muted);margin:16px 0 6px}
+.ev{font-family:var(--mono);font-size:11px;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:1px 5px;cursor:help;text-decoration:none;border-bottom:1px dotted var(--accent)}
+.ev-list,.ev-ul .ev-list{display:inline-flex;gap:4px;margin-left:8px}
+.ev-ul{list-style:none;padding:0;margin:0}
+.ev-ul li{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
+.ev-ul li:last-child{border-bottom:0}
+.insight-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:6px;font-size:13px}
+.insight-row:hover{background:var(--raised)}
+.insight-row.active{border-color:var(--accent);background:var(--accent-soft)}
+.insight-row .tag{margin-left:auto}
+.chat-card{display:flex;flex-direction:column;min-height:520px}
+.chat-log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;max-height:560px;padding-right:4px}
+.bubble{border-radius:10px;padding:10px 14px;max-width:92%;font-size:13px;line-height:1.7}
+.bubble.user{align-self:flex-end;background:var(--accent-soft);color:var(--text)}
+.bubble.assistant{align-self:flex-start;background:var(--raised)}
+.bubble-role{font-size:11px;color:var(--muted);margin-bottom:4px}
+.chat-form{display:flex;gap:8px;margin-top:12px}
+.chat-form input{flex:1}
+.meta-row{display:flex;gap:24px;flex-wrap:wrap;font-size:13px;color:var(--text-2);margin-bottom:16px}
+.check-row{display:flex;flex-direction:row;align-items:center;gap:8px;padding:8px 0;font-size:13px;border-bottom:1px solid var(--line)}
+.check-row input{height:auto}
+.edit-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.edit-row input{flex:1}
+.done-row{opacity:.6}
+h3{font-size:13px;font-weight:500;color:var(--muted);margin:20px 0 8px}
+@media print{.sidebar,.topbar,.page-head,.btn,.disclaimer,.chat-card{display:none!important}.page{padding:0}.two-col{display:block}.card{border:0;padding:0}}
 @media(max-width:1100px){.stat-row{grid-template-columns:repeat(2,1fr)}.grid-members{grid-template-columns:repeat(2,1fr)}.two-col{grid-template-columns:1fr}}

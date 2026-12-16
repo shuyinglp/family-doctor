@@ -1,5 +1,6 @@
 from .entities import (  # noqa: F401
     Base,
+    ChatMessage,
     ExtractedField,
     Insight,
     Member,
@@ -14,6 +15,7 @@ from .entities import (  # noqa: F401
 
 __all__ = [
     "Base",
+    "ChatMessage",
     "Member",
     "Report",
     "ParseJob",

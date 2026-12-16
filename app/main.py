@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api import data, members, observations, reports, timeline, trends
+from .api import chat, data, growth, insights, members, observations, reminders, reports, timeline, trends, visit, wearable
 from .config import BASE_DIR, settings
 from .db import SessionLocal, init_db
 from .services.seed import seed_reference_ranges
@@ -37,6 +37,12 @@ app.include_router(observations.router, prefix="/api")
 app.include_router(timeline.router, prefix="/api")
 app.include_router(trends.router, prefix="/api")
 app.include_router(data.router, prefix="/api")
+app.include_router(insights.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")
+app.include_router(visit.router, prefix="/api")
+app.include_router(reminders.router, prefix="/api")
+app.include_router(growth.router, prefix="/api")
+app.include_router(wearable.router, prefix="/api")
 
 
 @app.get("/api/health")
