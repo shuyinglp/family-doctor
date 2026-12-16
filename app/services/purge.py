@@ -11,7 +11,8 @@ from ..models import (
     ParseJob,
     Reminder,
     Report,
-    TimelineEvent,
+    TimelineEvent,  # deprecated：旧表备份清理保留兼容
+    TimelineNode,
 )
 from .seed import seed_reference_ranges
 from .storage import remove_file
@@ -27,6 +28,8 @@ def purge_member(db: Session, member_id: int) -> None:
     if observation_ids:
         db.execute(delete(ObservationEditLog).where(ObservationEditLog.observation_id.in_(observation_ids)))
     db.execute(delete(Observation).where(Observation.member_id == member_id))
+    # 先删新节点：段删除后其下节点经 FK SET NULL 回零散（整体删除无孤儿）
+    db.execute(delete(TimelineNode).where(TimelineNode.member_id == member_id))
     db.execute(delete(TimelineEvent).where(TimelineEvent.member_id == member_id))
     db.execute(delete(Insight).where(Insight.member_id == member_id))
     db.execute(delete(Reminder).where(Reminder.member_id == member_id))
@@ -48,7 +51,8 @@ def purge_all(db: Session) -> None:
         ParseJob,
         ObservationEditLog,
         Observation,
-        TimelineEvent,
+        TimelineNode,
+        TimelineEvent,  # deprecated：兼容旧表残留数据
         Insight,
         Reminder,
         Report,

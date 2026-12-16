@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ORMModel(BaseModel):
@@ -116,6 +116,8 @@ class ObservationOut(ORMModel):
 
 
 class TimelineEventOut(ORMModel):
+    """v1 单点事件 DTO，保留兼容；新接口一律用 TimelineNodeOut。"""
+
     id: int
     member_id: int
     event_type: str
@@ -123,6 +125,217 @@ class TimelineEventOut(ORMModel):
     title: str
     summary: str
     report_id: int | None
+
+
+# ---------------------------------------------------------------------------
+# 健康时间线 v2 DTO（字段与 design-v2.md §5 一一对应）
+# 枚举与形态交叉校验在 model_validator 中完成，违规由 FastAPI 返回 422。
+# ---------------------------------------------------------------------------
+
+_NODE_KINDS = ("point", "episode")
+_EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery")
+_EPISODE_TYPES = ("hospitalization", "illness", "rehab", "other")
+_END_STATUSES = ("ongoing", "ended_unknown", "ended_dated")
+_PRECISIONS = ("day", "month", "year")
+_SOURCES = ("auto", "manual")
+
+_POINT_ONLY = ("event_date", "date_precision", "event_type", "parent_episode_id")
+_EPISODE_ONLY = (
+    "start_date", "end_date", "start_precision", "end_precision", "end_status", "episode_type",
+)
+
+
+def _check_precision(field: str, value: str | None) -> None:
+    if value is not None and value not in _PRECISIONS:
+        raise ValueError(f"{field}: 必须是 {list(_PRECISIONS)} 之一")
+
+
+def _check_end_status(status: str | None, end_date: date | None, *, date_supplied: bool) -> None:
+    """end_status 三态与 end_date 的合法组合。"""
+    if status is None:
+        return
+    if status not in _END_STATUSES:
+        raise ValueError(f"end_status: 必须是 {list(_END_STATUSES)} 之一")
+    if status == "ended_dated":
+        if end_date is None and date_supplied:
+            raise ValueError("end_date: end_status=ended_dated 时必填")
+    elif end_date is not None:
+        raise ValueError(f"end_date: end_status={status} 时必须为空")
+
+
+class ReportBriefOut(ORMModel):
+    """报告摘要：节点内联返回，避免前端为拿报告元信息二次请求。"""
+
+    id: int
+    report_type: str
+    original_name: str
+    report_date: date | None
+    hospital: str
+    page_count: int
+    node_id: int
+    abnormal_count: int
+    file_url: str
+    # 段内报告清单专用：报告节点自身的日期与精度（供段时间轴渲染）
+    node_event_date: date | None = None
+    node_date_precision: str | None = None
+
+
+class TimelineNodeOut(ORMModel):
+    """统一节点输出：point 专有字段与 episode 专有字段按 node_kind 二选一有值。"""
+
+    # 通用字段
+    id: int
+    node_kind: str
+    member_id: int
+    title: str
+    summary: str
+    source: str
+    created_at: datetime
+    # point 专有（episode 为 None）
+    event_date: date | None = None
+    date_precision: str | None = None
+    event_type: str | None = None
+    report_id: int | None = None
+    parent_episode_id: int | None = None
+    # point 报告节点：报告摘要与指标数（去重）
+    report: ReportBriefOut | None = None
+    observation_count: int = 0
+    abnormal_count: int = 0
+    # episode 专有（point 为 None）
+    start_date: date | None = None
+    end_date: date | None = None
+    start_precision: str | None = None
+    end_precision: str | None = None
+    end_status: str | None = None
+    episode_type: str | None = None
+    # episode 派生：跨度与段内报告清单（去重、按 event_date 倒序）
+    span_days: int | None = None
+    report_count: int = 0
+    reports: list[ReportBriefOut] = Field(default_factory=list)
+    # U3：报告缺 report_date、节点日期取 created_at 时为真，前端据此标注"日期待确认"
+    date_uncertain: bool = False
+
+
+class TimelineListOut(BaseModel):
+    """GET /api/timeline 响应：扁平数组，已按 sort_key 倒序。"""
+
+    total: int
+    nodes: list[TimelineNodeOut]
+
+
+class TimelineNodeCreate(BaseModel):
+    """POST /api/timeline/nodes 请求体（服务端强制 source='manual'，忽略 report_id）。"""
+
+    member_id: int
+    node_kind: str
+    title: str = Field(min_length=1, max_length=128)
+    summary: str = ""
+    source: str = "manual"
+    # point 字段
+    event_date: date | None = None
+    date_precision: str | None = "day"
+    event_type: str | None = None
+    parent_episode_id: int | None = None
+    # 客户端不得传 report_id：显式声明以便 services.create_node 拒绝并给出明确 422
+    report_id: int | None = None
+    # episode 字段
+    start_date: date | None = None
+    end_date: date | None = None
+    start_precision: str | None = "day"
+    end_precision: str | None = "day"
+    end_status: str | None = None
+    episode_type: str | None = None
+
+    @model_validator(mode="after")
+    def check_shape(self) -> "TimelineNodeCreate":
+        """按 node_kind 校验必填项、枚举值域与形态互斥。"""
+        if self.node_kind not in _NODE_KINDS:
+            raise ValueError(f"node_kind: 必须是 {list(_NODE_KINDS)} 之一")
+        if self.source not in _SOURCES:
+            raise ValueError(f"source: 必须是 {list(_SOURCES)} 之一")
+
+        supplied = self.model_fields_set
+        if self.node_kind == "point":
+            if self.event_date is None:
+                raise ValueError("event_date: 时间点节点必填")
+            if self.event_type is None or self.event_type not in _EVENT_TYPES:
+                raise ValueError(f"event_type: 必须是 {list(_EVENT_TYPES)} 之一")
+            _check_precision("date_precision", self.date_precision)
+            for field in _EPISODE_ONLY:
+                if field in supplied and getattr(self, field) is not None:
+                    raise ValueError(f"{field}: 时间点节点不得携带时间段专有字段")
+        else:
+            # start_date 可空（U9：起始日期未知的段排成员末尾），但其余必填项要校验
+            if self.episode_type is None or self.episode_type not in _EPISODE_TYPES:
+                raise ValueError(f"episode_type: 必须是 {list(_EPISODE_TYPES)} 之一")
+            _check_precision("start_precision", self.start_precision)
+            _check_precision("end_precision", self.end_precision)
+            _check_end_status(self.end_status, self.end_date, date_supplied=True)
+            if self.end_status is None:
+                raise ValueError("end_status: 时间段节点必填")
+            if self.end_date is not None and self.start_date is not None \
+                    and self.end_date < self.start_date:
+                raise ValueError("end_date: 结束日期不能早于开始日期")
+            for field in _POINT_ONLY:
+                # 只看显式传入的字段：date_precision/event_type 等有默认值，
+                # 若按值判断会把未传的默认值误判为"携带了 point 字段"，导致无法创建 episode。
+                if field in supplied and getattr(self, field) is not None:
+                    raise ValueError(f"{field}: 时间段节点不得携带时间点专有字段")
+        return self
+
+
+class TimelineNodeUpdate(BaseModel):
+    """PATCH /api/timeline/nodes/{id} 请求体：所有字段可选；node_kind 不可变。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=128)
+    summary: str | None = None
+    event_date: date | None = None
+    date_precision: str | None = None
+    event_type: str | None = None
+    parent_episode_id: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    start_precision: str | None = None
+    end_precision: str | None = None
+    end_status: str | None = None
+    episode_type: str | None = None
+
+    @model_validator(mode="after")
+    def check_shape(self) -> "TimelineNodeUpdate":
+        """只校验显式传入的字段；完整合并态校验由 services.timeline.validate_node 兜底。"""
+        supplied = self.model_fields_set
+        _check_precision("date_precision", self.date_precision)
+        _check_precision("start_precision", self.start_precision)
+        _check_precision("end_precision", self.end_precision)
+        if self.event_type is not None and self.event_type not in _EVENT_TYPES:
+            raise ValueError(f"event_type: 必须是 {list(_EVENT_TYPES)} 之一")
+        if self.episode_type is not None and self.episode_type not in _EPISODE_TYPES:
+            raise ValueError(f"episode_type: 必须是 {list(_EPISODE_TYPES)} 之一")
+        _check_end_status(
+            self.end_status,
+            self.end_date,
+            date_supplied="end_date" in supplied,
+        )
+        if "end_date" in supplied and self.end_date is not None \
+                and self.start_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date: 结束日期不能早于开始日期")
+
+        point_supplied = [f for f in _POINT_ONLY if f in supplied and getattr(self, f) is not None]
+        episode_supplied = [f for f in _EPISODE_ONLY if f in supplied and getattr(self, f) is not None]
+        if point_supplied and episode_supplied:
+            raise ValueError("时间点字段与时间段字段不可同时修改（节点形态互斥）")
+        return self
+
+
+class EpisodeCandidateOut(ORMModel):
+    """归段候选：覆盖报告日期的 Episode 精简信息。"""
+
+    id: int
+    title: str
+    episode_type: str | None
+    start_date: date | None
+    end_date: date | None
+    end_status: str | None
 
 
 class TrendPoint(BaseModel):

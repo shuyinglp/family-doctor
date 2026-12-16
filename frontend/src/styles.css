@@ -150,3 +150,53 @@ label.check-line input{height:auto}
 .test-ok{background:var(--accent-soft);color:var(--accent-ink);border-radius:8px;padding:8px 12px;font-size:13px}
 @media print{.sidebar,.topbar,.page-head,.btn,.disclaimer,.chat-card{display:none!important}.page{padding:0}.two-col{display:block}.card{border:0;padding:0}}
 @media(max-width:1100px){.stat-row{grid-template-columns:repeat(2,1fr)}.grid-members{grid-template-columns:repeat(2,1fr)}.two-col{grid-template-columns:1fr}}
+
+/* ---- 健康时间线 v2 ---- */
+.tl-filter{ margin-bottom:16px; padding:16px }
+.tl-filter .form-row{ margin-bottom:12px }
+.tl-filter-actions{ display:flex; gap:8px; flex-wrap:wrap }
+.timeline-board{ position:relative }
+.tl-group{ position:relative; padding-left:28px; margin-bottom:24px }
+.tl-group:before{ content:""; position:absolute; left:7px; top:12px; bottom:8px; width:1px; background:var(--line) }
+.tl-month{ font-size:13px; font-weight:500; color:var(--text-2); margin:8px 0 12px -28px; padding-left:28px }
+.tl-point,.tl-episode{ position:relative; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; margin-bottom:10px }
+.tl-dot{ position:absolute; left:-25px; top:20px; width:9px; height:9px; border-radius:50%; background:var(--card); border:1.5px solid var(--accent) }
+.tl-point-head,.tl-episode-head{ display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.tl-date,.tl-span{ font-size:13px; color:var(--text-2) }
+.tl-title{ font-weight:500; margin-top:6px }
+.tag.warn{ background:rgba(162,96,15,.10); color:var(--warn) }
+.negative{ color:var(--negative) }
+.spacer{ flex:1 }
+.tl-episode{ border-left:3px solid var(--accent) }
+.tl-episode.ongoing{ border-left-color:var(--warn) }
+.tl-episode-band{ position:absolute; left:-25px; top:16px; width:10px; height:calc(100% - 32px); border-radius:5px; background:var(--accent-soft) }
+.tl-episode.ongoing .tl-episode-band{ background:rgba(162,96,15,.14) }
+.tl-episode-detail{ margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--raised) }
+.tl-subhead{ font-size:12px; color:var(--muted); margin-bottom:8px }
+.tl-inline-report{ display:flex; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px }
+.tl-inline-report:last-child{ border-bottom:0 }
+.tl-empty{ padding:16px; text-align:center; color:var(--muted); border:1px dashed var(--line); border-radius:10px }
+.drawer-backdrop{ position:fixed; inset:0; background:rgba(31,27,22,.42); z-index:50; display:flex; justify-content:flex-end }
+.drawer{ width:min(760px,94vw); height:100%; background:var(--card); display:flex; flex-direction:column; box-shadow:-8px 0 32px rgba(31,27,22,.14) }
+.drawer-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line) }
+.drawer-actions{ display:flex; gap:8px }
+.drawer-body{ flex:1; overflow:auto; padding:16px }
+.drawer>.disclaimer{ margin:0; border-radius:0; border-top:1px solid var(--line) }
+.dialog{ width:min(640px,94vw); max-height:92vh; overflow:auto; align-self:center; margin:auto; background:var(--card); border-radius:14px; box-shadow:0 12px 40px rgba(31,27,22,.18) }
+.dialog-body{ padding:20px }
+@media(max-width:1100px){.tl-group{padding-left:20px}.tl-month{margin-left:-20px;padding-left:20px}}
+
+/* ---- 集成：成员 Tab / 全部功能 / 最近动态 ---- */
+.member-tabs{ display:flex; gap:4px; border-bottom:1px solid var(--line); margin-top:12px }
+.member-tabs button{ padding:8px 16px; color:var(--muted); border-bottom:2px solid transparent }
+.member-tabs button.active{ color:var(--accent-ink); border-bottom-color:var(--accent); font-weight:500 }
+.feature-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:8px }
+.feature-btn{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card) }
+.feature-btn:hover{ background:var(--raised) }
+.feature-btn .muted{ font-size:12px }
+.recent-list{ display:flex; flex-direction:column; gap:2px }
+.recent-row{ display:flex; align-items:center; gap:8px; width:100%; text-align:left; padding:8px 4px; border-bottom:1px solid var(--line); font-size:13px }
+.recent-row:last-child{ border-bottom:0 }
+.recent-row:hover{ background:var(--raised) }
+.recent-row .num{ margin-left:auto }
+@media(max-width:1100px){.feature-grid{grid-template-columns:1fr}}

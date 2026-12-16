@@ -1,6 +1,20 @@
 from datetime import date, datetime
+from typing import Any
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..db import Base
@@ -132,6 +146,12 @@ class ObservationEditLog(Base):
 
 
 class TimelineEvent(Base):
+    """v1 单点事件模型。
+
+    DEPRECATED（自 v2 起）：仅供 0001 建旧表与回滚使用，代码冻结、不再写入。
+    存量数据由 0006 迁移无损转入 ``timeline_nodes``；旧表保留为回滚备份。
+    """
+
     __tablename__ = "timeline_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -144,6 +164,176 @@ class TimelineEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
     member: Mapped[Member] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# 健康时间线 v2：单表 + single-table inheritance（STI）
+#   物理表 timeline_nodes，node_kind 判别列；
+#   TimelineNode（根）→ PointEvent(point) / Episode(episode)。
+#   CHECK 约束与索引见 TimelineNode.__table_args__，与 0006 迁移保持一致。
+#
+#   实现说明：SQLAlchemy 声明式在解析 __table_args__ 的 Index 时会立即按列名查列，
+#   而 STI 子类的列此时尚未加入表，因此所有物理列统一声明在基类上（物理仍是单表）。
+#   "point/episode 专有" 的语义由 CHECK 约束 + 条件默认值保证，不会串味。
+# ---------------------------------------------------------------------------
+
+
+def _point_precision_default(context: Any) -> str | None:
+    """point 节点精度默认 'day'；episode 必须保持 NULL（形态互斥 CHECK）。"""
+    node_kind = context.get_current_parameters().get("node_kind")
+    return "day" if node_kind == "point" else None
+
+
+def _episode_precision_default(context: Any) -> str | None:
+    """episode 起止精度默认 'day'；point 必须保持 NULL（形态互斥 CHECK）。"""
+    node_kind = context.get_current_parameters().get("node_kind")
+    return "day" if node_kind == "episode" else None
+
+
+class TimelineNode(Base):
+    """时间线节点基类（STI 根，不直接实例化）。
+
+    一张 ``timeline_nodes`` 表同时承载时间点与时间段两类节点，由 ``node_kind``
+    判别列区分。全部物理列映射在基类上；两类节点的专有字段由 CHECK 约束保证
+    互斥，由 PointEvent / Episode 子类在 ORM 层表达类型语义。
+    """
+
+    __tablename__ = "timeline_nodes"
+    __table_args__ = (
+        # §3.4-1 形态互斥：point 专有字段就位、episode 专有字段为空
+        CheckConstraint(
+            "node_kind <> 'point' OR ("
+            "event_date IS NOT NULL AND "
+            "start_date IS NULL AND end_date IS NULL AND end_status IS NULL AND "
+            "episode_type IS NULL AND start_precision IS NULL AND end_precision IS NULL"
+            ")",
+            name="ck_tn_point_shape",
+        ),
+        # §3.4-1 形态互斥：episode 专有字段就位、point 专有字段为空
+        CheckConstraint(
+            "node_kind <> 'episode' OR ("
+            "start_date IS NOT NULL AND end_status IS NOT NULL AND "
+            "event_date IS NULL AND date_precision IS NULL AND event_type IS NULL AND "
+            "report_id IS NULL AND parent_episode_id IS NULL"
+            ")",
+            name="ck_tn_episode_shape",
+        ),
+        # §3.4-2 end_status 与 end_date 合法组合（仅 episode 生效）
+        CheckConstraint(
+            "node_kind <> 'episode' OR ("
+            "(end_status = 'ended_dated' AND end_date IS NOT NULL) OR "
+            "(end_status IN ('ongoing', 'ended_unknown') AND end_date IS NULL)"
+            ")",
+            name="ck_tn_end_status_date",
+        ),
+        # §3.4-3 精度值域
+        CheckConstraint(
+            "date_precision IS NULL OR date_precision IN ('day','month','year')",
+            name="ck_tn_date_precision",
+        ),
+        CheckConstraint(
+            "start_precision IS NULL OR start_precision IN ('day','month','year')",
+            name="ck_tn_start_precision",
+        ),
+        CheckConstraint(
+            "end_precision IS NULL OR end_precision IN ('day','month','year')",
+            name="ck_tn_end_precision",
+        ),
+        # §3.4-3 判别列值域
+        CheckConstraint("node_kind IN ('point','episode')", name="ck_tn_node_kind"),
+        # 1 个部分唯一索引（report ↔ 节点 1:1）+ 5 个普通索引
+        Index(
+            "uq_tn_report",
+            "report_id",
+            unique=True,
+            sqlite_where=text("report_id IS NOT NULL"),
+        ),
+        Index("ix_tn_member", "member_id"),
+        Index("ix_tn_kind", "node_kind"),
+        Index("ix_tn_event_date", "event_date"),
+        Index("ix_tn_start_date", "start_date"),
+        Index("ix_tn_parent", "parent_episode_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    # ---- 通用字段 ----
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    node_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )
+    # ---- point 专有字段（episode 行为 NULL，由 CHECK 保证）----
+    event_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    date_precision: Mapped[str | None] = mapped_column(
+        String(8), default=_point_precision_default, nullable=True
+    )
+    event_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), nullable=True
+    )
+    parent_episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    # ---- episode 专有字段（point 行为 NULL，由 CHECK 保证）----
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    start_precision: Mapped[str | None] = mapped_column(
+        String(8), default=_episode_precision_default, nullable=True
+    )
+    end_precision: Mapped[str | None] = mapped_column(
+        String(8), default=_episode_precision_default, nullable=True
+    )
+    end_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    episode_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    member: Mapped[Member] = relationship()
+
+    __mapper_args__ = {
+        "polymorphic_on": "node_kind",
+        # 基类 identity 仅作占位，实际节点都落 point/episode，不产生该值行。
+        "polymorphic_identity": "timeline_node",
+    }
+
+
+class PointEvent(TimelineNode):
+    """时间点节点（node_kind='point'）。
+
+    单日期 + 三级精度；报告型节点以 ``report_id`` 1:1 绑定 Report；
+    ``parent_episode_id`` 单值归属某一 Episode（NULL 即零散节点）。
+    """
+
+    report: Mapped[Report | None] = relationship()
+    parent_episode: Mapped["Episode | None"] = relationship(
+        "Episode",
+        foreign_keys=[TimelineNode.parent_episode_id],
+        remote_side="TimelineNode.id",
+        back_populates="child_nodes",
+    )
+
+    __mapper_args__ = {"polymorphic_identity": "point"}
+
+
+class Episode(TimelineNode):
+    """时间段节点（node_kind='episode'）。
+
+    起止日期 + 三级精度 + ``end_status`` 三态；段内报告由 PointEvent 的
+    ``parent_episode_id`` 反向聚合，段本身不直接挂报告（单一归属）。
+    """
+
+    child_nodes: Mapped[list["PointEvent"]] = relationship(
+        "PointEvent",
+        foreign_keys="PointEvent.parent_episode_id",
+        back_populates="parent_episode",
+    )
+
+    __mapper_args__ = {"polymorphic_identity": "episode"}
 
 
 class Insight(Base):

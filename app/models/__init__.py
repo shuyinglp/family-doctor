@@ -1,6 +1,7 @@
 from .entities import (  # noqa: F401
     Base,
     ChatMessage,
+    Episode,
     ExtractedField,
     Insight,
     Member,
@@ -8,10 +9,12 @@ from .entities import (  # noqa: F401
     Observation,
     ObservationEditLog,
     ParseJob,
+    PointEvent,
     ReferenceRange,
     Reminder,
     Report,
     TimelineEvent,
+    TimelineNode,
 )
 
 __all__ = [
@@ -25,7 +28,10 @@ __all__ = [
     "Observation",
     "ObservationEditLog",
     "ReferenceRange",
-    "TimelineEvent",
+    "TimelineNode",
+    "PointEvent",
+    "Episode",
+    "TimelineEvent",  # deprecated，保留兼容（旧表备份/回滚）
     "Insight",
     "Reminder",
 ]

@@ -212,3 +212,42 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 })
+
+// ---- 健康时间线 v2（沿用 design-v2.md §5 契约；类型定义在 timeline/types.ts）----
+export type { TimelineNode, TimelineList, TimelineQuery, EpisodeCandidate, NodePayload, ReportBrief } from './components/timeline/types'
+
+export async function listTimeline(params: {
+  member_id?: number
+  event_type?: string
+  episode_type?: string
+  node_kind?: string
+  date_from?: string
+  date_to?: string
+  view?: string
+  limit?: number
+} = {}): Promise<import('./components/timeline/types').TimelineList> {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') qs.set(k, String(v))
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return api<import('./components/timeline/types').TimelineList>(`/timeline${suffix}`)
+}
+
+export async function createNode(body: import('./components/timeline/types').NodePayload): Promise<import('./components/timeline/types').TimelineNode> {
+  return api<import('./components/timeline/types').TimelineNode>('/timeline/nodes', jsonInit('POST', body))
+}
+
+export async function updateNode(id: number, body: Partial<import('./components/timeline/types').NodePayload>): Promise<import('./components/timeline/types').TimelineNode> {
+  return api<import('./components/timeline/types').TimelineNode>(`/timeline/nodes/${id}`, jsonInit('PATCH', body))
+}
+
+export async function deleteNode(id: number): Promise<void> {
+  return api<void>(`/timeline/nodes/${id}`, { method: 'DELETE' })
+}
+
+export async function episodeCandidates(member_id: number, report_date: string): Promise<import('./components/timeline/types').EpisodeCandidate[]> {
+  return api<import('./components/timeline/types').EpisodeCandidate[]>(
+    `/timeline/episode-candidates?member_id=${member_id}&report_date=${report_date}`,
+  )
+}

@@ -1,0 +1,482 @@
+"""健康时间线 v2 服务层。
+
+职责：报告节点生成（幂等）、节点查询聚合、CRUD、归段推荐、校验。
+约定（design-v2.md §7）：
+  - node_kind: point | episode
+  - event_type: checkup/visit/lab/imaging/medication/vaccine/surgery
+  - episode_type: hospitalization/illness/rehab/other
+  - end_status: ongoing/ended_unknown/ended_dated
+  - 精度: day | month | year；source: auto | manual
+API 只返回一份数据；聚合/平铺是前端展示差异，本层不重复计数。
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Iterable
+
+from fastapi import HTTPException
+from sqlalchemy import and_, case, event, func, or_, select
+from sqlalchemy.orm import Session
+
+from ..db import engine as _app_engine
+from ..models import Episode, Member, Observation, PointEvent, Report, TimelineNode
+from ..schemas import TimelineNodeOut
+
+# ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
+NODE_KINDS = ("point", "episode")
+EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery")
+EPISODE_TYPES = ("hospitalization", "illness", "rehab", "other")
+END_STATUSES = ("ongoing", "ended_unknown", "ended_dated")
+PRECISIONS = ("day", "month", "year")
+SOURCES = ("auto", "manual")
+
+
+@event.listens_for(_app_engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection: Any, connection_record: Any) -> None:
+    """启用 SQLite 外键约束，确保 report CASCADE / episode SET NULL 生效。
+
+    SQLite 默认关闭外键；本模块被 api/timeline、api/observations、api/reports
+    在应用启动最先导入，此处注册 connect 事件可覆盖全部业务连接。
+    """
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+# 报告类型（中文自由文本）→ point 事件类型的保守映射，无法判断时归为 lab
+_REPORT_TYPE_TO_EVENT_TYPE = (
+    ("体检", "checkup"),
+    ("门诊", "visit"),
+    ("影像", "imaging"),
+    ("ct", "imaging"),
+    ("核磁", "imaging"),
+    ("mri", "imaging"),
+    ("x光", "imaging"),
+    ("超声", "imaging"),
+    ("用药", "medication"),
+    ("处方", "medication"),
+    ("疫苗", "vaccine"),
+    ("手术", "surgery"),
+    ("检验", "lab"),
+    ("化验", "lab"),
+)
+
+# TimelineNodeOut 中逐字段拷贝的通用字段
+_COMMON_FIELDS = ("id", "node_kind", "member_id", "title", "summary", "source", "created_at")
+_POINT_FIELDS = ("event_date", "date_precision", "event_type", "report_id", "parent_episode_id")
+_EPISODE_FIELDS = (
+    "start_date", "end_date", "start_precision", "end_precision", "end_status", "episode_type",
+)
+
+
+def _fail(field: str, message: str) -> None:
+    """抛出指明字段的 422 错误。"""
+    raise HTTPException(status_code=422, detail=f"{field}: {message}")
+
+
+def _event_type_for_report(report_type: str | None) -> str:
+    """把报告类型文本映射为合法的 point event_type（默认 lab）。"""
+    normalized = (report_type or "").strip().lower()
+    for keyword, event_type in _REPORT_TYPE_TO_EVENT_TYPE:
+        if keyword in normalized:
+            return event_type
+    return "lab"
+
+
+def validate_node(node: TimelineNode) -> None:
+    """校验节点形态与枚举值域（DB CHECK 之外的业务校验，错误返回 422）。
+
+    Args:
+        node: 待校验的 TimelineNode / PointEvent / Episode 实例。
+
+    Raises:
+        HTTPException: 字段不合法时抛出 422，detail 指明字段名。
+    """
+    if node.node_kind not in NODE_KINDS:
+        _fail("node_kind", f"必须是 {list(NODE_KINDS)} 之一")
+    if node.source not in SOURCES:
+        _fail("source", f"必须是 {list(SOURCES)} 之一")
+
+    if node.node_kind == "point":
+        if node.event_date is None:
+            _fail("event_date", "时间点节点必填")
+        if node.date_precision not in PRECISIONS:
+            _fail("date_precision", f"必须是 {list(PRECISIONS)} 之一")
+        if node.event_type not in EVENT_TYPES:
+            _fail("event_type", f"必须是 {list(EVENT_TYPES)} 之一")
+        for field in _EPISODE_FIELDS:
+            if getattr(node, field) is not None:
+                _fail(field, "时间点节点不得携带时间段专有字段")
+        return
+
+    # episode：start_date 可空（U9），其余字段受 end_status 约束
+    if node.start_date is None and node.end_date is not None:
+        _fail("start_date", "存在 end_date 时开始日期不能为空")
+    if node.start_precision not in PRECISIONS:
+        _fail("start_precision", f"必须是 {list(PRECISIONS)} 之一")
+    if node.end_precision not in PRECISIONS:
+        _fail("end_precision", f"必须是 {list(PRECISIONS)} 之一")
+    if node.end_status not in END_STATUSES:
+        _fail("end_status", f"必须是 {list(END_STATUSES)} 之一")
+    if node.episode_type not in EPISODE_TYPES:
+        _fail("episode_type", f"必须是 {list(EPISODE_TYPES)} 之一")
+    if node.end_status == "ended_dated":
+        if node.end_date is None:
+            _fail("end_date", "end_status=ended_dated 时必填")
+    elif node.end_date is not None:
+        _fail("end_date", f"end_status={node.end_status} 时必须为空")
+    if node.end_date is not None and node.end_date < node.start_date:
+        _fail("end_date", "结束日期不能早于开始日期")
+    for field in _POINT_FIELDS:
+        if getattr(node, field) is not None:
+            _fail(field, "时间段节点不得携带时间点专有字段")
+
+
+def _check_parent_episode(db: Session, parent_episode_id: int | None) -> None:
+    """归属锚点只能指向存在的 episode 节点。"""
+    if parent_episode_id is None:
+        return
+    target = db.get(TimelineNode, parent_episode_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="归属时间段不存在")
+    if target.node_kind != "episode":
+        _fail("parent_episode_id", "只能归属到时间段节点")
+
+
+def ensure_report_node(db: Session, report: Report) -> PointEvent:
+    """按 report_id 查重，幂等地生成/更新报告型时间点节点。
+
+    report_date 为空时按 U3 取 created_at 的日期；前端可据 report.report_date is None
+    判定"日期待确认"（API 的 date_uncertain 字段），不静默当作导入当天。
+
+    Args:
+        db: 数据库会话（调用方负责 commit）。
+        report: 已 flush 并持有 id 的报告对象。
+
+    Returns:
+        对应的 PointEvent（新建或已存在）。
+    """
+    node = (
+        db.query(PointEvent)
+        .filter(PointEvent.report_id == report.id)
+        .first()
+    )
+    if node is None:
+        event_date = report.report_date or report.created_at.date()
+        node = PointEvent(
+            member_id=report.member_id,
+            event_date=event_date,
+            date_precision="day",
+            event_type=_event_type_for_report(report.report_type),
+            title=f"{report.report_type}记录" if report.report_type else "检验记录",
+            summary="",
+            source="auto",
+            report_id=report.id,
+            parent_episode_id=None,
+        )
+        validate_node(node)
+        db.add(node)
+        db.flush()
+
+    # 指标数变化时更新摘要，保持与 v1 外观一致（"N 项指标"）
+    count = (
+        db.query(func.count(Observation.id))
+        .filter(
+            Observation.report_id == report.id,
+            Observation.superseded_by_id.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+    node.summary = f"{count} 项指标"
+    return node
+
+
+def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """一次取报告元信息 + 指标数/异常数（SQL2 + SQL4），避免 N+1。"""
+    ids = sorted({rid for rid in report_ids if rid is not None})
+    if not ids:
+        return {}
+
+    stats: dict[int, tuple[int, int]] = {}
+    for row in db.execute(
+        select(
+            Observation.report_id,
+            func.count(Observation.id),
+            func.sum(case((Observation.flag.in_(["high", "low"]), 1), else_=0)),
+        )
+        .where(
+            Observation.report_id.in_(ids),
+            Observation.superseded_by_id.is_(None),
+        )
+        .group_by(Observation.report_id)
+    ).all():
+        stats[row[0]] = (int(row[1] or 0), int(row[2] or 0))
+
+    briefs: dict[int, dict[str, Any]] = {}
+    for report in db.execute(select(Report).where(Report.id.in_(ids))).scalars().all():
+        observation_count, abnormal_count = stats.get(report.id, (0, 0))
+        briefs[report.id] = {
+            "id": report.id,
+            "report_type": report.report_type,
+            "original_name": report.original_name,
+            "report_date": report.report_date,
+            "hospital": report.hospital,
+            "page_count": report.page_count,
+            "node_id": None,  # 由 query_nodes 按 report_id → node_id 回填
+            "abnormal_count": abnormal_count,
+            "observation_count": observation_count,
+            "file_url": f"/api/reports/{report.id}/file",
+        }
+    return briefs
+
+
+def _reverse_aggregate(db: Session, episodes: Iterable[TimelineNode]) -> dict[int, list[PointEvent]]:
+    """SQL3：按 parent_episode_id 反向聚合段内节点（一次查询，非 N+1）。"""
+    episode_ids = [ep.id for ep in episodes]
+    if not episode_ids:
+        return {}
+    grouped: dict[int, list[PointEvent]] = {eid: [] for eid in episode_ids}
+    children = (
+        db.query(PointEvent)
+        .filter(PointEvent.parent_episode_id.in_(episode_ids))
+        .order_by(PointEvent.event_date.desc(), PointEvent.id.desc())
+        .all()
+    )
+    for child in children:
+        grouped.setdefault(child.parent_episode_id, []).append(child)
+    return grouped
+
+
+def _span_days(node: TimelineNode) -> int | None:
+    """段跨度天数：ongoing 算到今天；ended_unknown / 缺日期为 None。"""
+    if node.start_date is None:
+        return None
+    if node.end_status == "ongoing":
+        return (date.today() - node.start_date).days
+    if node.end_status == "ended_dated" and node.end_date is not None:
+        return (node.end_date - node.start_date).days
+    return None
+
+
+def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[TimelineNodeOut]:
+    """一次查询返回两类节点 + 段内聚合 + 报告摘要 + file_url（design §6.2 SQL1–SQL4）。
+
+    sort_key = event_date(point) / start_date(episode)，倒序，NULL 排最后，同键 id 倒序。
+    计数以 report_id 去重；聚合/平铺不改变返回数据。
+    """
+    filters = filters or {}
+    conditions: list[Any] = []
+
+    member_id = filters.get("member_id")
+    if member_id is not None:
+        conditions.append(TimelineNode.member_id == member_id)
+    node_kind = filters.get("node_kind")
+    if node_kind:
+        conditions.append(TimelineNode.node_kind == node_kind)
+    event_type = filters.get("event_type")
+    if event_type:
+        conditions.append(
+            and_(TimelineNode.node_kind == "point", TimelineNode.event_type == event_type)
+        )
+    episode_type = filters.get("episode_type")
+    if episode_type:
+        conditions.append(
+            and_(TimelineNode.node_kind == "episode", TimelineNode.episode_type == episode_type)
+        )
+    node_id = filters.get("node_id")
+    if node_id is not None:
+        conditions.append(TimelineNode.id == node_id)
+
+    date_from = filters.get("date_from")
+    if date_from is not None:
+        conditions.append(
+            or_(
+                and_(TimelineNode.node_kind == "point", TimelineNode.event_date >= date_from),
+                and_(TimelineNode.node_kind == "episode", TimelineNode.start_date >= date_from),
+            )
+        )
+    date_to = filters.get("date_to")
+    if date_to is not None:
+        conditions.append(
+            or_(
+                and_(TimelineNode.node_kind == "point", TimelineNode.event_date <= date_to),
+                and_(TimelineNode.node_kind == "episode", TimelineNode.start_date <= date_to),
+            )
+        )
+
+    limit = int(filters.get("limit") or 200)
+    sort_key = func.coalesce(TimelineNode.event_date, TimelineNode.start_date)
+    stmt = (
+        select(TimelineNode)
+        .where(*conditions)
+        .order_by(sort_key.desc(), TimelineNode.id.desc())
+        .limit(limit)
+    )
+    nodes = list(db.execute(stmt).scalars().all())
+
+    # SQL3：段内报告节点独立于筛选条件取全，保证 node_kind=episode 时 reports 仍完整
+    episodes = [n for n in nodes if n.node_kind == "episode"]
+    children_by_parent = _reverse_aggregate(db, episodes)
+    all_children = [child for children in children_by_parent.values() for child in children]
+
+    report_ids = {n.report_id for n in nodes + all_children if n.report_id is not None}
+    briefs = _report_brief(db, report_ids)
+
+    report_to_node: dict[int, int] = {}
+    for item in nodes + all_children:
+        if item.report_id is not None:
+            report_to_node[item.report_id] = item.id
+    for report_id, brief in briefs.items():
+        brief["node_id"] = report_to_node.get(report_id)
+
+    results: list[TimelineNodeOut] = []
+    for node in nodes:
+        payload: dict[str, Any] = {field: getattr(node, field) for field in _COMMON_FIELDS}
+        if node.node_kind == "point":
+            payload.update({field: getattr(node, field) for field in _POINT_FIELDS})
+            brief = dict(briefs[node.report_id]) if node.report_id in briefs else None
+            payload["report"] = brief
+            payload["observation_count"] = brief.get("observation_count", 0) if brief else 0
+            payload["abnormal_count"] = brief.get("abnormal_count", 0) if brief else 0
+            # U3：报告本身没有 report_date 时，节点日期取自 created_at，标记为待确认
+            payload["date_uncertain"] = bool(
+                brief is not None and brief.get("report_date") is None
+            )
+        else:
+            payload.update({field: getattr(node, field) for field in _EPISODE_FIELDS})
+            children = children_by_parent.get(node.id, [])
+            distinct_report_ids = sorted({c.report_id for c in children if c.report_id is not None})
+            report_items: list[dict[str, Any]] = []
+            for child in children:
+                if child.report_id is None or child.report_id not in briefs:
+                    continue
+                item = dict(briefs[child.report_id])
+                item["node_event_date"] = child.event_date
+                item["node_date_precision"] = child.date_precision
+                report_items.append(item)
+            payload["reports"] = report_items
+            payload["report_count"] = len(distinct_report_ids)
+            payload["abnormal_count"] = sum(
+                briefs[rid]["abnormal_count"] for rid in distinct_report_ids if rid in briefs
+            )
+            payload["span_days"] = _span_days(node)
+            payload["date_uncertain"] = False
+        results.append(TimelineNodeOut(**payload))
+    return results
+
+
+def create_node(db: Session, payload: Any) -> TimelineNode:
+    """创建手动节点：强制 source='manual'，不接受客户端传入 report_id。"""
+    node_kind = payload.node_kind
+    if node_kind not in NODE_KINDS:
+        _fail("node_kind", f"必须是 {list(NODE_KINDS)} 之一")
+
+    member_id = getattr(payload, "member_id", None)
+    if member_id is None:
+        _fail("member_id", "创建节点必须指定 member_id")
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    common = dict(
+        member_id=member_id,
+        title=payload.title,
+        summary=payload.summary or "",
+        source="manual",
+    )
+
+    if node_kind == "point":
+        node = PointEvent(
+            **common,
+            event_date=payload.event_date,
+            date_precision=payload.date_precision or "day",
+            event_type=payload.event_type,
+            parent_episode_id=payload.parent_episode_id,
+        )
+    else:
+        node = Episode(
+            **common,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            start_precision=payload.start_precision or "day",
+            end_precision=payload.end_precision or "day",
+            end_status=payload.end_status,
+            episode_type=payload.episode_type,
+        )
+        if payload.parent_episode_id is not None:
+            _fail("parent_episode_id", "时间段节点不可归属到其他时间段")
+
+    if getattr(payload, "report_id", None) is not None:
+        _fail("report_id", "报告节点只能由报告入库链路生成")
+    _check_parent_episode(db, getattr(payload, "parent_episode_id", None))
+    validate_node(node)
+    db.add(node)
+    db.flush()
+    db.refresh(node)
+    return node
+
+
+def update_node(db: Session, node_id: int, payload: Any) -> TimelineNode:
+    """编辑节点（含归属变更）；所有字段可选，合并后做完整校验。"""
+    node = db.get(TimelineNode, node_id)
+    if node is None:
+        raise HTTPException(status_code=404, detail="节点不存在")
+
+    changes = payload.model_dump(exclude_unset=True)
+    changes.pop("node_kind", None)
+    changes.pop("source", None)
+    changes.pop("report_id", None)
+
+    if node.node_kind == "episode" and changes.get("parent_episode_id") is not None:
+        _fail("parent_episode_id", "时间段节点不可归属到其他时间段")
+    if node.node_kind == "point":
+        for field in _EPISODE_FIELDS:
+            if field in changes and changes[field] is not None:
+                _fail(field, "时间点节点不得携带时间段专有字段")
+    else:
+        for field in _POINT_FIELDS:
+            if field in changes and changes[field] is not None:
+                _fail(field, "时间段节点不得携带时间点专有字段")
+
+    for field, value in changes.items():
+        if not hasattr(node, field):
+            continue
+        setattr(node, field, value)
+
+    _check_parent_episode(db, getattr(node, "parent_episode_id", None))
+    validate_node(node)
+    node.updated_at = datetime.now()
+    db.flush()
+    db.refresh(node)
+    return node
+
+
+def delete_node(db: Session, node_id: int) -> None:
+    """删除节点：报告节点禁删（409）；段删除由 FK SET NULL 让子节点回零散区。"""
+    node = db.get(TimelineNode, node_id)
+    if node is None:
+        raise HTTPException(status_code=404, detail="节点不存在")
+    if node.node_kind == "point" and node.report_id is not None:
+        raise HTTPException(status_code=409, detail="报告节点不可单独删除，请删除对应报告")
+    db.delete(node)
+    db.flush()
+
+
+def episode_candidates(db: Session, member_id: int, report_date: date) -> list[Episode]:
+    """推荐覆盖 report_date 的时间段（含 ongoing；ended_unknown 按 U8 也参与）。"""
+    return list(
+        db.query(Episode)
+        .filter(
+            Episode.member_id == member_id,
+            or_(Episode.start_date.is_(None), Episode.start_date <= report_date),
+            or_(
+                Episode.end_status == "ongoing",
+                Episode.end_status == "ended_unknown",
+                and_(Episode.end_status == "ended_dated", Episode.end_date >= report_date),
+            ),
+        )
+        .order_by(Episode.start_date.desc(), Episode.id.desc())
+        .all()
+    )

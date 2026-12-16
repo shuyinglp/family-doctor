@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import TimelineBoard from './components/timeline/TimelineBoard'
 import {
   api,
   jsonInit,
+  listTimeline,
   type ChatMessage,
   type Evidence,
   type ExtractedField,
@@ -18,7 +20,6 @@ import {
   type Report,
   type Stats,
   type SummaryContent,
-  type TimelineEvent,
   type TrendPoint,
   type VisitPlan,
   type WearableReading,
@@ -52,6 +53,7 @@ function Icon({ name }: { name: string }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>
 }
 
+// 完整导航：13 项 4 分组，健康时间线作为核心入口保留在一级菜单。
 const NAV: { id: Page; label: string; icon: string; group: string }[] = [
   { id: 'dashboard', label: '家庭总览', icon: 'home', group: '档案' },
   { id: 'members', label: '成员管理', icon: 'users', group: '档案' },
@@ -80,7 +82,8 @@ export default function App() {
   const [stats, setStats] = useState<Stats>({ members: 0, reports: 0, observations: 0, attention: 0 })
   const [reports, setReports] = useState<Report[]>([])
   const [observations, setObservations] = useState<Observation[]>([])
-  const [events, setEvents] = useState<TimelineEvent[]>([])
+  const [recentNodes, setRecentNodes] = useState<{ id: number; member_id: number; title: string; date: string; kind: string }[]>([])
+  const [memberTab, setMemberTab] = useState<'profile' | 'timeline'>('profile')
   const [trend, setTrend] = useState<TrendPoint[]>([])
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
@@ -131,8 +134,15 @@ export default function App() {
       if (target === 'observations' && selectedMember) {
         setObservations(await api<Observation[]>(`/observations?member_id=${selectedMember}`))
       }
-      if (target === 'timeline' && selectedMember) {
-        setEvents(await api<TimelineEvent[]>(`/timeline?member_id=${selectedMember}`))
+      if (target === 'dashboard') {
+        const res = await listTimeline({ limit: 8 })
+        setRecentNodes(res.nodes.map((n) => ({
+          id: n.id,
+          member_id: n.member_id,
+          title: n.title,
+          date: n.event_date || n.start_date || '',
+          kind: n.node_kind,
+        })))
       }
       if (target === 'insights') {
         if (selectedMember) setInsights(await api<Insight[]>(`/insights?member_id=${selectedMember}`))
@@ -429,33 +439,56 @@ export default function App() {
           </div>
         </div>
         <div className="card">
-          <div className="card-head"><h2>最近动态</h2></div>
-          <p className="muted">在时间线中查看全部事件</p>
-          <button className="btn sm" onClick={() => setPage('timeline')}>打开时间线</button>
+          <div className="card-head"><h2>最近动态</h2><div className="spacer" /><button className="btn sm" onClick={() => setPage('timeline')}>打开时间线</button></div>
+          {recentNodes.length === 0 ? <p className="muted">还没有健康事件，导入报告或新建一条记录后显示在这里</p> :
+            <div className="recent-list">{recentNodes.map((n) => <button key={n.id} className="recent-row" onClick={() => { setSelectedMember(n.member_id); setPage('timeline') }}>
+              <span className="tag">{n.kind === 'episode' ? '时间段' : '时间点'}</span>
+              <span>{memberName(n.member_id)} · {n.title}</span>
+              <span className="num muted">{n.date}</span>
+            </button>)}</div>}
         </div>
       </div>
     </>
   }
 
   function renderMembers() {
+    const current = members.find((m) => m.id === selectedMember)
     return <>
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><h2>添加成员</h2></div>
-        <form className="form-row" onSubmit={addMember}>
-          <label>姓名<input value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} required /></label>
-          <label>关系<input value={memberForm.relation} onChange={(e) => setMemberForm({ ...memberForm, relation: e.target.value })} placeholder="本人 / 父亲 / 子女" /></label>
-          <label>性别<select value={memberForm.gender} onChange={(e) => setMemberForm({ ...memberForm, gender: e.target.value })}><option value="">未填写</option><option value="male">男</option><option value="female">女</option></select></label>
-          <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
-          <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} /></label>
-          <button className="btn accent" type="submit"><Icon name="plus" />添加</button>
-        </form>
+        <div className="card-head"><h2>成员</h2><div className="spacer" />
+          <select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        </div>
+        <div className="member-tabs">
+          <button className={memberTab === 'profile' ? 'active' : ''} onClick={() => setMemberTab('profile')}>档案</button>
+          <button className={memberTab === 'timeline' ? 'active' : ''} onClick={() => setMemberTab('timeline')}>时间线</button>
+        </div>
       </div>
-      <div className="card">
-        <div className="card-head"><h2>家庭成员</h2></div>
-        <table><thead><tr><th>姓名</th><th>关系</th><th>性别</th><th>出生日期</th><th>过敏史</th></tr></thead>
-          <tbody>{members.map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.relation || '—'}</td><td>{m.gender === 'male' ? '男' : m.gender === 'female' ? '女' : '—'}</td><td className="num">{m.birth_date || '—'}</td><td>{m.allergies || '—'}</td></tr>)}</tbody>
-        </table>
-      </div>
+      {memberTab === 'profile' ? <>
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-head"><h2>添加成员</h2></div>
+          <form className="form-row" onSubmit={addMember}>
+            <label>姓名<input value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} required /></label>
+            <label>关系<input value={memberForm.relation} onChange={(e) => setMemberForm({ ...memberForm, relation: e.target.value })} placeholder="本人 / 父亲 / 子女" /></label>
+            <label>性别<select value={memberForm.gender} onChange={(e) => setMemberForm({ ...memberForm, gender: e.target.value })}><option value="">未填写</option><option value="male">男</option><option value="female">女</option></select></label>
+            <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
+            <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} /></label>
+            <button className="btn accent" type="submit"><Icon name="plus" />添加</button>
+          </form>
+        </div>
+        <div className="card">
+          <div className="card-head"><h2>家庭成员</h2></div>
+          <table><thead><tr><th>姓名</th><th>关系</th><th>性别</th><th>出生日期</th><th>过敏史</th><th className="r">操作</th></tr></thead>
+            <tbody>{members.map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.relation || '—'}</td><td>{m.gender === 'male' ? '男' : m.gender === 'female' ? '女' : '—'}</td><td className="num">{m.birth_date || '—'}</td><td>{m.allergies || '—'}</td><td className="r"><button className="btn sm" onClick={() => { setSelectedMember(m.id); setMemberTab('timeline') }}>时间线</button></td></tr>)}</tbody>
+          </table>
+        </div>
+      </> : <>
+        <div className="meta-row" style={{ marginBottom: 12 }}>
+          <span><strong>{current?.name ?? '成员'}</strong></span>
+          {current?.birth_date && <span className="muted">{ageText(current.birth_date)}</span>}
+          {current?.allergies && <span className="muted">过敏：{current.allergies}</span>}
+        </div>
+        {selectedMember ? renderTimeline(selectedMember) : <p className="muted">请先添加成员</p>}
+      </>}
     </>
   }
 
@@ -566,19 +599,14 @@ export default function App() {
     </>
   }
 
-  function renderTimeline() {
-    return <div className="two-col">
-      <div className="card">
-        <div className="card-head"><h2>健康时间线</h2><div className="spacer" /><select value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-        <div className="timeline">{events.map((ev) => <div className="tl-item" key={ev.id}>
-          <div className="num muted">{ev.event_date}</div>
-          <div>{ev.title}</div>
-          <div className="muted">{ev.summary}</div>
-        </div>)}</div>
-        {events.length === 0 && <p className="muted">录入指标后会自动生成时间线事件</p>}
-      </div>
-      <div className="disclaimer">时间线按日期聚合展示每次检查与就诊记录</div>
-    </div>
+  function renderTimeline(memberId?: number) {
+    return <TimelineBoard
+      members={members}
+      memberId={memberId}
+      onError={setError}
+      onNotice={setNotice}
+      onImport={() => setPage('reports')}
+    />
   }
 
   function renderTrends() {

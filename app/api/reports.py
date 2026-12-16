@@ -11,8 +11,8 @@ from ..models import ExtractedField, Member, Observation, ParseJob, Report
 from ..schemas import ConfirmPayload, ExtractedFieldOut, ParseJobOut, ReportOut
 from ..services.parser import process_report
 from ..services.storage import remove_file, save_upload
+from ..services.timeline import ensure_report_node
 from ..services.values import item_code_for, category_for, parse_reference, resolve_flag, to_number
-from .observations import _sync_timeline
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -64,6 +64,8 @@ def upload_report(
     )
     db.add(report)
     db.flush()
+    # 报告入库即生成报告型时间点节点（report_id 1:1，重复调用幂等）
+    ensure_report_node(db, report)
     db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
     db.commit()
     db.refresh(report)
@@ -174,9 +176,10 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
         )
         db.add(observation)
         db.flush()
-        _sync_timeline(db, observation)
         field.confirmed = True
 
+    # 幂等更新报告节点摘要与指标计数；报告节点在上传时已生成
+    ensure_report_node(db, report)
     report.parse_status = "indexed"
     db.commit()
     db.refresh(report)

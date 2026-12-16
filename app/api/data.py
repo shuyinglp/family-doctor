@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Member, Observation, Report
+from ..models import Member, Observation, Report, TimelineNode
 from ..schemas import HealthStats
 from ..services.purge import purge_all
 
@@ -17,6 +17,7 @@ def export_data(db: Session = Depends(get_db)):
         Member,
         Report,
         Observation,
+        TimelineNode,
     ]
     return {model.__tablename__: jsonable_encoder(db.query(model).all()) for model in models}
 

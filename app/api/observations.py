@@ -5,8 +5,9 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, TimelineEvent
+from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
 from ..schemas import ObservationCreate, ObservationOut, ObservationUpdate
+from ..services.timeline import ensure_report_node
 
 router = APIRouter(prefix="/observations", tags=["observations"])
 
@@ -40,32 +41,16 @@ def _resolve_flag(value_num: float | None, low: float | None, high: float | None
 
 
 def _sync_timeline(db: Session, observation: Observation) -> None:
-    event = (
-        db.query(TimelineEvent)
-        .filter(
-            TimelineEvent.member_id == observation.member_id,
-            TimelineEvent.event_date == observation.measured_at,
-            TimelineEvent.report_id == observation.report_id,
-        )
-        .first()
-    )
-    if event is None:
-        event = TimelineEvent(
-            member_id=observation.member_id,
-            event_type="lab",
-            event_date=observation.measured_at,
-            title="检验记录",
-            summary="1 项指标",
-            report_id=observation.report_id,
-        )
-        db.add(event)
-    else:
-        count = db.query(Observation).filter(
-            Observation.member_id == observation.member_id,
-            Observation.measured_at == observation.measured_at,
-            Observation.report_id == observation.report_id,
-        ).count()
-        event.summary = f"{count} 项指标"
+    """v1 兼容入口：委托 services.timeline.ensure_report_node，不再写 TimelineEvent。
+
+    手动录入的指标（report_id 为空）按 U2 首版不生成节点。
+    """
+    if observation.report_id is None:
+        return
+    report = db.get(Report, observation.report_id)
+    if report is None:
+        return
+    ensure_report_node(db, report)
 
 
 @router.get("", response_model=list[ObservationOut])
