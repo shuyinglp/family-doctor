@@ -7,8 +7,8 @@ RUN npm run build
 
 FROM python:3.11-slim
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-p1.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-p1.txt
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations

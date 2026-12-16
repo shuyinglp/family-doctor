@@ -4,14 +4,15 @@
 
 ## 项目状态
 
-需求、原型与详细设计已完成：[docs/PRD.md](docs/PRD.md)（产品需求）、[docs/design.md](docs/design.md)（系统详细设计）、[docs/requirements.md](docs/requirements.md)（需求基线）、`prototype/index.html`（九页原型）。当前阶段：P0 后端与前端已完成并验证。
+需求、原型与详细设计已完成：[docs/PRD.md](docs/PRD.md)（产品需求）、[docs/design.md](docs/design.md)（系统详细设计）、[docs/requirements.md](docs/requirements.md)（需求基线）、`prototype/index.html`（九页原型）。当前阶段：P0 + P1 已完成并验证。
 
 ## 本地运行
 
 ```bash
 # 后端（首次需创建虚拟环境并安装依赖）
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
+.venv/Scripts/python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt -r requirements-p1.txt
+cp .env.example .env   # 然后填写 DEEPSEEK_API_KEY
 .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # 前端开发模式（另一个终端）
@@ -33,12 +34,18 @@ docker compose up --build -d
 ## P0 已实现
 
 - 成员档案：新增、查询、编辑、删除（级联清理关联数据）
-- 报告上传：文件存储、SHA-256 去重、状态记录；P1 接入 OCR/LLM 识别
 - 指标录入：原值/数值双存、参考区间判定、人工修订与版本链
-- 时间线：指标入库自动生成事件
-- 趋势图：同指标跨报告折线
-- 数据导出与全量删除、参考区间种子数据（含儿科区间）
-- Alembic 初始迁移、前端构建、Docker Compose
+- 时间线：指标入库自动生成事件；趋势图；数据导出与全量删除
+- 参考区间种子数据（含儿科区间）、Alembic 初始迁移、Docker Compose
+
+## P1 已实现
+
+- 报告上传后自动解析：PDF 文字层提取，扫描页/图片走 RapidOCR
+- 调用 DeepSeek 前自动去标识化（姓名、证件号、电话、地址、医院）
+- LLM 按 JSON Schema 抽取指标，服务端解析数值/单位/参考区间并计算置信度
+- 待校对字段入库，前端校对页支持逐行编辑、勾选与确认入库
+- 确认后生成正式指标、时间线事件；低置信度字段高亮提示
+- 解析状态轮询、失败原因展示；未配置 API Key 时给出明确提示
 
 ## 约定
 

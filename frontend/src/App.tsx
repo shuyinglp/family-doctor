@@ -3,15 +3,17 @@ import type { FormEvent, ReactNode } from 'react'
 import {
   api,
   jsonInit,
+  type ExtractedField,
   type Member,
   type Observation,
+  type ParseJob,
   type Report,
   type Stats,
   type TimelineEvent,
   type TrendPoint,
 } from './api'
 
-type Page = 'dashboard' | 'members' | 'reports' | 'observations' | 'timeline' | 'trends' | 'settings'
+type Page = 'dashboard' | 'members' | 'reports' | 'proof' | 'observations' | 'timeline' | 'trends' | 'settings'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -61,6 +63,10 @@ export default function App() {
   const [memberForm, setMemberForm] = useState(emptyMember)
   const [reportForm, setReportForm] = useState({ member_id: 0, report_type: '体检报告', hospital: '', report_date: '', file: null as File | null })
   const [obsForm, setObsForm] = useState(emptyObservation)
+  const [proofReport, setProofReport] = useState<Report | null>(null)
+  const [proofFields, setProofFields] = useState<ExtractedField[]>([])
+  const [proofJob, setProofJob] = useState<ParseJob | null>(null)
+  const [checkedFields, setCheckedFields] = useState<number[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -87,11 +93,65 @@ export default function App() {
 
   useEffect(() => { void load(page) }, [page, selectedMember])
 
+  useEffect(() => {
+    const proofId = Number(new URLSearchParams(window.location.search).get('proof'))
+    if (!proofId) return
+    void api<Report[]>('/reports').then((list) => {
+      const report = list.find((r) => r.id === proofId)
+      if (report) openProof(report)
+    }).catch(() => undefined)
+  }, [])
+
   async function loadTrend() {
     if (!selectedMember || !trendItem) return
     try {
       setError('')
       setTrend(await api<TrendPoint[]>(`/trends/${encodeURIComponent(trendItem)}?member_id=${selectedMember}`))
+    } catch (e) { setError((e as Error).message) }
+  }
+
+  async function loadProof(reportId: number) {
+    try {
+      const [fields, job] = await Promise.all([
+        api<ExtractedField[]>(`/reports/${reportId}/fields`),
+        api<ParseJob>(`/reports/${reportId}/job`),
+      ])
+      setProofFields(fields)
+      setProofJob(job)
+      setCheckedFields(fields.filter((f) => !f.confirmed).map((f) => f.id))
+    } catch (e) { setError((e as Error).message) }
+  }
+
+  function openProof(report: Report) {
+    setProofReport(report)
+    setError('')
+    setPage('proof')
+    void loadProof(report.id)
+  }
+
+  useEffect(() => {
+    if (page !== 'proof' || !proofReport) return
+    const status = proofJob?.status
+    if (status !== 'queued' && status !== 'running') return
+    const timer = window.setInterval(() => { void loadProof(proofReport.id) }, 2000)
+    return () => window.clearInterval(timer)
+  }, [page, proofReport, proofJob?.status])
+
+  function updateProofField(id: number, key: keyof ExtractedField, value: string) {
+    setProofFields((fields) => fields.map((f) => f.id === id ? { ...f, [key]: value } : f))
+  }
+
+  async function confirmProof() {
+    if (!proofReport) return
+    const fields = proofFields
+      .filter((f) => checkedFields.includes(f.id))
+      .map((f) => ({ id: f.id, item_name: f.item_name, value_raw: f.value_raw, unit: f.unit, ref_text: f.ref_text, flag: f.flag }))
+    if (!fields.length) { setError('请至少勾选一项指标'); return }
+    try {
+      await api(`/reports/${proofReport.id}/confirm`, jsonInit('POST', { fields }))
+      setNotice('已确认入库，指标与时间线已更新')
+      setPage('reports')
+      await load('reports')
     } catch (e) { setError((e as Error).message) }
   }
 
@@ -234,10 +294,56 @@ export default function App() {
       </div>
       <div className="card">
         <div className="card-head"><h2>报告列表</h2></div>
-        <table><thead><tr><th>文件</th><th>成员</th><th>类型</th><th>医院</th><th>日期</th><th>状态</th></tr></thead>
-          <tbody>{reports.map((r) => <tr key={r.id}><td>{r.original_name}</td><td>{memberName(r.member_id)}</td><td>{r.report_type}</td><td>{r.hospital || '—'}</td><td className="num">{r.report_date || '—'}</td><td><span className="tag">{r.parse_status}</span></td></tr>)}</tbody>
+        <table><thead><tr><th>文件</th><th>成员</th><th>类型</th><th>医院</th><th>日期</th><th>状态</th><th className="r">操作</th></tr></thead>
+          <tbody>{reports.map((r) => <tr key={r.id}><td>{r.original_name}</td><td>{memberName(r.member_id)}</td><td>{r.report_type}</td><td>{r.hospital || '—'}</td><td className="num">{r.report_date || '—'}</td><td><span className="tag">{r.parse_status}</span></td><td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button></td></tr>)}</tbody>
         </table>
         {reports.length === 0 && <p className="muted">还没有报告</p>}
+      </div>
+    </>
+  }
+
+  function renderProof() {
+    if (!proofReport) return <p className="muted">未选择报告</p>
+    const status = proofJob?.status ?? proofReport.parse_status
+    const busy = status === 'queued' || status === 'running'
+    const preview = `/api/reports/${proofReport.id}/file`
+    return <>
+      <div className="disclaimer" style={{ marginBottom: 16 }}>
+        {proofReport.original_name} · {memberName(proofReport.member_id)} · 状态：{status}
+        {busy && ' · 正在识别，页面将自动刷新'}
+      </div>
+      {proofJob?.error && <div className="error">{proofJob.error}。请检查 DEEPSEEK_API_KEY 配置后重新导入。</div>}
+      <div className="proof-grid">
+        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--line)' }}>
+            <a href={preview} target="_blank" rel="noreferrer">在新窗口打开原件</a>
+          </div>
+          {proofReport.original_name.toLowerCase().endsWith('.pdf')
+            ? <iframe src={preview} title="报告原件" style={{ width: '100%', height: 720, border: 0 }} />
+            : <img src={preview} alt="报告原件" style={{ width: '100%', display: 'block' }} />}
+        </div>
+        <div className="stack">
+          <div className="card" style={{ padding: 16 }}>
+            <div className="card-head"><h2>识别字段</h2><div className="spacer" /><span className="muted">{checkedFields.length} / {proofFields.length} 已勾选</span></div>
+            <table>
+              <thead><tr><th></th><th>项目</th><th>结果</th><th>单位</th><th>参考区间</th><th>置信度</th></tr></thead>
+              <tbody>{proofFields.map((f) => <tr key={f.id} className={f.confidence < 0.85 ? 'needs-confirm' : ''}>
+                <td><input type="checkbox" checked={checkedFields.includes(f.id)} onChange={(e) => setCheckedFields((ids) => e.target.checked ? [...ids, f.id] : ids.filter((id) => id !== f.id))} /></td>
+                <td><input value={f.item_name} onChange={(e) => updateProofField(f.id, 'item_name', e.target.value)} style={{ width: 120 }} /></td>
+                <td><input value={f.value_raw} onChange={(e) => updateProofField(f.id, 'value_raw', e.target.value)} style={{ width: 72 }} /></td>
+                <td><input value={f.unit} onChange={(e) => updateProofField(f.id, 'unit', e.target.value)} style={{ width: 72 }} /></td>
+                <td><input value={f.ref_text} onChange={(e) => updateProofField(f.id, 'ref_text', e.target.value)} style={{ width: 96 }} /></td>
+                <td className="num muted">{f.confidence.toFixed(2)}{f.confidence < 0.85 && <span className="tag low">需确认</span>}</td>
+              </tr>)}</tbody>
+            </table>
+            {proofFields.length === 0 && <p className="muted">{busy ? '正在识别报告内容' : '没有识别到字段，请检查报告或手动录入指标'}</p>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--line)' }}>
+              <button className="btn sm" onClick={() => setPage('reports')}>返回列表</button>
+              <button className="btn sm accent" onClick={confirmProof} disabled={busy || proofFields.length === 0}>确认入库</button>
+            </div>
+          </div>
+          <div className="disclaimer">低置信度字段已高亮。确认后生成正式指标与时间线事件。</div>
+        </div>
       </div>
     </>
   }
@@ -339,7 +445,8 @@ export default function App() {
   const titles: Record<Page, [string, string]> = {
     dashboard: ['家庭总览', '本机私有部署 · 家庭健康档案'],
     members: ['成员管理', '维护家庭成员基本档案'],
-    reports: ['报告导入', '归档原始报告，P1 接入自动识别'],
+    reports: ['报告导入', '归档原始报告，自动识别后需人工校对'],
+    proof: ['报告校对', '核对识别结果，确认后才进入健康档案'],
     observations: ['指标记录', '录入与修订家庭成员的健康指标'],
     timeline: ['健康时间线', '按时间查看检查与就诊事件'],
     trends: ['指标趋势', '同一指标的历次结果变化'],
@@ -356,7 +463,7 @@ export default function App() {
       <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
     <div className="main">
-      <header className="topbar"><strong>家庭医生 Agent</strong><span className="spacer" /><span className="muted">P0 本地版本</span></header>
+      <header className="topbar"><strong>家庭医生 Agent</strong><span className="spacer" /><span className="muted">P1 本地版本</span></header>
       <main className="page">
         <div className="page-head"><div><h1>{titles[page][0]}</h1><p className="secondary">{titles[page][1]}</p></div></div>
         {error && <div className="error">{error}</div>}
@@ -364,6 +471,7 @@ export default function App() {
         {page === 'dashboard' && renderDashboard()}
         {page === 'members' && renderMembers()}
         {page === 'reports' && renderReports()}
+        {page === 'proof' && renderProof()}
         {page === 'observations' && renderObservations()}
         {page === 'timeline' && renderTimeline()}
         {page === 'trends' && renderTrends()}

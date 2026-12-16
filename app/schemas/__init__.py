@@ -138,3 +138,39 @@ class HealthStats(BaseModel):
     reports: int
     observations: int
     attention: int
+
+
+class ExtractedFieldOut(ORMModel):
+    id: int
+    job_id: int
+    item_name: str
+    value_raw: str
+    unit: str
+    ref_text: str
+    flag: str
+    confidence: float
+    page_no: int | None
+    region: str | None
+    confirmed: bool
+
+
+class ConfirmField(BaseModel):
+    id: int
+    item_name: str | None = None
+    value_raw: str | None = None
+    unit: str | None = None
+    ref_text: str | None = None
+    flag: str | None = None
+
+
+class ConfirmPayload(BaseModel):
+    fields: list[ConfirmField]
+
+
+class ParseJobOut(ORMModel):
+    id: int
+    report_id: int
+    stage: str
+    status: str
+    error: str | None
+    retry_count: int

@@ -67,6 +67,29 @@ export interface Stats {
   attention: number
 }
 
+export interface ExtractedField {
+  id: number
+  job_id: number
+  item_name: string
+  value_raw: string
+  unit: string
+  ref_text: string
+  flag: string
+  confidence: number
+  page_no: number | null
+  region: string | null
+  confirmed: boolean
+}
+
+export interface ParseJob {
+  id: number
+  report_id: number
+  stage: string
+  status: string
+  error: string | null
+  retry_count: number
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init)
   if (!response.ok) {

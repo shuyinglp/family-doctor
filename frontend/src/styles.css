@@ -91,6 +91,11 @@ tr:last-child td{border-bottom:0}
 .form-row label{flex:1;min-width:140px}
 .error{background:rgba(177,59,50,.08);color:var(--negative);border-radius:8px;padding:8px 12px;margin-bottom:16px}
 .disclaimer{background:var(--raised);border-radius:12px;padding:12px 16px;color:var(--text-2);font-size:13px}
+.proof-grid{display:grid;grid-template-columns:minmax(320px,1fr) minmax(480px,1.3fr);gap:16px}
+.proof-grid table input{height:32px;padding:0 8px;font-size:13px}
+tr.needs-confirm{background:rgba(162,96,15,.07)}
+tr.needs-confirm td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
+@media(max-width:1100px){.proof-grid{grid-template-columns:1fr}}
 
 .bracket{width:64px;height:8px;border-radius:4px;background:#e3dccf;position:relative;display:inline-block;vertical-align:middle}
 .bracket .band{position:absolute;top:0;bottom:0;background:rgba(47,107,90,.24)}
