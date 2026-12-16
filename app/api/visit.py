@@ -8,7 +8,7 @@ from ..db import get_db
 from ..models import Member, Observation, Report
 from ..schemas import VisitRequest
 from ..services.ai import build_context
-from ..services.llm import _parse_json, call_deepseek
+from ..services.llm import _parse_json, call_llm
 
 router = APIRouter(prefix="/visit", tags=["visit"])
 
@@ -52,7 +52,8 @@ def prepare_visit(payload: VisitRequest, db: Session = Depends(get_db)):
             },
             ensure_ascii=False,
         )
-        data = _parse_json(call_deepseek(SYSTEM, user))
+        raw, _ = call_llm(SYSTEM, user)
+        data = _parse_json(raw)
         questions = [str(q) for q in data.get("questions", []) if str(q).strip()][:6] or fallback
     except Exception:
         questions = fallback

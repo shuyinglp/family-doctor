@@ -5,9 +5,24 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api import chat, data, growth, insights, members, observations, reminders, reports, timeline, trends, visit, wearable
+from .api import (
+    chat,
+    data,
+    growth,
+    insights,
+    members,
+    models_config,
+    observations,
+    reminders,
+    reports,
+    timeline,
+    trends,
+    visit,
+    wearable,
+)
 from .config import BASE_DIR, settings
 from .db import SessionLocal, init_db
+from .services.model_config import seed_default_config
 from .services.seed import seed_reference_ranges
 
 
@@ -17,6 +32,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_reference_ranges(db)
+        seed_default_config(db)
     finally:
         db.close()
     yield
@@ -43,6 +59,7 @@ app.include_router(visit.router, prefix="/api")
 app.include_router(reminders.router, prefix="/api")
 app.include_router(growth.router, prefix="/api")
 app.include_router(wearable.router, prefix="/api")
+app.include_router(models_config.router, prefix="/api")
 
 
 @app.get("/api/health")

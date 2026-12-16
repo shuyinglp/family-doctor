@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..models import ChatMessage, Insight, Member, Observation
 from .deident import deidentify
-from .llm import _parse_json, call_deepseek
+from .llm import _parse_json, call_llm
 
 SUMMARY_SYSTEM = """你是家庭健康档案的分析助手。只基于提供的数据做信息整理，不诊断、不开处方、不给治疗方案。
 输出严格 JSON：{"summary":"总体概述","trends":[{"text":"趋势描述","evidence":[证据编号]}],"attention":[{"text":"需关注项","evidence":[证据编号]}],"questions":["建议问医生的问题"]}
@@ -97,13 +97,13 @@ def _fallback_summary(context: dict) -> dict:
 
 def generate_summary(db: Session, member_ids: list[int], start: date | None = None, end: date | None = None) -> Insight:
     context = build_context(db, member_ids, start, end)
-    model = "deepseek-chat"
+    model = "local-fallback"
     try:
         user = "成员与数据：\n" + json.dumps(
             {"members": context["members"], "observations": context["observations"]},
             ensure_ascii=False,
         )
-        raw = call_deepseek(SUMMARY_SYSTEM, user)
+        raw, model = call_llm(SUMMARY_SYSTEM, user)
         data = _parse_json(raw)
         if not isinstance(data, dict) or not data.get("summary"):
             raise ValueError("模型返回格式不符合预期")
@@ -146,7 +146,8 @@ def chat_answer(db: Session, question: str, member_ids: list[int]) -> ChatMessag
             {"members": context["members"], "observations": context["observations"]},
             ensure_ascii=False,
         )
-        data = _parse_json(call_deepseek(CHAT_SYSTEM, user))
+        raw, _ = call_llm(CHAT_SYSTEM, user)
+        data = _parse_json(raw)
         if not isinstance(data, dict) or not data.get("answer"):
             raise ValueError("模型返回格式不符合预期")
     except Exception:

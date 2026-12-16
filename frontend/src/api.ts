@@ -167,6 +167,35 @@ export interface WearableReading {
   unit: string
 }
 
+export interface ModelConfig {
+  id: number
+  name: string
+  provider: string
+  base_url: string
+  api_key_set: boolean
+  api_key_masked: string
+  model: string
+  temperature: number
+  enabled: boolean
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface ModelPreset {
+  id: string
+  name: string
+  base_url: string
+  model: string
+  needs_key: boolean
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  message: string
+  latency_ms: number | null
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, init)
   if (!response.ok) {

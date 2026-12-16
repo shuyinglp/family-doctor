@@ -258,3 +258,53 @@ class WearableReading(BaseModel):
 class WearableImport(BaseModel):
     member_id: int
     readings: list[WearableReading] = Field(min_length=1)
+
+
+class ModelConfigCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    provider: str = "custom"
+    base_url: str = Field(min_length=1, max_length=255)
+    api_key: str = ""
+    model: str = Field(min_length=1, max_length=128)
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    enabled: bool = True
+    is_active: bool = False
+
+
+class ModelConfigUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    provider: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    enabled: bool | None = None
+    is_active: bool | None = None
+
+
+class ModelConfigOut(ORMModel):
+    id: int
+    name: str
+    provider: str
+    base_url: str
+    api_key_set: bool
+    api_key_masked: str
+    model: str
+    temperature: float
+    enabled: bool
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModelTestRequest(BaseModel):
+    base_url: str
+    api_key: str = ""
+    model: str
+    provider: str = "custom"
+
+
+class ModelTestResult(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int | None = None

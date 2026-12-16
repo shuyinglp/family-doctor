@@ -3,7 +3,8 @@ import re
 
 import httpx
 
-from ..config import settings
+from ..db import SessionLocal
+from .model_config import chat_url, get_active_config
 
 SYSTEM_PROMPT = """你是中文医院检验报告的结构化助手。只提取报告中的检验/检查指标，不要解释，不要给出诊断或建议。
 输出严格 JSON：{"fields":[{"item_name":"项目名称","value_raw":"原始结果文本","unit":"单位","ref_text":"参考区间原文","flag":"normal|high|low|unknown","confidence":0.0到1.0,"page_no":页码整数或null}]}
@@ -72,29 +73,50 @@ def _normalize(data: object) -> list[dict]:
     return result
 
 
+def call_llm(
+    system: str,
+    user: str,
+    temperature: float | None = None,
+) -> tuple[str, str]:
+    """按当前激活的模型配置发起 OpenAI 兼容请求。
+
+    返回 (响应文本, 实际使用的模型名)。无可用配置或未填密钥时抛错，
+    由调用方回退到本地规则。密钥与地址均来自本机配置，不硬编码。
+    """
+    db = SessionLocal()
+    try:
+        config = get_active_config(db)
+        if config is None:
+            raise RuntimeError("尚未配置可用模型，请在设置中启用一个模型配置")
+        if not config.api_key and config.provider != "ollama":
+            raise RuntimeError("当前模型的 API Key 未配置，请在设置中填写")
+        payload = {
+            "model": config.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user[:24000]},
+            ],
+            "temperature": config.temperature if temperature is None else temperature,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {"Content-Type": "application/json"}
+        if config.api_key:
+            headers["Authorization"] = f"Bearer {config.api_key}"
+        with httpx.Client(timeout=180, trust_env=True) as client:
+            response = client.post(chat_url(config.base_url), headers=headers, json=payload)
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+        return content, config.model
+    finally:
+        db.close()
+
+
 def call_deepseek(system: str, user: str, temperature: float = 0.2) -> str:
-    api_key = settings.deepseek_api_key
-    if not api_key:
-        raise RuntimeError("DEEPSEEK_API_KEY 未配置，无法调用模型")
-    payload = {
-        "model": "deepseek-chat",
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user[:24000]},
-        ],
-        "temperature": temperature,
-        "response_format": {"type": "json_object"},
-    }
-    with httpx.Client(timeout=180, trust_env=True) as client:
-        response = client.post(
-            "https://api.deepseek.com/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json=payload,
-        )
-        response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+    """兼容旧调用点；新代码应使用 call_llm 以获取模型名。"""
+    content, _ = call_llm(system, user, temperature=temperature)
+    return content
 
 
 def extract_fields(text: str) -> list[dict]:
-    content = call_deepseek(SYSTEM_PROMPT, text[:16000], temperature=0)
+    content, _ = call_llm(SYSTEM_PROMPT, text[:16000], temperature=0)
     return _normalize(_parse_json(content))

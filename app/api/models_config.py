@@ -1,0 +1,130 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import ModelConfig
+from ..schemas import (
+    ModelConfigCreate,
+    ModelConfigOut,
+    ModelConfigUpdate,
+    ModelTestRequest,
+    ModelTestResult,
+)
+from ..services.model_config import (
+    PROVIDER_PRESETS,
+    activate_config,
+    mask_key,
+    seed_default_config,
+    test_connection,
+)
+
+router = APIRouter(prefix="/models", tags=["models"])
+
+
+def to_out(config: ModelConfig) -> ModelConfigOut:
+    return ModelConfigOut(
+        id=config.id,
+        name=config.name,
+        provider=config.provider,
+        base_url=config.base_url,
+        api_key_set=bool(config.api_key),
+        api_key_masked=mask_key(config.api_key),
+        model=config.model,
+        temperature=config.temperature,
+        enabled=config.enabled,
+        is_active=config.is_active,
+        created_at=config.created_at,
+        updated_at=config.updated_at,
+    )
+
+
+@router.get("/presets")
+def list_presets():
+    return PROVIDER_PRESETS
+
+
+@router.get("", response_model=list[ModelConfigOut])
+def list_models(db: Session = Depends(get_db)):
+    seed_default_config(db)
+    return [to_out(c) for c in db.query(ModelConfig).order_by(ModelConfig.id).all()]
+
+
+@router.post("", response_model=ModelConfigOut, status_code=201)
+def create_model(payload: ModelConfigCreate, db: Session = Depends(get_db)):
+    config = ModelConfig(**payload.model_dump())
+    if config.is_active:
+        db.query(ModelConfig).update({ModelConfig.is_active: False})
+    db.add(config)
+    db.commit()
+    db.refresh(config)
+    return to_out(config)
+
+
+@router.patch("/{config_id}", response_model=ModelConfigOut)
+def update_model(config_id: int, payload: ModelConfigUpdate, db: Session = Depends(get_db)):
+    config = db.get(ModelConfig, config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    data = payload.model_dump(exclude_unset=True)
+    # 前端传来掩码或空串时表示不改动密钥
+    if data.get("api_key") in (None, "", mask_key(config.api_key)):
+        data.pop("api_key", None)
+    for key, value in data.items():
+        setattr(config, key, value)
+    if config.is_active:
+        db.query(ModelConfig).filter(ModelConfig.id != config_id).update({ModelConfig.is_active: False})
+    db.commit()
+    db.refresh(config)
+    return to_out(config)
+
+
+@router.post("/{config_id}/activate", response_model=list[ModelConfigOut])
+def activate(config_id: int, db: Session = Depends(get_db)):
+    config = db.get(ModelConfig, config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    if not config.enabled:
+        raise HTTPException(status_code=400, detail="已禁用的配置不能设为默认")
+    try:
+        activate_config(db, config_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return [to_out(c) for c in db.query(ModelConfig).order_by(ModelConfig.id).all()]
+
+
+@router.delete("/{config_id}", status_code=204)
+def delete_model(config_id: int, db: Session = Depends(get_db)):
+    config = db.get(ModelConfig, config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    was_active = config.is_active
+    db.delete(config)
+    db.commit()
+    if was_active:
+        # 删除当前默认后自动启用剩余第一个可用配置
+        remaining = db.query(ModelConfig).filter(ModelConfig.enabled.is_(True)).order_by(ModelConfig.id).first()
+        if remaining:
+            remaining.is_active = True
+            db.commit()
+
+
+@router.post("/test", response_model=ModelTestResult)
+def test_model(payload: ModelTestRequest, db: Session = Depends(get_db)):
+    ok, message, latency = test_connection(db, payload)
+    return ModelTestResult(ok=ok, message=message, latency_ms=latency)
+
+
+@router.post("/{config_id}/test", response_model=ModelTestResult)
+def test_saved_model(config_id: int, db: Session = Depends(get_db)):
+    """使用已保存配置的真实密钥测试连通性，避免前端回传掩码密钥。"""
+    config = db.get(ModelConfig, config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    payload = ModelTestRequest(
+        base_url=config.base_url,
+        api_key=config.api_key,
+        model=config.model,
+        provider=config.provider,
+    )
+    ok, message, latency = test_connection(db, payload)
+    return ModelTestResult(ok=ok, message=message, latency_ms=latency)

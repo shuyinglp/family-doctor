@@ -9,6 +9,9 @@ import {
   type GrowthPoint,
   type Insight,
   type Member,
+  type ModelConfig,
+  type ModelPreset,
+  type ModelTestResult,
   type Observation,
   type ParseJob,
   type Reminder,
@@ -21,7 +24,7 @@ import {
   type WearableReading,
 } from './api'
 
-type Page = 'dashboard' | 'members' | 'reports' | 'proof' | 'observations' | 'timeline' | 'trends' | 'insights' | 'visit' | 'reminders' | 'growth' | 'wearable' | 'settings'
+type Page = 'dashboard' | 'members' | 'reports' | 'proof' | 'observations' | 'timeline' | 'trends' | 'insights' | 'visit' | 'reminders' | 'growth' | 'wearable' | 'models' | 'settings'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -38,6 +41,7 @@ const ICONS: Record<string, ReactNode> = {
   bell: <><path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4z" /><path d="M10 20h4" /></>,
   growth: <><path d="M3 20h18" /><path d="m4 17 5-6 4 3 7-9" /><path d="M17 5h3v3" /></>,
   watch: <><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M9 7V4h6v3M9 17v3h6v-3" /></>,
+  server: <><rect x="4" y="4" width="16" height="6" rx="1.5" /><rect x="4" y="14" width="16" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   upload: <><path d="M12 16V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4 16v3.5h16V16" /></>,
   download: <><path d="M12 4v11" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M4 19h16" /></>,
@@ -60,6 +64,7 @@ const NAV: { id: Page; label: string; icon: string; group: string }[] = [
   { id: 'reminders', label: '提醒随访', icon: 'bell', group: '智能工具' },
   { id: 'growth', label: '儿童生长曲线', icon: 'growth', group: '智能工具' },
   { id: 'wearable', label: '可穿戴导入', icon: 'watch', group: '智能工具' },
+  { id: 'models', label: '模型配置', icon: 'server', group: '工具' },
   { id: 'settings', label: '设置', icon: 'settings', group: '工具' },
 ]
 
@@ -104,6 +109,11 @@ export default function App() {
   const [growth, setGrowth] = useState<GrowthPoint[]>([])
   const [wearableDraft, setWearableDraft] = useState<WearableReading[]>([])
   const [wearableForm, setWearableForm] = useState({ date: new Date().toISOString().slice(0, 10), item_code: 'GLU', value: '', unit: '' })
+  const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([])
+  const [modelPresets, setModelPresets] = useState<ModelPreset[]>([])
+  const [modelForm, setModelForm] = useState({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, enabled: true })
+  const [modelEditing, setModelEditing] = useState(false)
+  const [modelTest, setModelTest] = useState<ModelTestResult | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -130,6 +140,14 @@ export default function App() {
       }
       if (target === 'reminders') setReminders(await api<Reminder[]>('/reminders'))
       if (target === 'growth' && selectedMember) setGrowth(await api<GrowthPoint[]>(`/growth?member_id=${selectedMember}`))
+      if (target === 'models') {
+        const [configs, presets] = await Promise.all([
+          api<ModelConfig[]>('/models'),
+          api<ModelPreset[]>('/models/presets'),
+        ])
+        setModelConfigs(configs)
+        setModelPresets(presets)
+      }
     } catch (e) {
       setError((e as Error).message)
     }
@@ -587,6 +605,82 @@ export default function App() {
     </div>
   }
 
+  function applyPreset(presetId: string) {
+    const preset = modelPresets.find((p) => p.id === presetId)
+    if (!preset) return
+    setModelForm((f) => ({ ...f, provider: preset.id, base_url: preset.base_url, model: preset.model, name: f.name || preset.name }))
+  }
+
+  function startNewModel() {
+    setModelForm({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, enabled: true })
+    setModelEditing(true)
+    setModelTest(null)
+    setError('')
+  }
+
+  function editModel(c: ModelConfig) {
+    setModelForm({ id: c.id, name: c.name, provider: c.provider, base_url: c.base_url, api_key: '', model: c.model, temperature: c.temperature, enabled: c.enabled })
+    setModelEditing(true)
+    setModelTest(null)
+    setError('')
+  }
+
+  async function saveModel(e: FormEvent) {
+    e.preventDefault()
+    if (!modelForm.name || !modelForm.base_url || !modelForm.model) { setError('请填写名称、服务地址与模型名称'); return }
+    const body = {
+      name: modelForm.name,
+      provider: modelForm.provider,
+      base_url: modelForm.base_url,
+      api_key: modelForm.api_key,
+      model: modelForm.model,
+      temperature: Number(modelForm.temperature),
+      enabled: modelForm.enabled,
+    }
+    setBusy('model-save')
+    try {
+      if (modelForm.id) await api(`/models/${modelForm.id}`, jsonInit('PATCH', body))
+      else await api('/models', jsonInit('POST', { ...body, is_active: modelConfigs.length === 0 }))
+      setModelConfigs(await api<ModelConfig[]>('/models'))
+      setModelEditing(false)
+      setNotice(modelForm.id ? '模型配置已更新' : '模型配置已添加')
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
+  async function activateModel(c: ModelConfig) {
+    try {
+      setModelConfigs(await api<ModelConfig[]>(`/models/${c.id}/activate`, { method: 'POST' }))
+      setNotice(`已将「${c.name}」设为默认模型`)
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  async function deleteModel(c: ModelConfig) {
+    if (!window.confirm(`确认删除模型配置「${c.name}」？`)) return
+    try {
+      await api(`/models/${c.id}`, { method: 'DELETE' })
+      setModelConfigs(await api<ModelConfig[]>('/models'))
+      setNotice('模型配置已删除')
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  async function testModel(c?: ModelConfig) {
+    setBusy('model-test')
+    setModelTest(null)
+    try {
+      const result = c
+        ? await api<ModelTestResult>(`/models/${c.id}/test`, { method: 'POST' })
+        : await api<ModelTestResult>('/models/test', jsonInit('POST', {
+            base_url: modelForm.base_url,
+            api_key: modelForm.api_key,
+            model: modelForm.model,
+            provider: modelForm.provider,
+          }))
+      setModelTest(result)
+    } catch (err) { setModelTest({ ok: false, message: (err as Error).message, latency_ms: null }) }
+    finally { setBusy('') }
+  }
+
   function evMark(evid: Evidence[], n: number, key: string) {
     const e = evid.find((x) => x.index === n)
     return <abbr key={key} className="ev" title={e ? `${e.label} · ${e.item_name} ${e.value}${e.unit}（${e.date}）${e.flag === 'high' ? '偏高' : e.flag === 'low' ? '偏低' : ''}` : '来源不可用'}>#{n}</abbr>
@@ -768,9 +862,61 @@ export default function App() {
     </div>
   }
 
+  function renderModels() {
+    return <div className="stack">
+      <div className="card">
+        <div className="card-head"><h2>已配置的模型</h2><div className="spacer" /><button className="btn sm accent" onClick={startNewModel}><Icon name="plus" />新增模型</button></div>
+        {modelConfigs.map((c) => <div key={c.id} className={`model-row ${c.is_active ? 'active' : ''} ${c.enabled ? '' : 'disabled'}`}>
+          <div className="model-main">
+            <div className="model-title">{c.name} {c.is_active && <span className="tag accent">默认</span>} {!c.enabled && <span className="tag">已禁用</span>}</div>
+            <div className="model-meta"><span>{c.provider}</span><span className="num">{c.model}</span><span className="muted">{c.base_url}</span></div>
+            <div className="model-meta muted"><span>密钥 {c.api_key_set ? c.api_key_masked : '未设置'}</span><span>温度 {c.temperature}</span></div>
+          </div>
+          <div className="model-actions">
+            {!c.is_active && <button className="btn sm" disabled={!c.enabled} onClick={() => activateModel(c)}>设为默认</button>}
+            <button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button>
+            <button className="btn sm" onClick={() => editModel(c)}>编辑</button>
+            <button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button>
+          </div>
+        </div>)}
+        {modelConfigs.length === 0 && <p className="muted">还没有模型配置，点击「新增模型」开始。</p>}
+      </div>
+
+      {modelEditing && <div className="card">
+        <div className="card-head"><h2>{modelForm.id ? '编辑模型' : '新增模型'}</h2><div className="spacer" /><button className="btn sm" onClick={() => setModelEditing(false)}>收起</button></div>
+        <form className="form-row" onSubmit={saveModel}>
+          <label>预设服务商<select value={modelForm.provider} onChange={(e) => { setModelForm({ ...modelForm, provider: e.target.value }); applyPreset(e.target.value) }}>
+            {modelPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select></label>
+          <label>配置名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} placeholder="如：主力模型" required /></label>
+          <label className="full">服务地址 (base_url)<input value={modelForm.base_url} onChange={(e) => setModelForm({ ...modelForm, base_url: e.target.value })} placeholder="https://api.deepseek.com" required /></label>
+          <label>模型名称<input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} placeholder="deepseek-chat" required /></label>
+          <label>API Key<input type="password" value={modelForm.api_key} onChange={(e) => setModelForm({ ...modelForm, api_key: e.target.value })} placeholder={modelForm.id ? '留空表示不修改' : '本地保存，仅发送去标识化数据'} /></label>
+          <label>温度<input value={modelForm.temperature} onChange={(e) => setModelForm({ ...modelForm, temperature: Number(e.target.value) })} inputMode="decimal" /></label>
+          <label className="check-line"><input type="checkbox" checked={modelForm.enabled} onChange={(e) => setModelForm({ ...modelForm, enabled: e.target.checked })} /> 启用此配置</label>
+          <div className="form-actions">
+            <button className="btn" type="button" onClick={() => testModel()} disabled={busy === 'model-test'}>{busy === 'model-test' ? '测试中…' : '测试连接'}</button>
+            <button className="btn accent" type="submit" disabled={busy === 'model-save'}>{busy === 'model-save' ? '保存中…' : '保存配置'}</button>
+          </div>
+        </form>
+        {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 12 }}>
+          {modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}
+        </div>}
+      </div>}
+
+      <div className="disclaimer">
+        密钥仅保存在本机 SQLite，接口返回时脱敏；只有启用且设为默认的模型会被 AI 摘要、问答与就诊准备使用。所有服务商均为 OpenAI 兼容协议，调用前数据已去标识化。未设置密钥或连接失败时自动使用本地规则兜底。
+      </div>
+    </div>
+  }
+
   function renderSettings() {
     return <div className="two-col">
       <div className="stack">
+        <div className="card"><div className="card-head"><h2>大模型配置</h2></div>
+          <p className="secondary">添加或切换 AI 摘要、问答、就诊准备所使用的大模型；支持任意 OpenAI 兼容服务商。</p>
+          <button className="btn" onClick={() => setPage('models')}><Icon name="server" />打开模型配置</button>
+        </div>
         <div className="card"><div className="card-head"><h2>数据导出</h2></div>
           <p className="secondary">导出成员、报告与指标的 JSON 数据；原始报告仍保留在本机 data/uploads。</p>
           <a className="btn" href="/api/data/export"><Icon name="download" />导出数据</a>
@@ -799,6 +945,7 @@ export default function App() {
     reminders: ['提醒随访', '复查与随访到期提醒'],
     growth: ['儿童生长曲线', '身高、体重、头围的月龄百分位观察'],
     wearable: ['可穿戴导入', '批量导入设备读数并按儿科规则判定'],
+    models: ['模型配置', '管理大模型服务商、地址与密钥（OpenAI 兼容协议）'],
     settings: ['设置', '数据导出与清理'],
   }
 
@@ -829,6 +976,7 @@ export default function App() {
         {page === 'reminders' && renderReminders()}
         {page === 'growth' && renderGrowth()}
         {page === 'wearable' && renderWearable()}
+        {page === 'models' && renderModels()}
         {page === 'settings' && renderSettings()}
       </main>
     </div>
