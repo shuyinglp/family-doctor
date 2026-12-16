@@ -1,0 +1,140 @@
+from datetime import date, datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MemberCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    relation: str = ""
+    gender: str = ""
+    birth_date: date | None = None
+    blood_type: str | None = None
+    allergies: str | None = None
+    chronic_conditions: str | None = None
+    past_surgeries: str | None = None
+    note: str | None = None
+
+
+class MemberUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    relation: str | None = None
+    gender: str | None = None
+    birth_date: date | None = None
+    blood_type: str | None = None
+    allergies: str | None = None
+    chronic_conditions: str | None = None
+    past_surgeries: str | None = None
+    note: str | None = None
+    archived: bool | None = None
+
+
+class MemberOut(ORMModel):
+    id: int
+    name: str
+    relation: str
+    gender: str
+    birth_date: date | None
+    blood_type: str | None
+    allergies: str | None
+    chronic_conditions: str | None
+    past_surgeries: str | None
+    note: str | None
+    archived: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportOut(ORMModel):
+    id: int
+    member_id: int
+    report_type: str
+    hospital: str
+    report_date: date | None
+    original_name: str
+    source_file: str
+    file_hash: str
+    page_count: int
+    parse_status: str
+    parse_error: str | None
+    created_at: datetime
+
+
+class ObservationCreate(BaseModel):
+    member_id: int
+    report_id: int | None = None
+    item_code: str = Field(min_length=1, max_length=64)
+    item_name: str = Field(min_length=1, max_length=128)
+    category: str = ""
+    value_raw: str = Field(min_length=1, max_length=128)
+    value_num: float | None = None
+    unit: str = ""
+    ref_low: float | None = None
+    ref_high: float | None = None
+    ref_text: str = ""
+    ref_source: str = "report"
+    flag: str = "unknown"
+    confidence: float = 1.0
+    page_no: int | None = None
+    region: str | None = None
+    measured_at: date
+
+
+class ObservationUpdate(BaseModel):
+    value_raw: str | None = None
+    value_num: float | None = None
+    unit: str | None = None
+    ref_text: str | None = None
+    flag: str | None = None
+    reason: str = ""
+
+
+class ObservationOut(ORMModel):
+    id: int
+    member_id: int
+    report_id: int | None
+    item_code: str
+    item_name: str
+    category: str
+    value_raw: str
+    value_num: float | None
+    unit: str
+    ref_low: float | None
+    ref_high: float | None
+    ref_text: str
+    ref_source: str
+    flag: str
+    confidence: float
+    page_no: int | None
+    region: str | None
+    measured_at: date
+    superseded_by_id: int | None
+
+
+class TimelineEventOut(ORMModel):
+    id: int
+    member_id: int
+    event_type: str
+    event_date: date
+    title: str
+    summary: str
+    report_id: int | None
+
+
+class TrendPoint(BaseModel):
+    date: date
+    value: float
+    flag: str
+    observation_id: int
+    report_id: int | None
+
+
+class HealthStats(BaseModel):
+    members: int
+    reports: int
+    observations: int
+    attention: int

@@ -1,0 +1,11 @@
+services:
+  family-doctor:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      HOST: 0.0.0.0
+    restart: unless-stopped

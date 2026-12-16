@@ -1,0 +1,57 @@
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
+
+from ..models import (
+    ExtractedField,
+    Insight,
+    Member,
+    Observation,
+    ObservationEditLog,
+    ParseJob,
+    ReferenceRange,
+    Reminder,
+    Report,
+    TimelineEvent,
+)
+from .storage import remove_file
+
+
+def purge_member(db: Session, member_id: int) -> None:
+    report_ids = [r[0] for r in db.query(Report.id).filter(Report.member_id == member_id).all()]
+    observation_ids = [o[0] for o in db.query(Observation.id).filter(Observation.member_id == member_id).all()]
+    job_ids = [j[0] for j in db.query(ParseJob.id).filter(ParseJob.report_id.in_(report_ids)).all()] if report_ids else []
+
+    if job_ids:
+        db.execute(delete(ExtractedField).where(ExtractedField.job_id.in_(job_ids)))
+    if observation_ids:
+        db.execute(delete(ObservationEditLog).where(ObservationEditLog.observation_id.in_(observation_ids)))
+    db.execute(delete(Observation).where(Observation.member_id == member_id))
+    db.execute(delete(TimelineEvent).where(TimelineEvent.member_id == member_id))
+    db.execute(delete(Insight).where(Insight.member_id == member_id))
+    db.execute(delete(Reminder).where(Reminder.member_id == member_id))
+    if job_ids:
+        db.execute(delete(ParseJob).where(ParseJob.id.in_(job_ids)))
+    for report in db.query(Report).filter(Report.member_id == member_id).all():
+        remove_file(report.source_file)
+    db.execute(delete(Report).where(Report.member_id == member_id))
+    db.execute(delete(Member).where(Member.id == member_id))
+    db.commit()
+
+
+def purge_all(db: Session) -> None:
+    for report in db.query(Report).all():
+        remove_file(report.source_file)
+    for model in (
+        ExtractedField,
+        ParseJob,
+        ObservationEditLog,
+        Observation,
+        TimelineEvent,
+        Insight,
+        Reminder,
+        Report,
+        Member,
+        ReferenceRange,
+    ):
+        db.execute(delete(model))
+    db.commit()

@@ -1,0 +1,49 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from .api import data, members, observations, reports, timeline, trends
+from .config import BASE_DIR, settings
+from .db import SessionLocal, init_db
+from .services.seed import seed_reference_ranges
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    db = SessionLocal()
+    try:
+        seed_reference_ranges(db)
+    finally:
+        db.close()
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(members.router, prefix="/api")
+app.include_router(reports.router, prefix="/api")
+app.include_router(observations.router, prefix="/api")
+app.include_router(timeline.router, prefix="/api")
+app.include_router(trends.router, prefix="/api")
+app.include_router(data.router, prefix="/api")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+dist = BASE_DIR / "frontend" / "dist"
+if dist.is_dir():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="static")

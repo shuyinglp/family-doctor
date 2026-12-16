@@ -1,0 +1,45 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import Member
+from ..schemas import MemberCreate, MemberOut, MemberUpdate
+from ..services.purge import purge_member
+
+router = APIRouter(prefix="/members", tags=["members"])
+
+
+@router.get("", response_model=list[MemberOut])
+def list_members(include_archived: bool = False, db: Session = Depends(get_db)):
+    query = db.query(Member)
+    if not include_archived:
+        query = query.filter(Member.archived.is_(False))
+    return query.order_by(Member.id).all()
+
+
+@router.post("", response_model=MemberOut, status_code=201)
+def create_member(payload: MemberCreate, db: Session = Depends(get_db)):
+    member = Member(**payload.model_dump())
+    db.add(member)
+    db.commit()
+    db.refresh(member)
+    return member
+
+
+@router.patch("/{member_id}", response_model=MemberOut)
+def update_member(member_id: int, payload: MemberUpdate, db: Session = Depends(get_db)):
+    member = db.get(Member, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(member, key, value)
+    db.commit()
+    db.refresh(member)
+    return member
+
+
+@router.delete("/{member_id}", status_code=204)
+def delete_member(member_id: int, db: Session = Depends(get_db)):
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    purge_member(db, member_id)
