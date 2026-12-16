@@ -91,7 +91,8 @@ class ReferenceRange(Base):
 
 class Observation(Base):
     __tablename__ = "observations"
-    __table_args__ = (UniqueConstraint("member_id", "report_id", "item_code", "measured_at", name="uq_observation"),)
+    # 用 item_name 而非 item_code 判重：多数项目会归一到 OTHER，用 item_code 会误判为重复
+    __table_args__ = (UniqueConstraint("member_id", "report_id", "item_name", "measured_at", name="uq_observation"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)

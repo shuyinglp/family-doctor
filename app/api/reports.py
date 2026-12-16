@@ -128,11 +128,26 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
         }
 
     measured_at = report.report_date or date.today()
+    # 幂等：同一报告同一天同一项目只入库一次，避免重复点击或重名行触发唯一约束
+    existing_names = {
+        row[0]
+        for row in db.query(Observation.item_name)
+        .filter(
+            Observation.member_id == report.member_id,
+            Observation.report_id == report.id,
+            Observation.measured_at == measured_at,
+        )
+        .all()
+    }
     for item in payload.fields:
         field = field_map.get(item.id)
         if field is None:
             continue
         name = item.item_name or field.item_name
+        if name in existing_names:
+            field.confirmed = True
+            continue
+        existing_names.add(name)
         raw = item.value_raw or field.value_raw
         unit = item.unit if item.unit is not None else field.unit
         ref_text = item.ref_text if item.ref_text is not None else field.ref_text
