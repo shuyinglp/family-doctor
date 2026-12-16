@@ -6,6 +6,7 @@ from ..db import SessionLocal
 from ..models import ExtractedField, ParseJob, Report
 from .deident import deidentify
 from .llm import extract_fields
+from .local_extract import extract_fields_local
 from .text_extract import extract_text
 
 
@@ -37,7 +38,13 @@ def process_report(report_id: int) -> None:
         db.commit()
 
         clean_text = deidentify(text)
-        fields = extract_fields(clean_text)
+        # 优先用大模型抽取；未配置模型或调用失败时自动回退本地规则，保证无模型也能识别报告
+        source = "llm"
+        try:
+            fields = extract_fields(clean_text)
+        except Exception:
+            fields = extract_fields_local(clean_text)
+            source = "local"
 
         for item in fields:
             db.add(
@@ -56,6 +63,7 @@ def process_report(report_id: int) -> None:
 
         job.stage = "awaiting_review"
         job.status = "awaiting_review"
+        job.source = source
         job.finished_at = datetime.now()
         report.parse_status = "awaiting_review"
         db.commit()

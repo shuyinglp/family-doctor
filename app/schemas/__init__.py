@@ -172,6 +172,7 @@ class ParseJobOut(ORMModel):
     report_id: int
     stage: str
     status: str
+    source: str
     error: str | None
     retry_count: int
 

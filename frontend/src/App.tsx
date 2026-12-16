@@ -491,9 +491,14 @@ export default function App() {
     return <>
       <div className="disclaimer" style={{ marginBottom: 16 }}>
         {proofReport.original_name} · {memberName(proofReport.member_id)} · 状态：{status}
+        {proofJob?.source === 'local' && <span className="tag" style={{ marginLeft: 8 }}>本地规则识别</span>}
+        {proofJob?.source === 'llm' && <span className="tag accent" style={{ marginLeft: 8 }}>AI 识别</span>}
         {busy && ' · 正在识别，页面将自动刷新'}
       </div>
-      {proofJob?.error && <div className="error">{proofJob.error}。请检查 DEEPSEEK_API_KEY 配置后重新导入。</div>}
+      {proofJob?.source === 'local' && !busy && <div className="disclaimer" style={{ marginBottom: 16 }}>
+        本次未调用大模型，已从报告文字中按表格规则提取指标。识别结果置信度较低并已高亮，请逐行核对后再确认入库；如需更精准识别，可在「模型配置」中设置大模型后重新导入。
+      </div>}
+      {proofJob?.error && <div className="error">{proofJob.error}。</div>}
       <div className="proof-grid">
         <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
           <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--line)' }}>

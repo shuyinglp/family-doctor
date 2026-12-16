@@ -86,6 +86,7 @@ export interface ParseJob {
   report_id: number
   stage: string
   status: string
+  source: string
   error: string | null
   retry_count: number
 }

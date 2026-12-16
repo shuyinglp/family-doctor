@@ -51,6 +51,7 @@ class ParseJob(Base):
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), nullable=False, index=True)
     stage: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    source: Mapped[str] = mapped_column(String(16), default="llm", nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
