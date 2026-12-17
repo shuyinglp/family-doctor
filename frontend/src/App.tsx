@@ -299,7 +299,12 @@ export default function App() {
     try {
       setError('')
       setTrend(await api<TrendPoint[]>(`/trends/${encodeURIComponent(trendItem)}?member_id=${selectedMember}`))
-    } catch (e) { setError((e as Error).message) }
+    } catch (e) {
+      // FR-14：404（无趋势 / 单位未识别暂不可比）/ 409（多基准单位）不是异常，置空即可，避免整页报错
+      const msg = (e as Error).message
+      if (msg.includes('404') || msg.includes('409') || msg.includes('暂不可比')) { setTrend([]); return }
+      setError(msg)
+    }
   }
 
   async function loadProof(reportId: number) {
