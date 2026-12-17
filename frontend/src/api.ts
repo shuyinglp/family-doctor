@@ -16,6 +16,9 @@ export interface Report {
   id: number
   member_id: number
   report_type: string
+  /** FR-13：类型识别来源 auto / llm / manual / default */
+  report_type_source?: string
+  report_type_confidence?: number | null
   hospital: string
   report_date: string | null
   original_name: string
@@ -56,6 +59,11 @@ export interface Observation {
   flag: string
   measured_at: string
   superseded_by_id: number | null
+  /** FR-14：单位归一化结果（原文 value_num/unit 不变） */
+  analysis_value?: number | null
+  analysis_unit?: string | null
+  unit_convert_note?: string
+  unit_source?: string
 }
 
 export interface TimelineEvent {
@@ -74,6 +82,10 @@ export interface TrendPoint {
   flag: string
   observation_id: number
   report_id: number | null
+  /** FR-14：趋势统一用归一值 */
+  analysis_value?: number | null
+  analysis_unit?: string | null
+  unit_source?: string
 }
 
 export interface Stats {
@@ -99,6 +111,10 @@ export interface ExtractedField {
   descriptive: boolean
   confidence_label: string
   group: 'needs_confirm' | 'recognized' | 'descriptive'
+  /** FR-14：换算提示 */
+  analysis_unit?: string | null
+  unit_convert_note?: string
+  unit_source?: string
 }
 
 export interface ConfirmResult {

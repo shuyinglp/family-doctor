@@ -8,6 +8,7 @@ from ..db import get_db
 from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
 from ..schemas import ObservationCreate, ObservationOut, ObservationUpdate
 from ..services.timeline import ensure_report_node
+from ..services.units import normalize_observation
 
 router = APIRouter(prefix="/observations", tags=["observations"])
 
@@ -96,6 +97,7 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
             ref_source = "none"
 
     value_num = payload.value_num if payload.value_num is not None else _to_number(payload.value_raw)
+    unit_norm = normalize_observation(payload.item_code, value_num, payload.unit)
     observation = Observation(
         member_id=payload.member_id,
         report_id=payload.report_id,
@@ -114,6 +116,10 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         page_no=payload.page_no,
         region=payload.region,
         measured_at=payload.measured_at,
+        analysis_value=unit_norm["analysis_value"],
+        analysis_unit=unit_norm["analysis_unit"],
+        unit_convert_note=unit_norm["unit_convert_note"],
+        unit_source=unit_norm["unit_source"],
     )
     db.add(observation)
     db.flush()
@@ -143,6 +149,7 @@ def update_observation(observation_id: int, payload: ObservationUpdate, db: Sess
     if "value_raw" in fields or "value_num" in fields:
         values["flag"] = _resolve_flag(values["value_num"], old.ref_low, old.ref_high)
 
+    new_unit_norm = normalize_observation(old.item_code, values["value_num"], values["unit"])
     new = Observation(
         member_id=old.member_id,
         report_id=old.report_id,
@@ -161,6 +168,10 @@ def update_observation(observation_id: int, payload: ObservationUpdate, db: Sess
         page_no=old.page_no,
         region=old.region,
         measured_at=old.measured_at,
+        analysis_value=new_unit_norm["analysis_value"],
+        analysis_unit=new_unit_norm["analysis_unit"],
+        unit_convert_note=new_unit_norm["unit_convert_note"],
+        unit_source=new_unit_norm["unit_source"],
     )
     db.add(new)
     db.flush()

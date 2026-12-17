@@ -16,6 +16,9 @@ TARGETS = {
     "指标日期正确率": 1.0,
     "非数值记录进入指标表": 0,
     "报告 report_date 为空": 0,
+    # v4.1 新增（不做阈值展示，仅用于 DoD 判定）
+    "报告类型识别率": 1.0,
+    "跨单位错误对比": 0,
 }
 
 
@@ -53,12 +56,39 @@ def check() -> tuple[dict, bool]:
         # 5) 报告日期缺失
         date_missing = sum(1 for r in reports if r.report_date is None)
 
+        # 6) v4.1 新增：类型识别 / 单位归一 / 跨单位错误对比
+        # 6a) 类型已识别（非"其他"或有自动/人工来源）
+        typed = sum(
+            1 for r in reports
+            if r.report_type and (r.report_type != "其他" or r.report_type_source in {"auto", "llm", "manual"})
+        )
+        type_rate = typed / len(reports) if reports else 0
+        # 6b) 单位可归一的指标已带 analysis_unit（unit_source='same'/'table'），无缺失
+        normalized = sum(
+            1 for o in obs
+            if o.unit_source in {"same", "table"} and o.analysis_unit is not None
+        )
+        unknown = sum(1 for o in obs if o.unit_source == "unknown" or not o.unit_source)
+        # 6b-2) 回填完整性：v4.1 之前入库的指标 unit_source 不应还是 none（未跑 reindex）
+        pending = sum(1 for o in obs if o.unit_source == "none" or not o.unit_source)
+        # 6c) 跨单位错误对比：同一 item_code 出现多个 analysis_unit（排除 unknown）即异常
+        unit_sets: dict[str, set[str]] = {}
+        for o in obs:
+            if o.unit_source in {"same", "table"} and o.analysis_unit:
+                unit_sets.setdefault(o.item_code, set()).add(o.analysis_unit)
+        cross_unit_errors = sum(1 for units in unit_sets.values() if len(units) > 1)
+
         metrics = {
             "需人工逐行判断字段数": needs,
             "OTHER 占比": round(other_rate, 4),
             "指标日期正确率": round(date_rate, 4),
             "非数值记录进入指标表": desc_in_table,
             "报告 report_date 为空": date_missing,
+            "报告类型识别率": round(type_rate, 4),
+            "已归一指标数": normalized,
+            "未识别单位指标数": unknown,
+            "跨单位错误对比": cross_unit_errors,
+            "未归一待处理指标数": pending,
         }
         passed = (
             needs <= TARGETS["需人工逐行判断字段数"]
@@ -66,6 +96,9 @@ def check() -> tuple[dict, bool]:
             and date_rate >= TARGETS["指标日期正确率"]
             and desc_in_table <= TARGETS["非数值记录进入指标表"]
             and date_missing <= TARGETS["报告 report_date 为空"]
+            and type_rate >= 1.0
+            and cross_unit_errors <= 0
+            and pending == 0
         )
         return metrics, passed
     finally:
@@ -76,8 +109,11 @@ def main() -> None:
     metrics, passed = check()
     print("=== L0 数据地基回归基线 ===")
     for name, value in metrics.items():
-        target = TARGETS[name]
-        print(f"  {name}: {value}  (目标 {'≤' if name in ('需人工逐行判断字段数','非数值记录进入指标表','报告 report_date 为空') else '<' if name=='OTHER 占比' else '≥'}{target})")
+        target = TARGETS.get(name)
+        if target is None:
+            print(f"  {name}: {value}")
+            continue
+        print(f"  {name}: {value}  (目标 {'≤' if name in ('需人工逐行判断字段数','非数值记录进入指标表','报告 report_date 为空','跨单位错误对比') else '<' if name=='OTHER 占比' else '≥'}{target})")
     print("结论:", "全部达标 ✅" if passed else "未达标 ❌")
     sys.exit(0 if passed else 1)
 

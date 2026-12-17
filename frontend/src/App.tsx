@@ -92,6 +92,8 @@ const PAGE_META: Record<Page, [string, string]> = {
 
 const SUMMARY_LABEL: Record<string, string> = { overall: '总体结论', abnormal: '异常项解读', followup: '复查/就诊建议' }
 const EVENT_LABEL: Record<string, string> = { checkup: '体检', lab: '检验', visit: '就诊', imaging: '影像', medication: '用药', vaccine: '疫苗', surgery: '手术', hospitalization: '住院', illness: '病程', rehab: '康复', other: '其他' }
+// FR-13：7 大类报告类型（与后端 report_type.REPORT_TYPES 一致；旧文案「影像报告」已统一为「检查影像」）
+const REPORT_TYPE_OPTIONS = ['体检报告', '检验单', '检查影像', '病理报告', '出院小结', '门诊病历', '其他']
 
 const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '' }
 const emptyObservation = {
@@ -124,7 +126,7 @@ export default function App() {
   const [memberEditing, setMemberEditing] = useState(false)
   const [memberEditId, setMemberEditId] = useState(0)
   const [deletePicker, setDeletePicker] = useState('')
-  const [reportForm, setReportForm] = useState({ member_id: 0, report_type: '体检报告', hospital: '', report_date: '', file: null as File | null })
+  const [reportForm, setReportForm] = useState({ member_id: 0, report_type: '自动判断', hospital: '', report_date: '', file: null as File | null })
   const [obsForm, setObsForm] = useState(emptyObservation)
   const [proofReport, setProofReport] = useState<Report | null>(null)
   const [proofFields, setProofFields] = useState<ExtractedField[]>([])
@@ -403,6 +405,17 @@ export default function App() {
     } catch (err) { setError((err as Error).message) }
   }
 
+  async function updateReportType(report: Report, reportType: string) {
+    if (reportType === report.report_type) return
+    try {
+      const updated = await api<Report>(`/reports/${report.id}`, jsonInit('PATCH', { member_id: report.member_id, report_type: reportType }))
+      setReports((list) => list.map((r) => r.id === updated.id ? updated : r))
+      setProofReport((prev) => prev?.id === updated.id ? updated : prev)
+      setNotice(`报告类型已改为「${updated.report_type}」（人工）`)
+      void loadTimeline()
+    } catch (err) { setError((err as Error).message) }
+  }
+
   async function deleteReport(r: Report) {
     if (!window.confirm(`确认删除报告「${r.original_name}」及其关联指标与结论？不可恢复。`)) return
     try {
@@ -428,7 +441,7 @@ export default function App() {
     setError('')
     const data = new FormData()
     data.append('member_id', String(memberId))
-    data.append('report_type', reportType === '自动判断' ? '其他' : reportType)
+    data.append('report_type', reportType === '自动判断' ? '' : reportType)
     data.append('file', file)
     try {
       await api('/reports', { method: 'POST', body: data })
@@ -966,7 +979,10 @@ export default function App() {
     const refObs = itemObs.find((o) => o.ref_low !== null || o.ref_high !== null) ?? latestObs
     const refLow = refObs?.ref_low ?? null
     const refHigh = refObs?.ref_high ?? null
-    const unit = latestObs?.unit || ''
+    // FR-14：趋势统一用归一单位（analysis_unit）；不可比记录（unit_source='unknown'）不计入趋势
+    const unit = latestObs?.analysis_unit || latestObs?.unit || ''
+    const rawUnit = latestObs?.unit || ''
+    const blockedCount = memberObs.filter((o) => o.item_code === trendItem && o.unit_source === 'unknown').length
     const refText = refObs?.ref_text?.trim() || (refLow !== null || refHigh !== null ? `${refLow ?? '—'} – ${refHigh ?? '—'}` : '—')
     const allPoints = trend.slice().sort((a, b) => a.date.localeCompare(b.date))
     const lastDate = allPoints[allPoints.length - 1]?.date
@@ -1004,6 +1020,7 @@ export default function App() {
         <div className="stack">
           <div className="chart-wrap">
             <div className="card-head"><h2 className="card-title">{ITEM_LABEL[trendItem] || trendItem} · {unit || 'mmol/L'}</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>参考区间 {refText}</span></div>
+            {blockedCount > 0 && <p className="muted" style={{ margin: '0 0 8px', fontSize: 12 }}>另有 {blockedCount} 条记录单位未识别（{rawUnit || '无单位'}），暂不参与趋势对比。</p>}
             {points.length ? <svg viewBox="0 0 720 300" role="img" aria-label={`${ITEM_LABEL[trendItem] || trendItem}趋势图`} style={{ width: '100%', height: 'auto' }}>
               <line x1="48" y1="40" x2="48" y2="252" stroke="rgba(31,27,22,.12)" />
               <line x1="48" y1="252" x2="700" y2="252" stroke="rgba(31,27,22,.12)" />
@@ -1021,6 +1038,7 @@ export default function App() {
             <div className="card-head"><h2 className="card-title">历次结果</h2></div>
             <table className="table"><thead><tr><th>日期</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
               {points.map((p) => <tr key={p.observation_id}><td className="num">{p.date}</td><td className="num">{p.value}{p.flag === 'high' || p.flag === 'low' ? <span className="tag neg">{p.flag === 'high' ? '偏高' : '偏低'}</span> : p.flag === 'borderline' ? <span className="tag warn">上界</span> : null}</td><td className="muted num">{refText}</td><td>{bracket(p.value, refLow, refHigh, p.flag)}</td><td className="r">{p.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === p.report_id); if (r) openViewer(r) }}>报告</a> : '—'}</td></tr>)}
+              {points.length === 0 && blockedCount > 0 && <tr><td colSpan={5} className="muted">该指标单位未识别，暂不可比</td></tr>}
               {points.length === 0 && <tr><td colSpan={5} className="muted">暂无数据</td></tr>}
             </tbody></table>
           </div>
@@ -1080,7 +1098,7 @@ export default function App() {
           <div className="card">
             <div className="card-head"><h2 className="card-title">导入设置</h2></div>
             <div className="setting-row"><span className="grow"><span className="setting-label">归属成员</span><span className="setting-desc">必填，导入后可在校对页修改</span></span><select className="field" value={importMemberId} onChange={(e) => setReportForm((r) => ({ ...r, member_id: Number(e.target.value) }))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">报告类型</span><span className="setting-desc">不确定时由系统判断</span></span><select className="field" value={reportForm.report_type} onChange={(e) => setReportForm((r) => ({ ...r, report_type: e.target.value }))}><option>自动判断</option><option>体检报告</option><option>检验单</option><option>影像报告</option><option>门诊病历</option></select></div>
+            <div className="setting-row"><span className="grow"><span className="setting-label">报告类型</span><span className="setting-desc">默认自动识别；也可手动指定</span></span><select className="field" value={reportForm.report_type} onChange={(e) => setReportForm((r) => ({ ...r, report_type: e.target.value }))}><option>自动判断</option><option>体检报告</option><option>检验单</option><option>检查影像</option><option>病理报告</option><option>出院小结</option><option>门诊病历</option></select></div>
             <div className="setting-row"><span className="grow"><span className="setting-label">重复报告</span><span className="setting-desc">按医院、日期与文件哈希判断</span></span><span className="tag">提示后由我决定</span></div>
           </div>
           <div className="disclaimer">原始文件保留在本机；调用模型前会剥离姓名、证件号与医院名称</div>
@@ -1103,7 +1121,7 @@ export default function App() {
         {list.map((r) => {
           const pendingCount = reportFieldCounts[r.id] ?? 0
           return <tr key={r.id}>
-            <td>{r.original_name}</td><td>{r.report_type}</td><td className="num">{r.report_date || '—'}</td>
+            <td>{r.original_name}</td><td>{r.report_type}{r.report_type_source === 'auto' || r.report_type_source === 'llm' ? <span className="muted" style={{ fontSize: 11 }}> · 自动</span> : r.report_type_source === 'manual' ? <span className="muted" style={{ fontSize: 11 }}> · 人工</span> : null}{r.report_type === '其他' && <span className="tag warn" style={{ marginLeft: 4 }}>待确认</span>}</td><td className="num">{r.report_date || '—'}</td>
             <td className="num">{observations.filter((o) => o.report_id === r.id).length}</td>
             <td>{r.parse_status === 'indexed' ? <span className="tag">已入库</span> : <span className="tag warn">{pendingCount} 项待确认</span>}</td>
             <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button></td>
@@ -1136,7 +1154,8 @@ export default function App() {
       {list.map((f) => <tr key={f.id} className={f.group === 'needs_confirm' ? 'needs-confirm' : ''}>
         <td><input type="checkbox" className="cb proof-cb" checked={checkedFields.includes(f.id)} onChange={(e) => setCheckedFields((ids) => e.target.checked ? [...ids, f.id] : ids.filter((id) => id !== f.id))} /></td>
         <td><input value={f.item_name} onChange={(e) => updateProofField(f.id, 'item_name', e.target.value)} style={{ width: 126, height: 28 }} />{FIELD_CODES[f.item_name] && <span className="item-code">{FIELD_CODES[f.item_name]}</span>}</td>
-        <td className="num"><input value={f.value_raw} onChange={(e) => updateProofField(f.id, 'value_raw', e.target.value)} style={{ width: 58, height: 28 }} /> {proofFlag(f)}</td>
+        <td className="num"><input value={f.value_raw} onChange={(e) => updateProofField(f.id, 'value_raw', e.target.value)} style={{ width: 58, height: 28 }} /> {proofFlag(f)}
+          {f.unit_convert_note && <span className="muted" style={{ display: 'block', fontSize: 11 }} title={f.unit_convert_note}>已换算为 {f.analysis_unit}</span>}</td>
         <td><input value={f.ref_text} onChange={(e) => updateProofField(f.id, 'ref_text', e.target.value)} style={{ width: 92, height: 28 }} /></td>
         <td className="r">{confTag(f)}</td>
       </tr>)}
@@ -1197,7 +1216,9 @@ export default function App() {
       <div className="date-banner">
         <div className="date-field"><label>检查日期</label><input className="field" type="date" value={proofDate} onChange={(e) => setProofDate(e.target.value)} aria-label="检查日期" />{proofReport.report_date && <span className="auto-ok"><Icon name="check" style={{ width: 14, height: 14 }} />已从报告正文识别</span>}</div>
         <div className="date-field"><label>归属成员</label><select className="field" value={proofReport.member_id} disabled={proofReport.parse_status === 'indexed'} onChange={(e) => void updateReportMember(proofReport, Number(e.target.value))} aria-label="归属成员">{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+        <div className="date-field"><label>报告类型</label><select className="field" value={proofReport.report_type} onChange={(e) => void updateReportType(proofReport, e.target.value)} aria-label="报告类型">{REPORT_TYPE_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
         <span className="spacer" style={{ flex: 1 }} />
+        <span className={`tag ${proofReport.report_type === '其他' ? 'warn' : ''}`}>类型：{proofReport.report_type}{proofReport.report_type === '其他' ? ' · 待确认' : ''}{proofReport.report_type_source === 'auto' || proofReport.report_type_source === 'llm' ? ' · 自动识别' : ''}{proofReport.report_type_source === 'manual' ? ' · 人工' : ''}</span>
         <span className="tag">{sourceTag}</span>
         <p className="banner-hint"><Icon name="alert" style={{ width: 14, height: 14 }} />确认无误后，指标将按此检查日期入库，不再使用导入当天</p>
       </div>
@@ -1271,9 +1292,16 @@ export default function App() {
       ? <span className="tag neg">{o.flag === 'high' ? '偏高' : '偏低'}</span>
       : o.flag === 'borderline' ? <span className="tag warn">上界</span> : null
     const comparisons = [['LDL_C', '低密度脂蛋白胆固醇', 'mmol/L'], ['GLU', '空腹血糖', 'mmol/L']].map(([code, label, unit]) => {
-      const rows = observations.filter((o) => o.item_code === code && scopeIds.includes(o.member_id)).sort((a, b) => a.measured_at.localeCompare(b.measured_at))
+      // FR-14：只有单位可归一（unit_source != unknown 且 analysis_unit 已填充）的记录才参与跨历史对比；
+      // 不同基准单位不混比；未识别单位的单列"暂不可比"（宁可不比，不可错比）。
+      const rawRows = observations.filter((o) => o.item_code === code && scopeIds.includes(o.member_id))
+      const rows = rawRows.filter((o) => o.unit_source !== 'unknown' && (o.analysis_unit || '').length > 0)
+      const blocked = rawRows.filter((o) => o.unit_source === 'unknown')
+      const analysisUnits = Array.from(new Set(rows.map((o) => o.analysis_unit as string)))
+      const comparableRows = analysisUnits.length > 1 ? rows.filter((o) => o.analysis_unit === analysisUnits[0]) : rows
+      const sorted = comparableRows.slice().sort((a, b) => (a.measured_at || '').localeCompare(b.measured_at || ''))
       // 只保留有明确日期的数据，按日期去重（同日多次取其一）
-      const datedRows = rows.filter((o) => !!o.measured_at).filter((o, i, arr) => arr.findIndex((x) => x.measured_at === o.measured_at) === i)
+      const datedRows = sorted.filter((o) => !!o.measured_at).filter((o, i, arr) => arr.findIndex((x) => x.measured_at === o.measured_at) === i)
       const first = datedRows[0]
       const last = datedRows[datedRows.length - 1]
       // 只有两个「不同日期」才构成跨历史对比；单条记录不算对比
@@ -1281,7 +1309,7 @@ export default function App() {
       const days = hasSpan ? Math.round((new Date(`${last!.measured_at}T00:00:00`).getTime() - new Date(`${first!.measured_at}T00:00:00`).getTime()) / (1000 * 60 * 60 * 24)) : 0
       // 跨度文案按真实天数：不足 30 天显示天数，否则显示月数，不再伪造「1 个月」
       const spanText = days < 30 ? `${days} 天` : `约 ${Math.round(days / 30)} 个月`
-      return { code, label, unit, first, last, hasSpan, spanText }
+      return { code, label, unit, first, last, hasSpan, spanText, blockedCount: blocked.length, analysisUnit: analysisUnits[0] }
     }).filter((x) => x.hasSpan)
     return <>
       <div className="page-head">
@@ -1304,6 +1332,7 @@ export default function App() {
                 <span><span className="muted" style={{ fontSize: 12 }}>{c.last!.measured_at}</span><br /><span className="compare-val">{c.last!.value_raw} {valueTag(c.last!)}</span></span>
               </div>
               <p style={{ margin: '10px 0 0', fontSize: 13 }}>{content.trends[i]?.text || `${c.label}由 ${c.first!.value_raw} 变为 ${c.last!.value_raw} ${c.unit}，两次结果均来自历史报告原件。`}</p>
+              {c.blockedCount > 0 && <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>另有 {c.blockedCount} 条记录单位未识别，暂不参与对比（宁可不比，不可错比）。</p>}
             </div>)}
           </div>
           <div className="card">

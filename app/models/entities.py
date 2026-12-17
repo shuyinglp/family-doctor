@@ -44,6 +44,9 @@ class Report(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
     report_type: Mapped[str] = mapped_column(String(32), default="其他", nullable=False)
+    # FR-13：类型识别来源（auto|llm|manual|default）与置信度（浮动值，缺省空）
+    report_type_source: Mapped[str] = mapped_column(String(16), default="default", nullable=False)
+    report_type_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     hospital: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     report_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     original_name: Mapped[str] = mapped_column(String(255), default="", nullable=False)
@@ -148,6 +151,11 @@ class Observation(Base):
     page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     region: Mapped[str | None] = mapped_column(String(64), nullable=True)
     measured_at: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    # FR-14：单位归一化结果（原文 value_num/unit 保持唯一事实源，归一结果写这些列）
+    analysis_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    analysis_unit: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    unit_convert_note: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    unit_source: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
     superseded_by_id: Mapped[int | None] = mapped_column(ForeignKey("observations.id", ondelete="SET NULL"), nullable=True)

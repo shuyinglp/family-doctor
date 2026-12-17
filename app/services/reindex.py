@@ -26,6 +26,8 @@ from ..services.local_extract import extract_summaries_local
 from ..services.parser import save_report_summaries
 from ..services.text_extract import extract_text
 from ..services.timeline import ensure_report_node
+from ..services.report_type import detect_report_type
+from ..services.units import normalize_observation
 from ..services.values import category_for, is_descriptive, item_code_for, parse_reference
 
 
@@ -33,15 +35,19 @@ def reindex(dry_run: bool = False) -> dict:
     db = SessionLocal()
     stats = {
         "reports_date_fixed": 0, "reports_location_fixed": 0, "nodes_date_fixed": 0,
-        "summaries_added": 0,
+        "summaries_added": 0, "reports_type_set": 0,
         "obs_recode": 0, "obs_date_fixed": 0, "obs_desc_removed": 0, "obs_ref_fixed": 0,
+        "obs_unit_normalized": 0,
     }
     try:
         reports = db.query(Report).all()
         for report in reports:
             needs_summaries = db.query(ReportSummary.id).filter(ReportSummary.report_id == report.id).first() is None
+            needs_type = report.report_type_source != "manual" and (
+                not report.report_type or report.report_type == "其他" or report.report_type_source == "default"
+            )
             # ① 报告日期/地点/总结：仅在缺失时从原件重新识别（OCR 较慢）
-            if (report.report_date is None or not report.hospital or needs_summaries) and report.source_file:
+            if (report.report_date is None or not report.hospital or needs_summaries or needs_type) and report.source_file:
                 try:
                     text, _ = extract_text(report.source_file)
                     detected = extract_report_date(text, report.original_name) if report.report_date is None else None
@@ -54,6 +60,14 @@ def reindex(dry_run: bool = False) -> dict:
                         if not dry_run:
                             report.hospital = location
                         stats["reports_location_fixed"] += 1
+                    # FR-13：存量报告类型回填（manual 不覆盖）
+                    if needs_type:
+                        detected_type, type_source, type_conf = detect_report_type(text, report.original_name)
+                        if not dry_run:
+                            report.report_type = detected_type
+                            report.report_type_source = type_source
+                            report.report_type_confidence = type_conf
+                        stats["reports_type_set"] += 1
                     if needs_summaries:
                         clean_text = deidentify(text)
                         rows: list[dict] = []
@@ -111,6 +125,20 @@ def reindex(dry_run: bool = False) -> dict:
                             obs.ref_high = hi
                             obs.ref_source = "report"
                         stats["obs_ref_fixed"] += 1
+                # ⑦ FR-14：单位归一重算（原文/ flag 不动）
+                unit_norm = normalize_observation(obs.item_code, obs.value_num, obs.unit)
+                if (
+                    obs.analysis_value != unit_norm["analysis_value"]
+                    or obs.analysis_unit != unit_norm["analysis_unit"]
+                    or obs.unit_source != unit_norm["unit_source"]
+                    or obs.unit_convert_note != unit_norm["unit_convert_note"]
+                ):
+                    if not dry_run:
+                        obs.analysis_value = unit_norm["analysis_value"]
+                        obs.analysis_unit = unit_norm["analysis_unit"]
+                        obs.unit_convert_note = unit_norm["unit_convert_note"]
+                        obs.unit_source = unit_norm["unit_source"]
+                    stats["obs_unit_normalized"] += 1
 
         if not dry_run:
             db.commit()

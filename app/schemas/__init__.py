@@ -53,6 +53,9 @@ class ReportOut(ORMModel):
     id: int
     member_id: int
     report_type: str
+    # FR-13：类型识别来源与置信度（default 表示未识别 / 人工）
+    report_type_source: str = "default"
+    report_type_confidence: float | None = None
     hospital: str
     report_date: date | None
     original_name: str
@@ -66,6 +69,7 @@ class ReportOut(ORMModel):
 
 class ReportPatch(BaseModel):
     member_id: int
+    report_type: str | None = None
 
 
 class ObservationCreate(BaseModel):
@@ -116,6 +120,11 @@ class ObservationOut(ORMModel):
     page_no: int | None
     region: str | None
     measured_at: date
+    # FR-14：单位归一化结果（原文 value_num/unit 不变）
+    analysis_value: float | None = None
+    analysis_unit: str | None = None
+    unit_convert_note: str = ""
+    unit_source: str = "none"
     superseded_by_id: int | None
 
 
@@ -370,6 +379,10 @@ class TrendPoint(BaseModel):
     flag: str
     observation_id: int
     report_id: int | None
+    # FR-14：趋势统一用归一值；不可比记录不进趋势（unit_source='unknown'）
+    analysis_value: float | None = None
+    analysis_unit: str | None = None
+    unit_source: str = "none"
 
 
 class HealthStats(BaseModel):
@@ -396,6 +409,10 @@ class ExtractedFieldOut(ORMModel):
     descriptive: bool = False
     confidence_label: str = "高"
     group: str = "recognized"  # needs_confirm | recognized | descriptive
+    # FR-14：换算提示（校对页展示"原文 mg/dL，已换算为 mmol/L"）
+    analysis_unit: str | None = None
+    unit_convert_note: str = ""
+    unit_source: str = "none"
 
 
 class ConfirmField(BaseModel):

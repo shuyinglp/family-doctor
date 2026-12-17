@@ -20,7 +20,9 @@ from ..schemas import (
     ReportSummaryPatch,
 )
 from ..services.parser import process_report
+from ..services.report_type import normalize_report_type
 from ..services.storage import remove_file, save_upload
+from ..services.units import normalize_observation
 from ..services.timeline import ensure_report_node
 from ..services.values import (
     category_for, classify_field, is_descriptive, item_code_for,
@@ -51,7 +53,7 @@ def list_reports(member_id: int | None = None, db: Session = Depends(get_db)):
 def upload_report(
     background: BackgroundTasks,
     member_id: int = Form(...),
-    report_type: str = Form("其他"),
+    report_type: str = Form(""),
     hospital: str = Form(""),
     report_date: str = Form(""),
     file: UploadFile = File(...),
@@ -65,9 +67,12 @@ def upload_report(
         remove_file(relative_name)
         raise HTTPException(status_code=409, detail="该文件已导入过")
 
+    # FR-13：留空 = 自动识别；人工传值 = manual 并别名归一
+    manual_type = normalize_report_type(report_type) if (report_type or "").strip() else ""
     report = Report(
         member_id=member_id,
-        report_type=report_type,
+        report_type=manual_type or "其他",
+        report_type_source="manual" if manual_type else "default",
         hospital=hospital,
         report_date=_parse_date(report_date),
         original_name=file.filename or relative_name,
@@ -96,6 +101,17 @@ def patch_report(report_id: int, payload: ReportPatch, db: Session = Depends(get
     if report.parse_status == "indexed" and payload.member_id != report.member_id:
         raise HTTPException(status_code=409, detail="已入库报告不可修改归属成员")
     report.member_id = payload.member_id
+    # FR-13：人工改类型 → source='manual'，重解析不覆盖；同步时间线节点的 event_type / title
+    if payload.report_type is not None and payload.report_type.strip():
+        normalized_type = normalize_report_type(payload.report_type)
+        report.report_type = normalized_type
+        report.report_type_source = "manual"
+        report.report_type_confidence = 1.0
+        node = db.query(TimelineNode).filter(TimelineNode.report_id == report_id).first()
+        if node is not None:
+            from ..services.timeline import _event_type_for_report
+            node.event_type = _event_type_for_report(normalized_type)
+            node.title = f"{normalized_type}记录"
     db.query(TimelineNode).filter(TimelineNode.report_id == report_id).update({TimelineNode.member_id: payload.member_id})
     db.commit()
     db.refresh(report)
@@ -251,14 +267,18 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
         ref_text = item.ref_text if item.ref_text is not None else field.ref_text
         low, high = parse_reference(ref_text)
         flag = item.flag if item.flag in {"normal", "high", "low", "unknown"} else resolve_flag(to_number(raw), low, high)
+        code = item_code_for(name)
+        value_num = to_number(raw)
+        # FR-14：单位归一（只写 analysis_* 新列，原文与 flag 不动）
+        unit_norm = normalize_observation(code, value_num, unit)
         observation = Observation(
             member_id=report.member_id,
             report_id=report.id,
-            item_code=item_code_for(name),
+            item_code=code,
             item_name=name,
             category=category_for(name),
             value_raw=raw,
-            value_num=to_number(raw),
+            value_num=value_num,
             unit=unit,
             ref_low=low,
             ref_high=high,
@@ -269,6 +289,10 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
             page_no=field.page_no,
             region=field.region,
             measured_at=measured_at,
+            analysis_value=unit_norm["analysis_value"],
+            analysis_unit=unit_norm["analysis_unit"],
+            unit_convert_note=unit_norm["unit_convert_note"],
+            unit_source=unit_norm["unit_source"],
         )
         db.add(observation)
         db.flush()
