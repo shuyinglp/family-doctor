@@ -20,7 +20,23 @@ export interface Report {
   report_date: string | null
   original_name: string
   parse_status: string
+  page_count?: number | null
   created_at: string
+}
+
+export interface ReportSummary {
+  id: number
+  report_id: number
+  summary_type: 'overall' | 'abnormal' | 'followup'
+  text: string
+  source_page: number | null
+  source_quote: string
+  model: string
+  source: string
+  confidence: number
+  edited: boolean
+  created_at: string
+  updated_at: string
 }
 
 export interface Observation {
@@ -79,6 +95,17 @@ export interface ExtractedField {
   page_no: number | null
   region: string | null
   confirmed: boolean
+  needs_confirm: boolean
+  descriptive: boolean
+  confidence_label: string
+  group: 'needs_confirm' | 'recognized' | 'descriptive'
+}
+
+export interface ConfirmResult {
+  report_id: number
+  inserted: number
+  abnormal: number
+  measured_at: string | null
 }
 
 export interface ParseJob {

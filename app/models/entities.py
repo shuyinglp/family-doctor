@@ -58,6 +58,28 @@ class Report(Base):
     member: Mapped[Member] = relationship()
 
 
+class ReportSummary(Base):
+    """报告叙述性结构化结果：总结/异常解读/复查建议，自动入档，可编辑可追溯。"""
+
+    __tablename__ = "report_summaries"
+    __table_args__ = (
+        UniqueConstraint("report_id", "summary_type", name="uq_report_summary"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), nullable=False, index=True)
+    summary_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_quote: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    model: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(16), default="llm", nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
 class ParseJob(Base):
     __tablename__ = "parse_jobs"
 

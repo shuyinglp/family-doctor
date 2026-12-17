@@ -64,6 +64,10 @@ class ReportOut(ORMModel):
     created_at: datetime
 
 
+class ReportPatch(BaseModel):
+    member_id: int
+
+
 class ObservationCreate(BaseModel):
     member_id: int
     report_id: int | None = None
@@ -163,6 +167,27 @@ def _check_end_status(status: str | None, end_date: date | None, *, date_supplie
         raise ValueError(f"end_date: end_status={status} 时必须为空")
 
 
+class ReportSummaryOut(ORMModel):
+    """报告总结：AI 辅助提取，自动入档，可编辑，保留页码与原文片段。"""
+
+    id: int
+    report_id: int
+    summary_type: str
+    text: str
+    source_page: int | None = None
+    source_quote: str
+    model: str
+    source: str
+    confidence: float
+    edited: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportSummaryPatch(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
 class ReportBriefOut(ORMModel):
     """报告摘要：节点内联返回，避免前端为拿报告元信息二次请求。"""
 
@@ -175,6 +200,7 @@ class ReportBriefOut(ORMModel):
     node_id: int
     abnormal_count: int
     file_url: str
+    summaries: list[ReportSummaryOut] = Field(default_factory=list)
     # 段内报告清单专用：报告节点自身的日期与精度（供段时间轴渲染）
     node_event_date: date | None = None
     node_date_precision: str | None = None
@@ -365,6 +391,11 @@ class ExtractedFieldOut(ORMModel):
     page_no: int | None
     region: str | None
     confirmed: bool
+    # FR-03-2 校对分组：needs_confirm / descriptive / confidence_label，前端据此分三组展示
+    needs_confirm: bool = False
+    descriptive: bool = False
+    confidence_label: str = "高"
+    group: str = "recognized"  # needs_confirm | recognized | descriptive
 
 
 class ConfirmField(BaseModel):
@@ -378,6 +409,17 @@ class ConfirmField(BaseModel):
 
 class ConfirmPayload(BaseModel):
     fields: list[ConfirmField]
+    # FR-03-1：校对页可修改检查日期，确认入库以该日期为 measured_at
+    report_date: str | None = None
+
+
+class ConfirmResult(BaseModel):
+    """FR-03-4 入库即时反馈：入库条数 / 异常数 / 检查日期。"""
+    report_id: int
+    inserted: int
+    abnormal: int
+    measured_at: date | None
+
 
 
 class ParseJobOut(ORMModel):

@@ -20,7 +20,7 @@ from sqlalchemy import and_, case, event, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import engine as _app_engine
-from ..models import Episode, Member, Observation, PointEvent, Report, TimelineNode
+from ..models import Episode, Member, Observation, PointEvent, Report, ReportSummary, TimelineNode
 from ..schemas import TimelineNodeOut
 
 # ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
@@ -149,8 +149,9 @@ def _check_parent_episode(db: Session, parent_episode_id: int | None) -> None:
 def ensure_report_node(db: Session, report: Report) -> PointEvent:
     """按 report_id 查重，幂等地生成/更新报告型时间点节点。
 
-    report_date 为空时按 U3 取 created_at 的日期；前端可据 report.report_date is None
-    判定"日期待确认"（API 的 date_uncertain 字段），不静默当作导入当天。
+    时间线日期只认报告正文确认的 report_date；report_date 为空时才按 U3
+    暂用 created_at 日期，并由前端标记“日期待确认”。后续解析/校对补齐
+    report_date 后，这里会立即把已存在的节点改回报告日期。
 
     Args:
         db: 数据库会话（调用方负责 commit）。
@@ -180,6 +181,12 @@ def ensure_report_node(db: Session, report: Report) -> PointEvent:
         validate_node(node)
         db.add(node)
         db.flush()
+    else:
+        # 解析/校对回填 report_date 后，覆盖上传时暂用的导入日期。
+        if report.report_date is not None and node.event_date != report.report_date:
+            node.event_date = report.report_date
+        if node.member_id != report.member_id:
+            node.member_id = report.member_id
 
     # 指标数变化时更新摘要，保持与 v1 外观一致（"N 项指标"）
     count = (
@@ -216,6 +223,26 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
     ).all():
         stats[row[0]] = (int(row[1] or 0), int(row[2] or 0))
 
+    summary_map: dict[int, list[dict[str, Any]]] = {rid: [] for rid in ids}
+    summary_order = {"overall": 0, "abnormal": 1, "followup": 2}
+    for row in db.execute(select(ReportSummary).where(ReportSummary.report_id.in_(ids))).scalars().all():
+        summary_map[row.report_id].append({
+            "id": row.id,
+            "report_id": row.report_id,
+            "summary_type": row.summary_type,
+            "text": row.text,
+            "source_page": row.source_page,
+            "source_quote": row.source_quote,
+            "model": row.model,
+            "source": row.source,
+            "confidence": row.confidence,
+            "edited": row.edited,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        })
+    for rows in summary_map.values():
+        rows.sort(key=lambda item: (summary_order.get(item["summary_type"], 9), item["id"]))
+
     briefs: dict[int, dict[str, Any]] = {}
     for report in db.execute(select(Report).where(Report.id.in_(ids))).scalars().all():
         observation_count, abnormal_count = stats.get(report.id, (0, 0))
@@ -230,6 +257,7 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
             "abnormal_count": abnormal_count,
             "observation_count": observation_count,
             "file_url": f"/api/reports/{report.id}/file",
+            "summaries": summary_map.get(report.id, []),
         }
     return briefs
 

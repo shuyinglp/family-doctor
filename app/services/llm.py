@@ -120,3 +120,50 @@ def call_deepseek(system: str, user: str, temperature: float = 0.2) -> str:
 def extract_fields(text: str) -> list[dict]:
     content, _ = call_llm(SYSTEM_PROMPT, text[:16000], temperature=0)
     return _normalize(_parse_json(content))
+
+
+SUMMARY_SYSTEM_PROMPT = """你是中文体检报告的结构化助手。请只从报告原文中提取三类叙述性内容：overall（总体结论）、abnormal（异常项解读）、followup（复查/就诊建议）。
+不要诊断，不要补充原文没有的建议，不要提取生活方式建议。每条内容必须能在原文中找到依据。
+输出严格 JSON：{"summaries":[{"summary_type":"overall|abnormal|followup","text":"提取到的原文或忠实转述","source_page":页码整数或null,"source_quote":"支撑该条目的原文短句"}]}
+规则：
+1. 只输出 JSON，不要 Markdown 代码块。
+2. text 不超过 500 字；找不到对应内容时不要输出该条。
+3. source_quote 必须是原文连续片段，不超过 120 字。
+4. source_page 取报告中的 [第N页] 标记；无法确定填 null。
+5. 不提取姓名、医院、证件号、电话等身份信息。"""
+
+
+SUMMARY_TYPES = ("overall", "abnormal", "followup")
+
+
+def _normalize_summaries(data: object) -> list[dict]:
+    items = data.get("summaries", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    result: list[dict] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        summary_type = str(item.get("summary_type") or "").strip()
+        text = str(item.get("text") or "").strip()
+        if summary_type not in SUMMARY_TYPES or not text or summary_type in seen:
+            continue
+        try:
+            page = int(item.get("source_page")) if item.get("source_page") not in (None, "") else None
+        except (TypeError, ValueError):
+            page = None
+        quote = str(item.get("source_quote") or "").strip()[:120]
+        result.append({
+            "summary_type": summary_type,
+            "text": text[:500],
+            "source_page": page,
+            "source_quote": quote,
+            "confidence": 0.9,
+        })
+        seen.add(summary_type)
+    return result
+
+
+def extract_summaries(text: str) -> tuple[list[dict], str]:
+    """用当前激活模型提取报告总结；返回 (条目, 模型名)。无模型时抛错。"""
+    content, model = call_llm(SUMMARY_SYSTEM_PROMPT, text[:16000], temperature=0)
+    return _normalize_summaries(_parse_json(content)), model

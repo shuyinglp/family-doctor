@@ -33,7 +33,7 @@ export default function ReportPreviewDrawer({ report, page, onClose }: Props) {
           </div>
         </div>
         <div className="drawer-actions">
-          <a className="btn sm" href={report.file_url} target="_blank" rel="noreferrer">新窗口打开</a>
+          <span className="tag">系统内查看</span>
           <button className="btn sm" onClick={onClose}>关闭</button>
         </div>
       </div>

@@ -151,3 +151,67 @@ def extract_fields_local(text: str) -> list[dict]:
             index += width
 
     return results
+
+
+_SUMMARY_LABELS = (
+    ("overall", re.compile(r"(总检结论|体检结论|报告总结|综合结论|总体评价|总结意见|报告结论)")),
+    ("abnormal", re.compile(r"(异常项解读|主要异常|异常发现|阳性结果|异常指标|异常小结)")),
+    ("followup", re.compile(r"(复查建议|随访建议|就诊建议|进一步检查建议|检查建议|建议)")),
+)
+_SUMMARY_STOP_RE = re.compile(r"^(?:\[第\d+页\]|项目|检查项目|序号|注[:：]|审核|医师|检验者|检查者)")
+_LIFESTYLE_RE = re.compile(r"饮食|运动|作息|生活方式|锻炼|营养")
+
+
+def extract_summaries_local(text: str) -> list[dict]:
+    """无模型时的保守兜底：只取显式小节标题后的几行，不生成、不推断。"""
+    raw_lines = [line.strip() for line in (text or "").splitlines()]
+    lines: list[tuple[str, int | None]] = []
+    page: int | None = None
+    for line in raw_lines:
+        if not line:
+            continue
+        match = PAGE_RE.match(line)
+        if match:
+            page = int(match.group(1))
+            continue
+        lines.append((line, page))
+
+    results: list[dict] = []
+    seen: set[str] = set()
+    for idx, (line, line_page) in enumerate(lines):
+        matched_type = None
+        for summary_type, pattern in _SUMMARY_LABELS:
+            if pattern.search(line):
+                matched_type = summary_type
+                break
+        if matched_type is None or matched_type in seen:
+            continue
+
+        tail = re.split(r"[:：]", line, maxsplit=1)
+        collected: list[str] = []
+        if len(tail) == 2 and tail[1].strip():
+            collected.append(tail[1].strip())
+        cursor = idx + 1
+        while cursor < len(lines) and len(collected) < 6:
+            next_line, next_page = lines[cursor]
+            if _SUMMARY_STOP_RE.match(next_line) or PAGE_RE.match(next_line):
+                break
+            if any(pattern.search(next_line) for _, pattern in _SUMMARY_LABELS):
+                break
+            if not _LIFESTYLE_RE.search(next_line):
+                collected.append(next_line)
+            cursor += 1
+
+        if not collected:
+            continue
+        quote = collected[0][:120]
+        value = "；".join(collected)[:500]
+        results.append({
+            "summary_type": matched_type,
+            "text": value,
+            "source_page": line_page,
+            "source_quote": quote,
+            "confidence": 0.55,
+        })
+        seen.add(matched_type)
+    return results

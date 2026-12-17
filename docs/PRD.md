@@ -253,7 +253,7 @@
 
 ## 8. 技术方案（已定）
 
-React + TypeScript + Vite（前端静态资源） / Python FastAPI（API + 静态托管） / SQLite + SQLAlchemy + Alembic / PyMuPDF + OCR（PDF 与图片解析） / DeepSeek API（去标识化后调用） / Docker Compose 单服务 + 数据卷。敏感配置存于 `.env`，不入库。
+React + TypeScript + Vite（前端静态资源） / Python FastAPI（API + 静态托管） / SQLite + SQLAlchemy + Alembic / PyMuPDF + OCR（PDF 与图片解析） / DeepSeek API（去标识化后调用） / Docker Compose 单服务 + 数据卷。API Key 存本机 SQLite `model_configs`，仅明文落盘本地，接口脱敏返回、不回传完整值。
 
 ## 9. 发布计划
 

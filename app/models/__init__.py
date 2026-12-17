@@ -13,6 +13,7 @@ from .entities import (  # noqa: F401
     ReferenceRange,
     Reminder,
     Report,
+    ReportSummary,
     TimelineEvent,
     TimelineNode,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "Member",
     "ModelConfig",
     "Report",
+    "ReportSummary",
     "ParseJob",
     "ExtractedField",
     "Observation",

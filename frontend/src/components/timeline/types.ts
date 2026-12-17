@@ -46,6 +46,17 @@ export interface ReportBrief {
   abnormal_count: number
   observation_count: number
   file_url: string
+  summaries: {
+    id: number
+    summary_type: 'overall' | 'abnormal' | 'followup'
+    text: string
+    source_page: number | null
+    source_quote: string
+    model: string
+    source: string
+    confidence: number
+    edited: boolean
+  }[]
   node_event_date: string | null
   node_date_precision: Precision | null
 }

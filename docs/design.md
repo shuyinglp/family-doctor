@@ -42,7 +42,7 @@ family-doctor/
 └── prototype/
 ```
 
-`.env` 只放 `DEEPSEEK_API_KEY` 等配置，禁止提交；`data/` 加入 `.gitignore`。
+API Key 在「设置」页维护，存本机 SQLite `model_configs`（明文仅落盘本地，接口脱敏返回、不回传完整值）；`.env` 中的 `DEEPSEEK_API_KEY` 仅作为首次启动时兼容旧配置的迁入来源，禁止提交；`data/` 加入 `.gitignore`。
 
 ## 3. 数据模型
 
@@ -125,7 +125,7 @@ family-doctor/
 
 Prompt 必须包含约束：只做健康信息整理，不给出诊断、处方或治疗方案；结论须附带可核对的指标依据。所有返回内容追加免责声明。
 
-API Key 从 `.env` 读取，仅服务端使用，不返回前端、不写日志。
+API Key 从本机 SQLite `model_configs` 读取，仅服务端使用；接口只返回脱敏值与是否已配置，不回传完整值、不写日志。
 
 ## 6. 模块与 API
 
