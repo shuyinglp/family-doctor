@@ -4,11 +4,14 @@
 
 ## 项目状态
 
-需求、原型与详细设计已完成，P0–P3 全部实现并验证。开发与验收的**唯一依据**是 [`docs/REQUIREMENTS-v4.md`](docs/REQUIREMENTS-v4.md)（v4.0 开发执行版）；`docs/ROADMAP-v3.md` 已归档，仅在追溯决策背景时参考，与 v4 冲突时一律以 v4 为准。
+需求、原型与详细设计已完成，P0–P3 全部实现并验证。开发与验收的**唯一依据**是 [`docs/REQUIREMENTS-v4.1.md`](docs/REQUIREMENTS-v4.1.md)（v4.1 开发执行版，已并入 P0 两项：报告类型自动识别 + 单位归一化）；v4.0 原文保留供追溯；`docs/ROADMAP-v3.md` 已归档，仅在追溯决策背景时参考，与 v4.1 冲突时一律以 v4.1 为准。
 
 主要文档：
 
-- [`docs/REQUIREMENTS-v4.md`](docs/REQUIREMENTS-v4.md) — 开发执行版需求（唯一依据）
+- [`docs/REQUIREMENTS-v4.1.md`](docs/REQUIREMENTS-v4.1.md) — 开发执行版需求（唯一依据，含 P0 两项）
+- [`docs/RELEASE-PLAN-v4.1.md`](docs/RELEASE-PLAN-v4.1.md) — P0 两项上线方案（步骤 / 验收 / 回滚）
+- [`docs/COMPETITIVE-ANALYSIS.md`](docs/COMPETITIVE-ANALYSIS.md) — 竞品调研与差距分析
+- [`docs/BORROWINGS.md`](docs/BORROWINGS.md) — 竞品可借鉴功能清单
 - [`docs/PRD.md`](docs/PRD.md) — 产品需求
 - [`docs/design.md`](docs/design.md) / [`docs/design-v2.md`](docs/design-v2.md) — 系统详细设计（含时间线 v2）
 - [`docs/requirements.md`](docs/requirements.md) — 需求基线
@@ -201,7 +204,7 @@ curl -X POST "$BASE/chat" -H "Content-Type: application/json" \
 
 ## 核心原则
 
-开发执行只认 v4，以下为最高约束（详见 [`docs/REQUIREMENTS-v4.md`](docs/REQUIREMENTS-v4.md) §0）：
+开发执行只认 v4.1，以下为最高约束（详见 [`docs/REQUIREMENTS-v4.1.md`](docs/REQUIREMENTS-v4.1.md) §0）：
 
 1. **报告 = 唯一事实源**：手动录入不作为常规数据来源，仅用于校对修正。
 2. **健康时间线 = 产品主轴 = 档案本体**：成员主页即该成员时间线档案，家庭总览即全家时间线流。
