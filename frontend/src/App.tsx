@@ -832,12 +832,16 @@ export default function App() {
         <div>
           <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('settings')}><Icon name="plus" />添加成员</button></div>
           <div className="grid-members">
-            {members.map((m) => <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
-              <span className="avatar">{avatarChar(m.name)}</span>
-              <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span>
-                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className="tag">状态平稳</span></span>
-              </span>
-            </button>)}
+            {members.map((m) => {
+              // K2：按有/无报告区分状态——0 份报告显示「待导入报告」，不显示误导性的「状态平稳」
+              const hasReport = reports.some((r) => r.member_id === m.id)
+              return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
+                <span className="avatar">{avatarChar(m.name)}</span>
+                <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span>
+                  <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
+                </span>
+              </button>
+            })}
             {members.length === 0 && <p className="muted">还没有成员，先到「设置」添加一位</p>}
             <button className="member-card" onClick={() => setPage('settings')} style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}><Icon name="plus" /><span>添加成员</span></button>
           </div>
@@ -895,7 +899,7 @@ export default function App() {
           <div className="card">
             <div className="card-head"><h2 className="card-title">健康历程</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 4 次 · 全部来自报告</span></div>
             <div className="archive-tl">
-              {recentNodes.length === 0 && <p className="muted">还没有健康事件，导入报告后自动生成</p>}
+              {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有健康事件，导入报告后自动生成。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
               {recentNodes.slice(0, 4).map((n, i) => {
                 const heading = monthHeading(n)
                 const previous = i > 0 ? monthHeading(recentNodes[i - 1]) : ''
@@ -913,13 +917,13 @@ export default function App() {
               <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ') || content.summary}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('trend')}>1</a>}</div>
               <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ') || '暂无异常标记'}</p>{content.attention.length > 0 && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('reports')}>2</a>}</div>
               <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.length ? content.questions.join('；') : '建议下次就诊时告知医生近期变化。'}</p></div>
-            </> : <p className="muted">还没有摘要，到「AI 分析」基于历史报告生成一份。</p>}
+            </> : <div className="empty-guide"><p className="muted">还没有摘要——当前成员还没有可用的历史报告指标。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">关键指标</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('trend')}>查看全部</button></div>
             <table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
               {observations.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at) || ((b.flag === 'high' || b.flag === 'low') ? 1 : 0) - ((a.flag === 'high' || a.flag === 'low') ? 1 : 0)).slice(0, 6).map((o) => <tr key={o.id}><td>{o.item_name}</td><td><span className="num">{o.value_raw}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="r"><a className="link-view" onClick={() => setPage('trend')}>趋势</a></td></tr>)}
-              {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标，报告校对后会显示在这里</td></tr>}
+              {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标——<a className="link-view" onClick={() => setPage('import')}>导入报告</a>并完成校对后会显示在这里</td></tr>}
             </tbody></table>
           </div>
         </div>
@@ -962,7 +966,7 @@ export default function App() {
         <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 按事件类型与日期筛选</p></div>
         <span className="spacer" />
         <select className="field" aria-label="成员" value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
-        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="episode">时间段</option></select>
+        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
       </div>
       <div className="tl-viewbar">
         <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
@@ -1008,14 +1012,14 @@ export default function App() {
               })}
             </div>
           </div>)}
-          {timelineNodes.length === 0 && <div className="tl-empty card">当前筛选下暂无事件；时间线由报告自动生成，导入报告后即可看到</div>}
+          {timelineNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: '0 0 10px' }}>当前筛选下暂无事件；时间线由报告自动生成，导入报告后即可看到</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
         </div>
         <div className="stack">
           <div className="card">
             <div className="card-head"><h2 className="card-title">报告原件</h2></div>
             <p style={{ margin: '0 0 10px', fontSize: 13 }}>作为档案资产随时间线一起保存，点任一节点即可在<strong>系统内直接查看</strong>，不跳出浏览器、不下载。</p>
             <ul className="ul-reset">
-              <li className="list-row"><span className="dot accent" /><span className="grow">已归档原件</span><span className="num muted">{stats.reports} 份</span></li>
+              <li className="list-row"><span className="dot accent" /><span className="grow">已归档原件</span><span className="num muted">{reports.filter((r) => r.member_id === selectedMember).length} 份</span></li>
               <li className="list-row"><span className="dot" /><span className="grow">点击查看次数</span><span className="num muted">记录在本机</span></li>
               <li className="list-row"><span className="dot" /><span className="grow">支持</span><span className="num muted">翻页 · 缩放</span></li>
             </ul>
@@ -1060,8 +1064,11 @@ export default function App() {
     const y = (v: number) => 252 - ((v - axisMin) / span) * 212
     const x = (i: number) => points.length > 1 ? 48 + i * (652 / (points.length - 1)) : 360
     const pts = points.map((p, i) => `${x(i)},${y(p.value)}`).join(' ')
-    const refBand = refLow !== null || refHigh !== null
-      ? { top: y(refHigh ?? axisMax), height: Math.max(0, y(refLow ?? axisMin) - y(refHigh ?? axisMax)) }
+    // U3：参考带只对「数值上下限都解析成功」的区间绘制；
+    // 文本型区间（如 208--428）或单边（>0 / <3.4）不画带，避免画成整块异常色带
+    const hasNumericRange = refLow !== null && refHigh !== null && refHigh > refLow
+    const refBand = hasNumericRange
+      ? { top: y(refHigh as number), height: Math.max(0, y(refLow as number) - y(refHigh as number)) }
       : null
     const labelIdx = points.length <= 5
       ? points.map((_, i) => i)
@@ -1093,7 +1100,7 @@ export default function App() {
               </g>
               <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />
               {points.map((p, i) => <circle key={p.observation_id} cx={x(i)} cy={y(p.value)} r="4" fill="#fdfbf7" stroke={p.flag === 'high' || p.flag === 'low' || p.flag === 'borderline' ? 'var(--negative)' : 'var(--accent)'} strokeWidth="2" />)}
-            </svg> : <p className="muted">暂无趋势数据，先在同一指标下入库多次结果</p>}
+            </svg> : <div className="empty-guide"><p className="muted">暂无趋势数据，先在同一指标下入库多次结果。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
             <div className="chart-legend"><span><i className="chart-key" />测量值</span><span><i className="chart-key band" />参考区间</span><span><i className="chart-key abn" />异常点</span></div>
           </div>
           <div className="card">

@@ -127,6 +127,38 @@ def generate_summary(db: Session, member_ids: list[int], start: date | None = No
     return insight
 
 
+_DATA_CHECK_PATTERNS = (
+    ("2026-12-16", "导入当天"),
+    ("仅有一条记录", "声称只有一条记录"),
+    ("无历史血糖数据", "声称无历史数据"),
+    ("没有历史数据", "声称没有历史数据"),
+)
+
+
+def _check_answer_against_context(answer: str, context: dict) -> str | None:
+    """K1：校验模型回答与当前上下文是否明显矛盾，返回疑点；无矛盾返回 None。
+
+    规则（保守，只拦明显冲突）：
+      - 回答宣称"仅有一条记录/无历史数据"，但上下文中该成员同一 item 有 ≥2 条不同日期 → 矛盾。
+      - 回答出现"导入当天"错误的日期（2026-12-16），而本次上下文没有该日期数据 → 矛盾。
+    """
+    obs = context.get("observations", [])
+    # 按 (成员, 指标名) 聚合日期；item 在 context 里是脱敏 label（如"成员A"），没有 member_id
+    dates_by_item: dict[tuple[str, str], set[str]] = {}
+    all_dates: set[str] = set()
+    for o in obs:
+        d = str(o.get("date") or "")
+        all_dates.add(d)
+        dates_by_item.setdefault((str(o.get("member")), str(o.get("item"))), set()).add(d)
+    has_history = any(len(ds) >= 2 for ds in dates_by_item.values())
+    # 「无历史/仅一条记录」只在确实存在多条历史时才判矛盾；「没有足够数据」属合理保守表述，不拦
+    if has_history and any(p in answer for p in ("仅有一条记录", "无历史血糖数据", "没有历史数据")):
+        return "声称数据只有一条或没有历史，但上下文中存在多条不同日期的历史记录"
+    if "2026-12-16" in answer and "2026-12-16" not in all_dates:
+        return "引用了当前上下文不存在的日期 2026-12-16（导入当天）"
+    return None
+
+
 def _fallback_answer(question: str, context: dict) -> dict:
     abnormal = [o for o in context["observations"] if o["flag"] in {"high", "low"}]
     if abnormal:
@@ -151,6 +183,11 @@ def chat_answer(db: Session, question: str, member_ids: list[int]) -> ChatMessag
         if not isinstance(data, dict) or not data.get("answer"):
             raise ValueError("模型返回格式不符合预期")
     except Exception:
+        data = _fallback_answer(safe_question, context)
+
+    # K1：答案与当前上下文矛盾 → 不采用模型文案，退回本地事实兜底
+    conflict = _check_answer_against_context(str(data.get("answer", "")), context)
+    if conflict:
         data = _fallback_answer(safe_question, context)
 
     message = ChatMessage(
