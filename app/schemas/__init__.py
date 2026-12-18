@@ -566,6 +566,9 @@ class ModelConfigOut(ORMModel):
     temperature: float
     enabled: bool
     is_active: bool
+    # F9：真实就绪状态（base_url/model/key 齐全且 enabled）+ 不可用原因
+    ready: bool = False
+    ready_reason: str = ""
     created_at: datetime
     updated_at: datetime
 

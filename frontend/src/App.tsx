@@ -187,6 +187,9 @@ export default function App() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // F9：摘要生成进度（秒）与失败原因（本地兜底时来自 content.fallback_reason）
+  const [summaryElapsed, setSummaryElapsed] = useState(0)
+  const [summaryError, setSummaryError] = useState('')
 
   const memberName = (id: number) => members.find((m) => m.id === id)?.name ?? '未指定'
   const familyName = members.length ? `${members[0].name.replace(/.$/, '')}家的健康档案` : '我家的健康档案'
@@ -244,6 +247,7 @@ export default function App() {
         setReportFieldCounts(counts)
       }
       if (target === 'ai') {
+        setSummaryError('')
         if (selectedMember) setInsights(await api<Insight[]>(`/insights?member_id=${selectedMember}`))
         setChatMessages(await api<ChatMessage[]>('/chat/messages'))
         const reportList = await api<Report[]>('/reports')
@@ -557,6 +561,10 @@ export default function App() {
     const ids = analysisMemberIds()
     if (!ids.length) { setError('请先选择分析对象'); return }
     setBusy('summary')
+    setSummaryError('')
+    setSummaryElapsed(0)
+    // F9：大模型摘要需要数十秒（上下文长 + 走网络），给页面可见的「正在生成」与耗时提示，避免被当成按钮没反应
+    const timer = window.setInterval(() => setSummaryElapsed((v) => v + 1), 1000)
     try {
       const body: { member_ids: number[]; start?: string; end?: string } = { member_ids: ids }
       if (scopeStart) body.start = scopeStart
@@ -564,10 +572,23 @@ export default function App() {
       const created = await api<Insight>('/insights', jsonInit('POST', body))
       setSummary(created)
       setInsights(await api<Insight[]>(`/insights?member_id=${ids[0]}`))
-      setNotice(created.model === 'local-fallback' ? '已生成摘要（本地规则，未调用模型）' : '已生成摘要')
+      const parsed = (() => { try { return JSON.parse(created.content) as { fallback_reason?: string } } catch { return null } })()
+      if (created.model === 'local-fallback') {
+        // 本地兜底：把模型失败原因暴露出来（配置未就绪 / 网络失败 / 格式不符），不再只给一句「本地规则」
+        const reason = parsed?.fallback_reason || '模型未返回有效结果'
+        setSummaryError(reason)
+        setNotice('已生成摘要（本地规则兜底，未调用模型）')
+      } else {
+        setNotice('已生成摘要（模型：' + created.model + '）')
+      }
     } catch (err) { setError((err as Error).message) }
-    finally { setBusy('') }
+    finally { window.clearInterval(timer); setBusy('') }
   }
+
+  // F9：当前模型是否就绪（用于 AI 页「当前分析方式」与设置页一致）
+  const activeModelConfig = modelConfigs.find((c) => c.is_active) ?? modelConfigs[0]
+  const modelReady = !!activeModelConfig?.ready
+  const modelReadyReason = activeModelConfig?.ready_reason || (activeModelConfig ? '' : '尚未配置模型')
 
   function contentOf(insight: Insight | null): SummaryContent {
     if (!insight) return { summary: '', trends: [], attention: [], questions: [] }
@@ -1385,7 +1406,7 @@ export default function App() {
         <div><h1 className="page-title">AI 分析</h1><p className="page-sub">基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告</p></div>
         <span className="spacer" />
         <select className="field" value={analysisAll ? 'all' : selectedMember} onChange={(e) => { if (e.target.value === 'all') setAnalysisAll(true); else { setAnalysisAll(false); setSelectedMember(Number(e.target.value)) } }} aria-label="分析对象"><option value="all">全家 · 近半年</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name} · 近一年</option>)}</select>
-        <button className="btn accent" onClick={generateInsight} disabled={busy === 'summary'}>{busy === 'summary' ? '生成中…' : '生成摘要'}</button>
+        <button className="btn accent" onClick={generateInsight} disabled={busy === 'summary'}>{busy === 'summary' ? (summaryElapsed > 0 ? `生成中…${summaryElapsed}s` : '生成中…') : '生成摘要'}</button>
       </div>
       <div className="two-col">
         <div className="stack">
@@ -1442,8 +1463,11 @@ export default function App() {
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">当前分析方式</h2></div>
-            <div className="state-line"><span className="dot pos" /><span className="grow"><span className="row-title">{activeInsight?.model === 'local-fallback' || !activeInsight ? '本地规则摘要' : '大模型摘要'}</span><span className="row-sub">未配置模型时自动启用，无需密钥即可使用</span></span></div>
-            <p className="muted" style={{ fontSize: 12, margin: '10px 0 0' }}>配置模型后，摘要与问答将改用大模型生成；调用前仍会去标识化。可在设置中随时切换。</p>
+            {busy === 'summary'
+              ? <div className="state-line"><span className="dot warn" /><span className="grow"><span className="row-title">正在生成摘要…{summaryElapsed > 0 ? ` ${summaryElapsed}s` : ''}</span><span className="row-sub">大模型需要数十秒（上下文较长 + 网络请求），请稍候</span></span></div>
+              : <div className="state-line"><span className={`dot ${modelReady ? 'pos' : 'warn'}`} /><span className="grow"><span className="row-title">{modelReady ? '大模型摘要' : '本地规则摘要'}</span><span className="row-sub">{modelReady ? `模型 ${activeModelConfig?.model || ''}` : `未就绪：${modelReadyReason || '请在设置中检查模型配置'}`}</span></span></div>}
+            {summaryError && <div className="error" style={{ marginTop: 10, fontSize: 12 }}>上次摘要走的是本地兜底：{summaryError}</div>}
+            <p className="muted" style={{ fontSize: 12, margin: '10px 0 0' }}>模型中未就绪时自动用本地规则兜底，不会阻断使用；调用前仍会去标识化。可在设置中随时调整。</p>
           </div>
           <div className="disclaimer">仅供健康管理参考，不构成医疗诊断。调用模型前已剥离姓名、证件号、住址与医院名称，回答中用成员代称，界面再映射回姓名。</div>
         </div>
@@ -1601,11 +1625,17 @@ export default function App() {
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">模型配置</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">DeepSeek API Key</span><span className="setting-desc">已配置，存储在本机 SQLite，不显示明文</span></span><span className="tag accent">{modelConfigs.some((c) => c.api_key_set) ? '已配置' : '未配置'}</span></div>
+            {(() => {
+              // F9：按「真实就绪」展示——base_url/model/key 齐全且启用才算就绪；否则显示未就绪与原因
+              const active = modelConfigs.find((c) => c.is_active) ?? modelConfigs[0]
+              const ready = !!active?.ready
+              const reason = active?.ready_reason || (active ? '' : '尚未添加模型配置')
+              return <div className="setting-row"><span className="grow"><span className="setting-label">DeepSeek API Key</span><span className="setting-desc">{ready ? '已配置并就绪：密钥存储在本机 SQLite，不显示明文' : `未就绪：${reason || '请检查模型地址、模型名与 API Key'}`}</span></span><span className={`tag ${ready ? 'accent' : 'warn'}`}>{ready ? '已就绪' : '未就绪'}</span></div>
+            })()}
             <div className="setting-row"><span className="grow"><span className="setting-label">去标识化</span><span className="setting-desc">剥离姓名、证件号、住址与医院名称</span></span><span className="tag">始终开启</span></div>
             <details style={{ marginTop: 12 }}><summary className="muted" style={{ cursor: 'pointer', fontSize: 13 }}>展开模型连接设置</summary>
               <div style={{ paddingTop: 12 }}>
-                {modelConfigs.map((c) => <div key={c.id} className="list-row"><span className="grow"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>}</span><span className="row-sub">{c.model} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}</span></span><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div>)}
+                {modelConfigs.map((c) => <div key={c.id} className="list-row"><span className="grow"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></span><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div>)}
                 {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时自动使用本地规则摘要与问答。</p>}
                 <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
                 {modelEditing && <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>

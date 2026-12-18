@@ -222,6 +222,9 @@ export interface ModelConfig {
   temperature: number
   enabled: boolean
   is_active: boolean
+  /** F9：真实就绪状态（base_url/model/key 齐全且 enabled）与不可用原因 */
+  ready?: boolean
+  ready_reason?: string
   created_at: string
   updated_at: string
 }

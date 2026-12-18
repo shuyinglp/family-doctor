@@ -13,6 +13,7 @@ from ..schemas import (
 from ..services.model_config import (
     PROVIDER_PRESETS,
     activate_config,
+    check_config_ready,
     mask_key,
     seed_default_config,
     test_connection,
@@ -22,6 +23,9 @@ router = APIRouter(prefix="/models", tags=["models"])
 
 
 def to_out(config: ModelConfig) -> ModelConfigOut:
+    ready, reason = check_config_ready(config)
+    if ready and not config.enabled:
+        ready, reason = False, "配置已禁用"
     return ModelConfigOut(
         id=config.id,
         name=config.name,
@@ -33,6 +37,8 @@ def to_out(config: ModelConfig) -> ModelConfigOut:
         temperature=config.temperature,
         enabled=config.enabled,
         is_active=config.is_active,
+        ready=ready,
+        ready_reason=reason,
         created_at=config.created_at,
         updated_at=config.updated_at,
     )
