@@ -387,3 +387,11 @@ label.full{flex-basis:100%}
 .dialog{width:min(640px,94vw);max-height:92vh;overflow:auto;align-self:center;margin:auto;background:var(--card);border-radius:14px;box-shadow:0 12px 40px rgba(31,27,22,.18)}
 .dialog-body{padding:20px}
 @media(max-width:1100px){.tl-group{padding-left:20px}.tl-month{margin-left:-20px;padding-left:20px}}
+
+/* 成员档案编辑弹窗（成员主页「编辑档案」与设置页「添加成员」共用，FR-01） */
+.member-drawer{width:min(560px,94vw)}
+.member-form{flex:1;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:16px}
+.member-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.member-form-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2)}
+.member-form-grid input,.member-form-grid select{height:34px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);font-size:13px}
+.member-form-actions{display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--line)}

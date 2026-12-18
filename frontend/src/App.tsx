@@ -95,7 +95,7 @@ const EVENT_LABEL: Record<string, string> = { checkup: '体检', lab: '检验', 
 // FR-13：7 大类报告类型（与后端 report_type.REPORT_TYPES 一致；旧文案「影像报告」已统一为「检查影像」）
 const REPORT_TYPE_OPTIONS = ['体检报告', '检验单', '检查影像', '病理报告', '出院小结', '门诊病历', '其他']
 
-const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '' }
+const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '', chronic_conditions: '', past_surgeries: '', note: '' }
 const emptyObservation = {
   item_code: '', item_name: '', category: '', value_raw: '', unit: '',
   ref_low: '', ref_high: '', ref_text: '', measured_at: new Date().toISOString().slice(0, 10),
@@ -125,6 +125,15 @@ export default function App() {
   const [memberForm, setMemberForm] = useState(emptyMember)
   const [memberEditing, setMemberEditing] = useState(false)
   const [memberEditId, setMemberEditId] = useState(0)
+  // 成员编辑弹窗：成员主页「编辑档案」与设置页共用（早期只用设置页内联表单，"编辑档案"点了不切页看不到表单）
+  const [memberModalOpen, setMemberModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (!memberModalOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeMemberModal() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [memberModalOpen, page])
   const [deletePicker, setDeletePicker] = useState('')
   const [reportForm, setReportForm] = useState({ member_id: 0, report_type: '自动判断', hospital: '', report_date: '', file: null as File | null })
   const [obsForm, setObsForm] = useState(emptyObservation)
@@ -382,20 +391,49 @@ export default function App() {
 
   function editMember(m: Member) {
     setMemberEditId(m.id)
-    setMemberForm({ name: m.name, relation: m.relation, gender: m.gender, birth_date: m.birth_date || '', blood_type: m.blood_type || '', allergies: m.allergies || '' })
+    setMemberForm({
+      name: m.name,
+      relation: m.relation,
+      gender: m.gender,
+      birth_date: m.birth_date || '',
+      blood_type: m.blood_type || '',
+      allergies: m.allergies || '',
+      chronic_conditions: m.chronic_conditions || '',
+      past_surgeries: m.past_surgeries || '',
+      note: m.note || '',
+    })
     setMemberEditing(true)
+    setMemberModalOpen(true)
+  }
+
+  function addMember() {
+    setMemberEditId(0)
+    setMemberForm(emptyMember)
+    setMemberEditing(true)
+    setMemberModalOpen(true)
+  }
+
+  function closeMemberModal() {
+    setMemberModalOpen(false)
+    setMemberEditing(false)
+    setMemberEditId(0)
+    setMemberForm(emptyMember)
+    if (page !== 'settings') setPage('member')
   }
 
   async function saveMember(e: FormEvent) {
     e.preventDefault()
+    if (!memberForm.name.trim()) { setError('请填写姓名'); return }
     try {
+      const editing = memberEditId > 0
       const payload = { ...memberForm, birth_date: memberForm.birth_date || null }
-      if (memberEditId) await api(`/members/${memberEditId}`, jsonInit('PATCH', payload))
+      if (editing) await api(`/members/${memberEditId}`, jsonInit('PATCH', payload))
       else await api('/members', jsonInit('POST', payload))
       setMemberForm(emptyMember)
       setMemberEditId(0)
       setMemberEditing(false)
-      setNotice(memberEditId ? '成员已更新' : '成员已添加')
+      setMemberModalOpen(false)
+      setNotice(editing ? '成员已更新' : '成员已添加')
       await load()
     } catch (err) { setError((err as Error).message) }
   }
@@ -1458,20 +1496,10 @@ export default function App() {
       <div className="two-col">
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={() => setMemberEditing(true)}><Icon name="plus" />添加成员</button></div>
+            <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
             <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{m.name.slice(0, 1)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
               {members.length === 0 && <li className="list-row muted">还没有成员</li>}
             </ul>
-            {memberEditing && <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
-              <form className="form-row" onSubmit={saveMember} style={{ marginBottom: 0 }}>
-                <label>姓名<input value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} required /></label>
-                <label>关系<input value={memberForm.relation} onChange={(e) => setMemberForm({ ...memberForm, relation: e.target.value })} placeholder="本人 / 父亲 / 子女" /></label>
-                <label>性别<select value={memberForm.gender} onChange={(e) => setMemberForm({ ...memberForm, gender: e.target.value })}><option value="">未填写</option><option value="male">男</option><option value="female">女</option></select></label>
-                <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
-                <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} /></label>
-                <div className="form-actions"><button className="btn sm accent" type="submit">保存成员</button><button className="btn sm" type="button" onClick={() => setMemberEditing(false)}>收起</button></div>
-              </form>
-            </div>}
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">参考区间</h2></div>
@@ -1570,5 +1598,33 @@ export default function App() {
       showGotoProof={!!previewDoc?.reportId}
       onGotoProof={gotoProofFromViewer}
     />
+    {memberModalOpen && <div className="drawer-backdrop" onClick={closeMemberModal}>
+      <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <strong>{memberEditId ? '编辑档案' : '添加成员'}</strong>
+            <div className="muted" style={{ fontSize: 12 }}>{memberEditId ? '修改成员基本资料，保存后所有页面同步' : '新增家庭成员档案'}</div>
+          </div>
+          <div className="drawer-actions"><button className="btn sm" onClick={closeMemberModal}>关闭</button></div>
+        </div>
+        <form className="member-form" onSubmit={saveMember}>
+          <div className="member-form-grid">
+            <label>姓名<input value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} required autoFocus /></label>
+            <label>关系<input value={memberForm.relation} onChange={(e) => setMemberForm({ ...memberForm, relation: e.target.value })} placeholder="本人 / 父亲 / 子女" /></label>
+            <label>性别<select value={memberForm.gender} onChange={(e) => setMemberForm({ ...memberForm, gender: e.target.value })}><option value="">未填写</option><option value="male">男</option><option value="female">女</option></select></label>
+            <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
+            <label>血型<input value={memberForm.blood_type} onChange={(e) => setMemberForm({ ...memberForm, blood_type: e.target.value })} placeholder="A / B / AB / O" /></label>
+            <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} placeholder="如 青霉素" /></label>
+            <label>慢性病<input value={memberForm.chronic_conditions} onChange={(e) => setMemberForm({ ...memberForm, chronic_conditions: e.target.value })} placeholder="如 高血压" /></label>
+            <label>既往手术史<input value={memberForm.past_surgeries} onChange={(e) => setMemberForm({ ...memberForm, past_surgeries: e.target.value })} /></label>
+            <label style={{ gridColumn: '1 / -1' }}>备注<input value={memberForm.note} onChange={(e) => setMemberForm({ ...memberForm, note: e.target.value })} /></label>
+          </div>
+          <div className="member-form-actions">
+            <button className="btn sm accent" type="submit"><Icon name="check" />保存成员</button>
+            <button className="btn sm" type="button" onClick={closeMemberModal}>取消</button>
+          </div>
+        </form>
+      </div>
+    </div>}
   </div>
 }
