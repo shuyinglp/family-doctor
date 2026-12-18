@@ -90,6 +90,13 @@ def call_llm(
             raise RuntimeError("尚未配置可用模型，请在设置中启用一个模型配置")
         if not config.api_key and config.provider != "ollama":
             raise RuntimeError("当前模型的 API Key 未配置，请在设置中填写")
+        from ..config import settings as _settings
+        from .model_config import check_config_ready
+
+        ok, reason = check_config_ready(config)
+        if not ok:
+            raise RuntimeError(f"模型配置不可用：{reason}")
+
         payload = {
             "model": config.model,
             "messages": [

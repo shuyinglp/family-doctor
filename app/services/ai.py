@@ -107,9 +107,11 @@ def generate_summary(db: Session, member_ids: list[int], start: date | None = No
         data = _parse_json(raw)
         if not isinstance(data, dict) or not data.get("summary"):
             raise ValueError("模型返回格式不符合预期")
-    except Exception:
+    except Exception as exc:
         data = _fallback_summary(context)
         model = "local-fallback"
+        # F9：保留失败原因，便于定位"已配置但没生效"，而不是静默降级看不到原因
+        data["fallback_reason"] = str(exc)[:300]
 
     evidence = context["evidence"]
     primary = member_ids[0]

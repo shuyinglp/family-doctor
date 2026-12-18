@@ -74,6 +74,19 @@ def chat_url(base_url: str) -> str:
     return base_url.rstrip("/") + "/chat/completions"
 
 
+def check_config_ready(config) -> tuple[bool, str]:
+    """F9：判断当前激活配置能否用于调用（未填写项给出可读原因，不再笼统回退本地）。"""
+    if config is None:
+        return False, "尚未配置可用模型，请在设置中启用一个模型配置"
+    if not getattr(config, "base_url", ""):
+        return False, "模型地址（base_url）未填写"
+    if not getattr(config, "model", ""):
+        return False, "模型名（model）未填写"
+    if not getattr(config, "api_key", "") and getattr(config, "provider", "") != "ollama":
+        return False, "API Key 未配置，请在设置中填写"
+    return True, ""
+
+
 def test_connection(db: Session, payload) -> tuple[bool, str, int | None]:
     """用给定参数发一个最小请求验证连通性，不写入数据库。"""
     base_url = (payload.base_url or "").strip()
