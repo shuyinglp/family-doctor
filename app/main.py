@@ -13,6 +13,7 @@ from .api import (
     members,
     models_config,
     observations,
+    reference_ranges,
     reminders,
     reports,
     timeline,
@@ -57,6 +58,7 @@ app.include_router(insights.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(visit.router, prefix="/api")
 app.include_router(reminders.router, prefix="/api")
+app.include_router(reference_ranges.router, prefix="/api")
 app.include_router(growth.router, prefix="/api")
 app.include_router(wearable.router, prefix="/api")
 app.include_router(models_config.router, prefix="/api")

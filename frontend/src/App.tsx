@@ -19,6 +19,7 @@ import {
   type ModelTestResult,
   type Observation,
   type ParseJob,
+  type ReferenceRange,
   type Reminder,
   type Report,
   type ReportSummary,
@@ -165,6 +166,10 @@ export default function App() {
   const [visitChecked, setVisitChecked] = useState<number[]>([])
   const [questionEditing, setQuestionEditing] = useState<number | null>(null)
   const [reminders, setReminders] = useState<Reminder[]>([])
+  // 参考区间（设置页「管理」弹窗）：成人区间 / 儿科区间按是否纯儿科（age_max_month ≤ 143）分流
+  const [referenceRanges, setReferenceRanges] = useState<ReferenceRange[]>([])
+  const [rangeModal, setRangeModal] = useState<'adult' | 'child' | null>(null)
+  const [rangeForm, setRangeForm] = useState({ id: 0, item_code: '', category: '生化', gender: 'any', age_min_month: 144, age_max_month: 1200, low: '', high: '', text: '', source: '自定义区间' })
   const [reminderForm, setReminderForm] = useState({ type: '复查', due_date: '', content: '' })
   const [growth, setGrowth] = useState<GrowthPoint[]>([])
   const [wearableDraft, setWearableDraft] = useState<WearableReading[]>([])
@@ -258,6 +263,7 @@ export default function App() {
         setModelConfigs(configs)
         setModelPresets(presets)
         setReminders(await api<Reminder[]>('/reminders'))
+        setReferenceRanges(await api<ReferenceRange[]>('/reference-ranges').catch(() => [] as ReferenceRange[]))
       }
     } catch (e) {
       setError((e as Error).message)
@@ -265,6 +271,14 @@ export default function App() {
   }
 
   useEffect(() => { void load(page) }, [page, selectedMember, trendItem])
+
+  // ESC 关闭参考区间弹窗（与成员弹窗、原件查看器一致）
+  useEffect(() => {
+    if (!rangeModal) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRangeModal(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [rangeModal])
 
   useEffect(() => {
     if (!notice) return
@@ -1490,6 +1504,53 @@ export default function App() {
   }
 
   // ── 9. 设置（严格对齐原型 §974-1010）──────────────────────────
+  // ── 参考区间管理（设置页两处「管理」弹窗）────────────────────────────
+  const isChildRange = (r: ReferenceRange) => r.age_max_month <= 143
+  function openRangeModal(kind: 'adult' | 'child') {
+    setRangeModal(kind)
+    setRangeForm({ id: 0, item_code: '', category: '生化', gender: 'any', age_min_month: kind === 'child' ? 0 : 144, age_max_month: kind === 'child' ? 143 : 1200, low: '', high: '', text: '', source: kind === 'child' ? '儿科区间' : '自定义区间' })
+    setError('')
+  }
+  function editRangeForm(row: ReferenceRange) {
+    setRangeForm({
+      id: row.id,
+      item_code: row.item_code,
+      category: row.category || '生化',
+      gender: row.gender || 'any',
+      age_min_month: row.age_min_month,
+      age_max_month: row.age_max_month,
+      low: row.low === null || row.low === undefined ? '' : String(row.low),
+      high: row.high === null || row.high === undefined ? '' : String(row.high),
+      text: row.text || '',
+      source: row.source || '',
+    })
+  }
+  async function saveRange(e: FormEvent) {
+    e.preventDefault()
+    if (!rangeForm.item_code.trim()) { setError('请填写项目编码（如 GLU / LDL_C）'); return }
+    if (rangeForm.age_min_month > rangeForm.age_max_month) { setError('起始月龄不能大于结束月龄'); return }
+    const low = rangeForm.low === '' ? null : Number(rangeForm.low)
+    const high = rangeForm.high === '' ? null : Number(rangeForm.high)
+    if ((low !== null && Number.isNaN(low)) || (high !== null && Number.isNaN(high))) { setError('下限 / 上限必须为数字'); return }
+    if (low !== null && high !== null && low > high) { setError('下限不能大于上限'); return }
+    const payload = { item_code: rangeForm.item_code.trim(), category: rangeForm.category, gender: rangeForm.gender, age_min_month: rangeForm.age_min_month, age_max_month: rangeForm.age_max_month, low, high, text: rangeForm.text, source: rangeForm.source }
+    try {
+      if (rangeForm.id) await api(`/reference-ranges/${rangeForm.id}`, jsonInit('PATCH', payload))
+      else await api('/reference-ranges', jsonInit('POST', payload))
+      setNotice(rangeForm.id ? '参考区间已更新' : '参考区间已添加')
+      setRangeModal(null)
+      await load('settings')
+    } catch (err) { setError((err as Error).message) }
+  }
+  async function deleteRange(row: ReferenceRange) {
+    if (!window.confirm(`确认删除参考区间「${row.item_code}」？不影响已入库的指标原值。`)) return
+    try {
+      await api(`/reference-ranges/${row.id}`, { method: 'DELETE' })
+      setNotice('参考区间已删除')
+      await load('settings')
+    } catch (err) { setError((err as Error).message) }
+  }
+
   function renderSettings() {
     return <>
       <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、参考区间、数据与模型配置</p></div></div>
@@ -1503,8 +1564,8 @@ export default function App() {
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">参考区间</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">成人区间</span><span className="setting-desc">按检验项目设置默认参考范围</span></span><button className="btn sm">管理</button></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">儿科区间</span><span className="setting-desc">按年龄与性别选择，2 岁儿童不套用成人阈值</span></span><button className="btn sm">管理</button></div>
+            <div className="setting-row"><span className="grow"><span className="setting-label">成人区间</span><span className="setting-desc">按检验项目设置默认参考范围 · 共 {referenceRanges.filter((r) => !isChildRange(r)).length} 条</span></span><button className="btn sm" onClick={() => openRangeModal('adult')}>管理</button></div>
+            <div className="setting-row"><span className="grow"><span className="setting-label">儿科区间</span><span className="setting-desc">按年龄与性别选择，2 岁儿童不套用成人阈值 · 共 {referenceRanges.filter(isChildRange).length} 条</span></span><button className="btn sm" onClick={() => openRangeModal('child')}>管理</button></div>
             <div className="setting-row"><span className="grow"><span className="setting-label">无法判定时</span><span className="setting-desc">缺少可靠区间时标记为无法判定</span></span><span className="tag">当前策略</span></div>
           </div>
         </div>
@@ -1624,6 +1685,42 @@ export default function App() {
             <button className="btn sm" type="button" onClick={closeMemberModal}>取消</button>
           </div>
         </form>
+      </div>
+    </div>}
+    {rangeModal && <div className="drawer-backdrop" onClick={() => setRangeModal(null)}>
+      <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <strong>{rangeModal === 'child' ? '儿科参考区间' : '成人参考区间'}</strong>
+            <div className="muted" style={{ fontSize: 12 }}>{rangeModal === 'child' ? '适用于儿童（年龄上限 ≤ 143 月龄）' : '适用于成人（144 月龄以上）'} · 修改只影响后续判定，不改已入库指标原值</div>
+          </div>
+          <div className="drawer-actions"><button className="btn sm" onClick={() => setRangeModal(null)}>关闭</button></div>
+        </div>
+        <div className="member-form">
+          <div>
+            {referenceRanges.filter((r) => (rangeModal === 'child' ? isChildRange(r) : !isChildRange(r))).map((r) => <div className="list-row" key={r.id}>
+              <span className="grow"><span className="row-title">{r.item_code} <span className="muted" style={{ fontSize: 12 }}>{r.category} · {r.gender} · {r.age_min_month}–{r.age_max_month} 月</span></span><span className="row-sub">{r.text || (r.low !== null || r.high !== null ? `${r.low ?? '—'} – ${r.high ?? '—'}` : '—')}{r.source ? ` · ${r.source}` : ''}</span></span>
+              <button className="btn sm" type="button" onClick={() => editRangeForm(r)}>编辑</button>
+              <button className="btn sm danger" type="button" onClick={() => void deleteRange(r)}>删除</button>
+            </div>)}
+            {referenceRanges.filter((r) => (rangeModal === 'child' ? isChildRange(r) : !isChildRange(r))).length === 0 && <p className="muted">暂无该分组区间</p>}
+          </div>
+          <form className="member-form-grid" onSubmit={saveRange}>
+            <label>项目编码<input value={rangeForm.item_code} onChange={(e) => setRangeForm({ ...rangeForm, item_code: e.target.value })} placeholder="如 GLU / LDL_C / HGB" required /></label>
+            <label>类别<input value={rangeForm.category} onChange={(e) => setRangeForm({ ...rangeForm, category: e.target.value })} placeholder="生化 / 血常规" /></label>
+            <label>性别<select value={rangeForm.gender} onChange={(e) => setRangeForm({ ...rangeForm, gender: e.target.value })}><option value="any">不分性别</option><option value="male">男</option><option value="female">女</option></select></label>
+            <label>月龄下限<input type="number" value={rangeForm.age_min_month} onChange={(e) => setRangeForm({ ...rangeForm, age_min_month: Number(e.target.value) || 0 })} /></label>
+            <label>月龄上限<input type="number" value={rangeForm.age_max_month} onChange={(e) => setRangeForm({ ...rangeForm, age_max_month: Number(e.target.value) || 0 })} /></label>
+            <label>下限<input value={rangeForm.low} onChange={(e) => setRangeForm({ ...rangeForm, low: e.target.value })} placeholder="可空，如 3.9" /></label>
+            <label>上限<input value={rangeForm.high} onChange={(e) => setRangeForm({ ...rangeForm, high: e.target.value })} placeholder="可空，如 6.1" /></label>
+            <label>区间文本<input value={rangeForm.text} onChange={(e) => setRangeForm({ ...rangeForm, text: e.target.value })} placeholder="如 3.9–6.1" /></label>
+            <label style={{ gridColumn: '1 / -1' }}>来源说明<input value={rangeForm.source} onChange={(e) => setRangeForm({ ...rangeForm, source: e.target.value })} /></label>
+            <div className="member-form-actions" style={{ gridColumn: '1 / -1' }}>
+              <button className="btn sm accent" type="submit"><Icon name="check" />{rangeForm.id ? '保存修改' : '添加区间'}</button>
+              <button className="btn sm" type="button" onClick={() => setRangeForm({ ...rangeForm, id: 0, item_code: '', low: '', high: '', text: '', age_min_month: rangeModal === 'child' ? 0 : 144, age_max_month: rangeModal === 'child' ? 143 : 1200 })}>清空</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>}
   </div>

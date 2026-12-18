@@ -294,3 +294,16 @@ export async function episodeCandidates(member_id: number, report_date: string):
     `/timeline/episode-candidates?member_id=${member_id}&report_date=${report_date}`,
   )
 }
+
+export interface ReferenceRange {
+  id: number
+  item_code: string
+  category: string
+  age_min_month: number
+  age_max_month: number
+  gender: string
+  low: number | null
+  high: number | null
+  text: string
+  source: string
+}

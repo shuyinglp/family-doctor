@@ -581,3 +581,41 @@ class ModelTestResult(BaseModel):
     ok: bool
     message: str
     latency_ms: int | None = None
+
+
+# ── 参考区间（设置页「参考区间 · 管理」，FR-01/FR-08 支撑）───────────────
+class ReferenceRangeCreate(BaseModel):
+    item_code: str = Field(min_length=1, max_length=64)
+    category: str = ""
+    gender: str = "any"
+    age_min_month: int = Field(default=0, ge=0, le=1200)
+    age_max_month: int = Field(default=1200, ge=0, le=1200)
+    low: float | None = None
+    high: float | None = None
+    text: str = ""
+    source: str = ""
+
+
+class ReferenceRangeUpdate(BaseModel):
+    item_code: str | None = Field(default=None, min_length=1, max_length=64)
+    category: str | None = None
+    gender: str | None = None
+    age_min_month: int | None = Field(default=None, ge=0, le=1200)
+    age_max_month: int | None = Field(default=None, ge=0, le=1200)
+    low: float | None = None
+    high: float | None = None
+    text: str | None = None
+    source: str | None = None
+
+
+class ReferenceRangeOut(ORMModel):
+    id: int
+    item_code: str
+    category: str
+    age_min_month: int
+    age_max_month: int
+    gender: str
+    low: float | None
+    high: float | None
+    text: str
+    source: str
