@@ -38,6 +38,8 @@ ALIASES = {
     # ===== 肾功能 / 嘌呤 =====
     "尿素": "UREA", "肌酐": "CREA", "血清尿酸": "UA", "尿酸": "UA",
     "胱抑素C": "CYSC",
+    # 尿肌酐与血肌酐量纲/参考区间完全不同，单独编码，避免混入血肌酐趋势
+    "尿肌酐": "CREA_URINE", "尿中肌酐": "CREA_URINE", "尿肌酐测定": "CREA_URINE",
     # ===== 甲功 =====
     "血清促甲状腺激素": "TSH", "促甲状腺激素": "TSH",
     "血清游离三碘甲状原氨酸": "FT3", "游离三碘甲状原氨酸": "FT3",
@@ -149,6 +151,9 @@ def classify_field(item_name: str, value_raw: str, unit: str, ref_text: str,
 
 
 def category_for(name: str) -> str:
+    # 尿肌酐属尿液检查，先于「肌酐=生化」判断
+    if "尿肌酐" in name or "尿中肌酐" in name:
+        return "尿液"
     if any(k in name for k in ("血糖", "胆固醇", "甘油三酯", "尿素", "尿酸", "肌酐", "肝功能", "肾功能",
                                 "转氨酶", "蛋白", "胆汁酸", "乳酸脱氢酶", "激酶", "脱氢酶", "脂蛋白")):
         return "生化"
