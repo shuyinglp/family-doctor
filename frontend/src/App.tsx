@@ -121,7 +121,7 @@ export default function App() {
   const [trend, setTrend] = useState<TrendPoint[]>([])
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
-  const [trendRange, setTrendRange] = useState(12)
+  const [trendRange, setTrendRange] = useState(0)
   const [memberForm, setMemberForm] = useState(emptyMember)
   const [memberEditing, setMemberEditing] = useState(false)
   const [memberEditId, setMemberEditId] = useState(0)
@@ -977,7 +977,7 @@ export default function App() {
   // ── 4. 指标趋势（严格对齐原型 §638-698）────────────────────────
   function renderTrend() {
     const ITEM_LABEL: Record<string, string> = { GLU: '空腹血糖', LDL_C: '低密度脂蛋白胆固醇', TC: '总胆固醇', HGB: '血红蛋白', CREA: '肌酐', UA: '血清尿酸', TG: '甘油三酯' }
-    const TREND_ITEMS = [['GLU', '空腹血糖'], ['LDL_C', '低密度脂蛋白胆固醇'], ['TC', '总胆固醇'], ['HGB', '血红蛋白'], ['CREA', '肌酐']]
+    const TREND_ITEMS = [['GLU', '空腹血糖'], ['LDL_C', '低密度脂蛋白胆固醇'], ['TC', '总胆固醇'], ['HGB', '血红蛋白'], ['CREA', '肌酐'], ['UA', '血清尿酸']]
     const memberObs = observations.filter((o) => o.member_id === selectedMember && !o.superseded_by_id)
     const itemObs = memberObs.filter((o) => o.item_code === trendItem)
     const latestObs = itemObs.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at))[0]
@@ -1044,7 +1044,7 @@ export default function App() {
             <table className="table"><thead><tr><th>日期</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
               {points.map((p) => <tr key={p.observation_id}><td className="num">{p.date}</td><td className="num">{p.value}{p.flag === 'high' || p.flag === 'low' ? <span className="tag neg">{p.flag === 'high' ? '偏高' : '偏低'}</span> : p.flag === 'borderline' ? <span className="tag warn">上界</span> : null}</td><td className="muted num">{refText}</td><td>{bracket(p.value, refLow, refHigh, p.flag)}</td><td className="r">{p.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === p.report_id); if (r) openViewer(r) }}>报告</a> : '—'}</td></tr>)}
               {points.length === 0 && blockedCount > 0 && <tr><td colSpan={5} className="muted">该指标单位未识别，暂不可比</td></tr>}
-              {points.length === 0 && <tr><td colSpan={5} className="muted">暂无数据</td></tr>}
+              {points.length === 0 && blockedCount === 0 && <tr><td colSpan={5} className="muted">暂无数据</td></tr>}
             </tbody></table>
           </div>
         </div>
