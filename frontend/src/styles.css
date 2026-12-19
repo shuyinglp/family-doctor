@@ -708,7 +708,11 @@ label.full{flex-basis:100%}
 .gc-chart .gc-tip text{font-family:inherit}
 
 /* v5.27 家庭总览重排 */
-.home-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-bottom:8px;align-items:start}
+/* v5.31 家庭总览「需要关注 / 待办」两栏完全等高（与成员主页一致：grid stretch + 卡片弹性填满） */
+.home-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-bottom:8px;align-items:stretch}
+.home-grid > .card{display:flex;flex-direction:column;min-width:0}
+.home-grid > .card > .ul-reset{flex:1}
+.home-grid > .card > .home-more{margin-top:auto;padding-top:12px}
 .home-grid .card{margin-bottom:0}
 .home-section-head{display:flex;align-items:center;gap:8px;margin:24px 0 12px}
 .home-section-head .spacer{flex:1}
