@@ -192,6 +192,24 @@ def generate_summary(db: Session, member_ids: list[int], start: date | None = No
 
     evidence = context["evidence"]
     primary = member_ids[0]
+    # v5.28：摘要里模型用的是脱敏代称（成员A/B/C），落库前还原为真实姓名（与聊天的 answer 一致）
+    name_map = context.get("name_map") or {}
+    if name_map:
+        def _restore(text: str) -> str:
+            for real, label in name_map.items():
+                if real and label:
+                    text = text.replace(label, real)
+            return text
+        for key in ("summary",):
+            if isinstance(data.get(key), str):
+                data[key] = _restore(data[key])
+        for key in ("trends", "attention"):
+            if isinstance(data.get(key), list):
+                for item in data[key]:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        item["text"] = _restore(item["text"])
+        if isinstance(data.get("questions"), list):
+            data["questions"] = [_restore(str(q)) for q in data["questions"]]
     insight = Insight(
         member_id=primary,
         scope_start=start,

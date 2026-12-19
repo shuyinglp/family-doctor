@@ -422,6 +422,36 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
   </svg>
 }
 
+/** v5.28 健康摘要卡：AI 生成的长摘要默认折叠（只显示结论摘要一行），展开再看趋势/异常/需关注，避免长文占满成员主页。 */
+function SummaryCard({ summaryInsight, content, manualDates, onTrend, onReports, onImport }: {
+  summaryInsight: Insight | null
+  content: SummaryContent
+  manualDates: Set<string>
+  onTrend: () => void
+  onReports: () => void
+  onImport: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const hasText = !!summaryInsight && (!!content.summary || content.trends.length > 0 || content.attention.length > 0)
+  return <div className="card summary-card">
+    <div className="card-head">
+      <h2 className="card-title">健康摘要 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· AI 辅助生成，仅供参考</span></h2>
+      <span className="spacer" />
+      <span className="muted" style={{ fontSize: 12 }}>{summaryInsight ? summaryInsight.created_at.slice(0, 10) : '尚未生成'}</span>
+      {hasText && <button className="btn sm" onClick={() => setOpen((v) => !v)}>{open ? '收起' : '展开全文'}</button>}
+    </div>
+    {!summaryInsight && <div className="empty-guide"><p className="muted">{manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。'}</p><button className="btn sm accent" onClick={onImport}><Icon name="upload" />导入报告</button></div>}
+    {summaryInsight && !open && <p className="summary-preview">{content.summary || content.trends[0]?.text || '点击「展开全文」查看摘要详情。'}</p>}
+    {summaryInsight && open && <>
+      {content.trends.length > 0 && <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ')}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onTrend}>1</a>}</div>}
+      {content.attention.length > 0 && <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ')}</p><a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onReports}>2</a></div>}
+      {content.questions.length > 0 && <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.join('；')}</p></div>}
+      {content.trends.length === 0 && content.attention.length === 0 && content.questions.length === 0 && <p style={{ margin: 0 }}>{content.summary}</p>}
+    </>}
+    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>摘要基于历史体检报告生成，不含诊断结论；以医生面诊为准。</p>
+  </div>
+}
+
 function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void; onPick?: (code: string) => void }) {
   const [active, setActive] = useState('')
   const [selected, setSelected] = useState('')
@@ -609,27 +639,30 @@ function AbnormalMetricsCard({ km, dates, onPick }: { km: KeyMetrics; dates: str
 }
 
 // ── 关键指标变化一览（图表化：每项指标一条迷你折线，异常项高亮） ──
-function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void }) {
+function MetricChangeGrid({ km, dates, onPick, collapsible }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void; collapsible?: boolean }) {
   const [onlyAbn, setOnlyAbn] = useState(false)
   const [dim, setDim] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
   const all = km.rows
   if (!all.length) return null
   const dims = km.grouped.map((g) => g.dim)
   const filtered = all.filter((r) => (!onlyAbn || r.abnormal) && (!dim || r.dim === dim))
+  const showGrid = !(collapsible && collapsed)
   const fmtShort = (v: number) => Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? String(+v.toFixed(2)) : String(+v.toFixed(3))
   return <div className="card km-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
       <h2 className="card-title">关键指标变化 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 每项指标一条迷你曲线，按 {dates.length} 次体检报告自动汇总，不用手选</span></h2>
       <span className="spacer" />
       <span className="tag accent">异常 {km.summary.attention} 项</span>
+      {collapsible && <button className="btn sm" onClick={() => setCollapsed((v) => !v)}>{collapsed ? '展开全部' : '收起'}</button>}
     </div>
-    <div className="km-filter">
+    {showGrid && <div className="km-filter">
       <button className={`chip ${!onlyAbn ? 'on' : ''}`} onClick={() => setOnlyAbn(false)}>全部 {all.length}</button>
       <button className={`chip ${onlyAbn ? 'on' : ''} abn`} onClick={() => setOnlyAbn(true)}>只看异常 {km.summary.attention}</button>
       <span className="km-sep" />
       {dims.map((d) => <button key={d} className={`chip ${dim === d ? 'on' : ''}`} onClick={() => setDim(dim === d ? '' : d)}>{d}</button>)}
-    </div>
-    <div className="km-grid">
+    </div>}
+    {showGrid && <div className="km-grid">
       {filtered.map((r) => {
         const vals = r.cells.map((c) => (c.value === null ? null : c.value))
         const got = vals.filter((v): v is number => v !== null)
@@ -666,9 +699,10 @@ function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string
           </div>
         </button>
       })}
-    </div>
-    {filtered.length === 0 && <p className="muted" style={{ margin: 0 }}>当前筛选下没有指标。</p>}
-    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；背景色带 = 参考区间；绿框 = 正常项、红框 = 有异常项。点任意卡片看该指标完整趋势。</p>
+    </div>}
+    {showGrid && filtered.length === 0 && <p className="muted" style={{ margin: 0 }}>当前筛选下没有指标。</p>}
+    {collapsible && collapsed && <p className="muted" style={{ margin: 0, fontSize: 13 }}>共 {all.length} 项指标，其中异常 {km.summary.attention} 项；已折叠，点右上角「展开全部」查看每项迷你曲线。</p>}
+    {showGrid && <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；背景色带 = 参考区间；绿框 = 正常项、红框 = 有异常项。点任意卡片看该指标完整趋势。</p>}
   </div>
 }
 
@@ -1775,6 +1809,12 @@ export default function App() {
     const summaryInsight = summary ?? insights[0] ?? null
     const content = contentOf(summaryInsight)
     const evid = evidenceOf(summaryInsight)
+    const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at))
+    const reportCount = reports.filter((r) => r.member_id === selectedMember).length
+    const attentionList = observations.filter((o) => o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline')
+    const myReminders = reminders.filter((r) => r.member_id === selectedMember).sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date))
+    const openReminders = myReminders.filter((r) => r.status !== 'done')
+    const blockCount = (recentTotal || recentNodes.length)
     return <>
       <div className="page-head">
         <div><h1 className="page-title">{current?.name ?? '成员'}</h1><p className="page-sub">
@@ -1785,17 +1825,20 @@ export default function App() {
           </> : '请先在设置中添加成员'}
         </p></div>
         <span className="spacer" />
+        <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${current?.name || '这位成员'}健康档案里的问题，哪些最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => { if (current) editMember(current); else setPage('settings') }}><Icon name="edit" />编辑档案</button>
         <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </div>
       <div className="archive-strip">
-        <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {recentTotal || recentNodes.length} 次体检汇聚（报告 {reports.filter((r) => r.member_id === selectedMember).length} 份{(() => { const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at)); return manualDates.size ? ` + 手动录入 ${manualDates.size} 次` : '' })()}）</span><span className="spacer" />
+        <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {blockCount} 次体检汇聚（报告 {reportCount} 份{manualDates.size ? ` + 手动录入 ${manualDates.size} 次` : ''}）</span><span className="spacer" />
         <button className="link-view" onClick={() => { const r = reports.filter((x) => x.member_id === selectedMember)[0]; if (r) openViewer(r) }} style={{ border: 0, background: 'none', padding: 0 }}>调阅最新原件</button>
       </div>
-      <div className="two-col">
+
+      {/* v5.28 成员主页重排：左「健康历程（概览）」+「健康摘要（折叠）」；右「需关注」+「复查提醒」；关键指标放最后通栏 */}
+      <div className="member-grid">
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">健康历程 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 概览，只列最近的关键节点</span></h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 {Math.min(4, recentNodes.length)} 条 · 共 {recentTotal || recentNodes.length} 条 · <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0, font: 'inherit' }}>查看全部时间线 →</button></span></div>
+            <div className="card-head"><h2 className="card-title">健康历程 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 概览，只列最近的关键节点</span></h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 {Math.min(4, recentNodes.length)} 条 · 共 {blockCount} 条 · <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0, font: 'inherit' }}>查看全部时间线 →</button></span></div>
             <div className="archive-tl">
               {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有体检/健康事件，导入报告或用智能医生录入体检数据后自动生成。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
               {recentNodes.slice(0, 4).map((n, i) => {
@@ -1815,41 +1858,37 @@ export default function App() {
               })}
             </div>
           </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">健康摘要</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>基于时间线历史报告生成 · {summaryInsight ? summaryInsight.created_at.slice(0, 10) : '尚未生成'}</span></div>
-            {summaryInsight ? <>
-              <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ') || content.summary}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('trend')}>1</a>}</div>
-              <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ') || '暂无异常标记'}</p>{content.attention.length > 0 && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('reports')}>2</a>}</div>
-              <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.length ? content.questions.join('；') : '建议下次就诊时告知医生近期变化。'}</p></div>
-            </> : <div className="empty-guide"><p className="muted">{(() => { const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at)); return manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。' })()}</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">关键指标</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('trend')}>查看全部</button></div>
-            <table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
-              {observations.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at) || ((b.flag === 'high' || b.flag === 'low') ? 1 : 0) - ((a.flag === 'high' || a.flag === 'low') ? 1 : 0)).slice(0, 6).map((o) => <tr key={o.id}><td>{o.item_name}</td><td><span className="num">{o.value_raw}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="r"><a className="link-view" onClick={() => setPage('trend')}>趋势</a></td></tr>)}
-              {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标——<a className="link-view" onClick={() => setPage('import')}>导入报告</a>并完成校对后会显示在这里</td></tr>}
-            </tbody></table>
-          </div>
+          <SummaryCard summaryInsight={summaryInsight} content={content} manualDates={manualDates} onTrend={() => setPage('trend')} onReports={() => setPage('reports')} onImport={() => setPage('import')} />
         </div>
         <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">需关注</h2></div>
-            <ul className="ul-reset">{observations.filter((o) => o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline').slice(0, 5).map((o) => <li className="list-row" key={o.id}><span className={`dot ${o.flag === 'borderline' ? 'warn' : 'neg'}`} /><span className="grow"><span className="row-title">{o.item_name}</span><span className="row-sub">{o.flag === 'borderline' ? '位于参考区间上界' : o.flag === 'high' ? '偏高' : '偏低'} · {o.value_raw} {o.unit}</span></span></li>)}
-              {observations.every((o) => o.flag !== 'high' && o.flag !== 'low' && o.flag !== 'borderline') && <li className="list-row muted">暂无异常标记</li>}
+          <div className="card member-attention">
+            <div className="card-head"><span className="dot neg" /><h2 className="card-title">需关注</h2><span className="spacer" /><span className="tag neg">{attentionList.length} 项</span></div>
+            <ul className="ul-reset">
+              {attentionList.slice(0, 5).map((o) => <li className="list-row" key={o.id}><span className={`dot ${o.flag === 'borderline' ? 'warn' : 'neg'}`} /><span className="grow"><span className="row-title">{o.item_name} <span className="num">{o.value_raw}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{o.unit}</span></span><span className="row-sub">{o.flag === 'borderline' ? '位于参考区间上界' : o.flag === 'high' ? '偏高' : '偏低'} · 参考 {o.ref_text || '—'}</span></span><button className="btn sm" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>看趋势</button></li>)}
+              {attentionList.length === 0 && <li className="list-row muted">暂无异常标记，继续保持。</li>}
             </ul>
+            {attentionList.length > 5 && <p className="muted home-more">还有 {attentionList.length - 5} 项 · <button className="link-view" onClick={() => setPage('reports')}>在综合报告查看全部</button></p>}
           </div>
           <div className="card">
-            <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="spacer" /><button className="btn sm" onClick={() => void autoReminders()} title="按该成员的异常指标生成复查提醒">按异常生成</button></div>
-            <ul className="ul-reset">{reminders.filter((r) => r.member_id === selectedMember).sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date)).slice(0, 5).map((r) => <li className="list-row" key={r.id}>
+            <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>未完成 {openReminders.length}</span><button className="btn sm" onClick={() => void autoReminders()} title="按该成员的异常指标生成复查提醒">按异常生成</button></div>
+            <ul className="ul-reset">{myReminders.slice(0, 5).map((r) => <li className="list-row" key={r.id}>
               <span className={`dot ${r.status === 'done' ? 'pos' : reminderDueClass(r.due_date)}`} />
-              <span className="grow"><span className="row-title">{r.content || r.type}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 异常指标生成</span>}</span><span className="row-sub">{r.type} · 到期 {r.due_date}{r.status === 'done' ? ' · 已完成' : ` · ${dueText(r.due_date)}`}</span></span>
+              <span className="grow"><span className="row-title">{r.content || r.type}</span><span className="row-sub">{r.type} · 到期 {r.due_date}{r.status === 'done' ? ' · 已完成' : ` · ${dueText(r.due_date)}`} · {r.source_message_id ? '来自问医生' : '异常指标生成'}</span></span>
               <button className="btn sm" onClick={() => void updateReminder(r, { status: r.status === 'done' ? 'open' : 'done' })}>{r.status === 'done' ? '重新打开' : '完成'}</button>
               <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
             </li>)}
-              {reminders.filter((r) => r.member_id === selectedMember).length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</li>}
+              {myReminders.length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</li>}
             </ul>
           </div>
         </div>
+      </div>
+
+      <div className="card member-metrics">
+        <div className="card-head"><h2 className="card-title">关键指标</h2><span className="muted" style={{ fontSize: 12 }}>最近记录（按日期倒序）</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('trend')}>查看全部</button></div>
+        <table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
+          {observations.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at) || ((b.flag === 'high' || b.flag === 'low') ? 1 : 0) - ((a.flag === 'high' || a.flag === 'low') ? 1 : 0)).slice(0, 6).map((o) => <tr key={o.id}><td>{o.item_name}</td><td><span className="num">{o.value_raw}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="r"><a className="link-view" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>趋势</a></td></tr>)}
+          {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标——<a className="link-view" onClick={() => setPage('import')}>导入报告</a>并完成校对后会显示在这里</td></tr>}
+        </tbody></table>
       </div>
     </>
   }
@@ -1871,16 +1910,16 @@ export default function App() {
     }, {})
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 按事件类型与日期筛选</p></div>
+        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 全量事件节点 · 按类型与日期筛选</p></div>
         <span className="spacer" />
-        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
+        <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </div>
       <div className="tl-viewbar">
+        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件类型</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
         <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
         <div className="segmented" role="group" aria-label="展示方式"><button className={tlView === 'grouped' ? 'active' : ''} onClick={() => setTlView('grouped')}>聚合</button><button className={tlView === 'flat' ? 'active' : ''} onClick={() => setTlView('flat')}>平铺</button></div>
-        <span className="muted" style={{ fontSize: 12 }}>时间段内的报告默认收起；平铺视图下报告会独立出现在主轴</span>
         <span className="spacer" style={{ flex: 1 }} />
-        <span className="soft-entry">时间线由体检报告与手动体检数据自动生成，不提供手动新建 · <button className="link-view" onClick={() => setPage('import')}>导入报告</button></span>
+        <span className="muted" style={{ fontSize: 12 }}>共 {timelineNodes.length} 条 · 由体检报告与手动体检数据自动生成</span>
       </div>
       <div className="two-col">
         <div>
@@ -1923,19 +1962,15 @@ export default function App() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">报告原件</h2></div>
-            <p style={{ margin: '0 0 10px', fontSize: 13 }}>作为档案资产随时间线一起保存，点任一节点即可在<strong>系统内直接查看</strong>，不跳出浏览器、不下载。</p>
-            <ul className="ul-reset">
-              <li className="list-row"><span className="dot accent" /><span className="grow">已归档原件</span><span className="num muted">{reports.filter((r) => r.member_id === selectedMember).length} 份</span></li>
-              <li className="list-row"><span className="dot" /><span className="grow">点击查看次数</span><span className="num muted">记录在本机</span></li>
-              <li className="list-row"><span className="dot" /><span className="grow">支持</span><span className="num muted">翻页 · 缩放</span></li>
-            </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">事件分布</h2></div>
+            <div className="card-head"><h2 className="card-title">事件分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {timelineNodes.length} 条</span></div>
             <ul className="ul-reset">{Object.entries(counts).map(([t, c]) => <li className="list-row" key={t}><span className="dot accent" /><span className="grow">{EVENT_LABEL[t] || t}</span><span className="num muted">{c}</span></li>)}
               {Object.keys(counts).length === 0 && <li className="list-row muted">暂无事件</li>}
             </ul>
+          </div>
+          <div className="card">
+            <div className="card-head"><h2 className="card-title">报告原件</h2><span className="spacer" /><span className="num muted" style={{ fontSize: 12 }}>{reports.filter((r) => r.member_id === selectedMember).length} 份</span></div>
+            <p style={{ margin: '0 0 4px', fontSize: 13 }}>点任一节点展开，可在<strong>系统内直接查看</strong>原件（翻页 · 缩放，不下载）。</p>
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>时间线由体检报告与手动体检数据自动生成，不提供手动新建；可在问医生里口述录入。</p>
           </div>
         </div>
       </div>
@@ -1961,11 +1996,16 @@ export default function App() {
       })()}
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
       {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}
-      {km && km.rows.length > 0 && <>
-        <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
-        <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
+      {/* v5.28 综合报告重排：异常提醒置顶 → 左右两栏（关键指标变化可折叠 / 人体健康画像） */}
+      {km && km.rows.length > 0 && <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />}
+      {(healthProfile && healthProfile.report_count > 0) && <>
+        <div className="report-grid">
+          <div className="stack">
+            {km && km.rows.length > 0 && <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} collapsible />}
+          </div>
+          <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />
+        </div>
       </>}
-      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
     </>
   }
 
