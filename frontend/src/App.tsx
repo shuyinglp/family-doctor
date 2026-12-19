@@ -1118,50 +1118,52 @@ export default function App() {
     catch { return [] }
   }
 
-  // v5.9：发送一条消息并「等回答」——HTTP 立刻返回（带 session_id），模型思考在服务端后台，
-  // 前端按 session_id 轮询该会话消息直到出现医生回答。轮询只关心「这个会话的数据」，
-  // 所以任何时候切到别的会话（包括历史会话）都是读服务端真实数据，不会被这里影响。
+  // v5.10：发送一条消息 → 立刻拿到 session_id → 后台生成 → 轮询该会话消息。
+  // 铁律：轮询只「读该会话的消息」并同步到会话列表/（若仍在该会话）当前消息区；
+  //       绝不修改当前正在看的会话 id，绝不把当前视图切回发生问题的会话。
   async function sendAndWait(opts: { sessionId: number; fd: FormData; question: string; tempId: number; tempSessionKey?: number }) {
-    const targetSid = opts.sessionId
-    const viewToken = chatViewTokenRef.current
-    const onThisView = () => chatViewTokenRef.current === viewToken && (chatSessionIdRef.current === targetSid || chatSessionIdRef.current === 0)
+    const targetSid = opts.sessionId            // 发起时的会话（0 = 新对话）
+    let lastSid = targetSid
     try {
       const resp = await fetch('/api/chat', { method: 'POST', body: opts.fd })
       if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
       const created = (await resp.json()) as ChatMessage
       const sid = created.session_id || targetSid
-      // 新对话第一次拿到 session_id：把它挂到 pending 上，并立刻刷新左侧列表（出现「思考中…」）
+      lastSid = sid
+      // 仍然停在这个视图上（没切走）→ 把当前会话切到新拿到的 sid，让用户看到"思考中"
+      if (chatSessionIdRef.current === targetSid) {
+        if (sid) { chatSessionIdRef.current = sid; setChatSessionId(sid) }
+        const cur = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
+        if (chatSessionIdRef.current === sid && cur.length) setChatMessages(cur)
+      }
       if (sid) setChatPending((p) => ({ ...p, [sid]: true }))
       setChatPending((p) => { const q = { ...p }; if (sid) delete q[0]; delete q[targetSid]; return q })
-      if (sid) setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-      // 仍在当前视图（用户没切走）→ 切到这个 session id 并继续等回答；若已切走则不碰当前会话
-      if (onThisView() && sid) {
-        chatSessionIdRef.current = sid
-        setChatSessionId(sid)
-      }
-      // 轮询该会话消息，直到出现新增的 assistant 回答（或超时）
-      let list: ChatMessage[] = []
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+
+      // 轮询：直到该会话最后一条是 assistant（回答落库）或确认 job 失败/超时
       const deadline = Date.now() + 240000
+      let list: ChatMessage[] = []
       while (Date.now() < deadline) {
         list = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
         const last = list[list.length - 1]
-        if (!last || last.role === 'assistant') break
-        if (chatViewTokenRef.current === viewToken) setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-        // 仍在当前视图（用户没切走）→ 实时把用户消息/思考状态同步到页面
-        if (chatViewTokenRef.current === viewToken && chatSessionIdRef.current === sid && list.length) {
-          setChatMessages(list)
-        }
+        const answered = !!last && last.role === 'assistant'
+        // 若前端仍停在这个会话上 → 实时刷新消息区（用户消息/思考中）；已切走则不动当前视图
+        if (chatSessionIdRef.current === sid && !answered) setChatMessages(list)
+        if (answered) break
+        // 顺手刷新会话列表（思考中标记以服务端为准；不要本地硬设，避免覆盖后端已结束的状态）
+        setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+        // 若已切到别的会话：停止刷新当前消息区，继续等它自己完成（仅更新列表）
         await new Promise((r) => setTimeout(r, 900))
       }
       list = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
-      // 若用户一直在本会话 → 更新消息区并提示；若已切走 → 只影响会话列表与 pending
-      if (chatViewTokenRef.current === viewToken && chatSessionIdRef.current === sid) {
+      const finalLast = list[list.length - 1]
+      const finalMeta = finalLast?.meta || {}
+      // 只有当「当前正好在看这个会话」时才把最终内容写进消息区（否则只更新列表）
+      if (chatSessionIdRef.current === sid) {
         if (list.length) { setChatMessages(list); syncAttachmentMeta(list) }
         window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
-        const last = list[list.length - 1]
-        const meta = last?.meta || {}
-        if ((meta.reminders || []).length) setNotice(`医生给出 ${meta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
-        else if (meta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
+        if ((finalMeta.reminders || []).length) setNotice(`医生给出 ${finalMeta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
+        else if (finalMeta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
       }
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     } catch (err) {
@@ -1169,7 +1171,13 @@ export default function App() {
       setError((err as Error).message)
       if (chatSessionIdRef.current === targetSid) setChatInput(opts.question)
     } finally {
-      setChatPending((p) => { const q = { ...p }; delete q[targetSid]; if (opts.tempSessionKey) delete q[opts.tempSessionKey]; delete q[0]; return q })
+      setChatPending((p) => {
+        const q = { ...p }
+        if (opts.tempSessionKey) delete q[opts.tempSessionKey]
+        return q
+      })
+      // 轮询结束后把本次会话从「思考中」集合里移除
+      if (lastSid) setChatPending((p) => { const q = { ...p }; delete q[lastSid]; return q })
     }
   }
 

@@ -38,8 +38,9 @@ class _ChatJob:
     error: str = ""
 
 
-_JOBS: dict[str, _ChatJob] = {}          # job_id -> 任务
+_JOBS: dict[str, _ChatJob] = {}          # job_id -> 任务（仅运行中）
 _ACTIVE_BY_SESSION: dict[int, str] = {}   # session_id -> job_id（同一会话同一时刻只允许一个）
+_JOB_ERRORS: dict[str, str] = {}          # 最近一次失败（供前端提示）
 
 _ATTACH_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".pdf", ".txt", ".md", ".csv", ".json"}
 _MAX_ATTACH_BYTES = 20 * 1024 * 1024
@@ -246,6 +247,7 @@ def _run_chat_job(job_id: str) -> None:
                      attachment_file=job.attachment_file, attachment_kind=job.attachment_kind)
     except Exception as exc:  # 失败也要释放占位，前端能看到错误
         job.error = str(exc)[:300]
+        _JOB_ERRORS[job_id] = job.error
     finally:
         db.close()
         _ACTIVE_BY_SESSION.pop(job.session_id, None)
@@ -514,6 +516,21 @@ def regenerate_answer(message_id: int, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(answer)
     return _msg_out(answer)
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    """v5.10：查询后台生成任务状态。active=true 仍在生成；结束后 error 若非空表示失败。"""
+    job = _JOBS.get(job_id)
+    if job is None:
+        return {"job_id": job_id, "active": False, "error": _JOB_ERRORS.pop(job_id, None)}
+    return {"job_id": job_id, "active": True, "session_id": job.session_id, "error": None}
+
+
+@router.get("/pending")
+def list_pending_sessions():
+    """v5.10：当前正在生成回答的会话 id 列表（进程内）。"""
+    return {"sessions": list(_ACTIVE_BY_SESSION.keys())}
 
 
 @router.get("/messages", response_model=list[ChatMessageOut])
