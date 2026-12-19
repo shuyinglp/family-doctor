@@ -70,7 +70,7 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
 }
 
 const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: string }[] }[] = [
-  { label: '医生', items: [
+  { label: '智能医生', items: [
     { id: 'ai', label: '问医生', icon: 'message' },
   ] },
   { label: '健康档案', items: [
