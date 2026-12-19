@@ -716,6 +716,8 @@ export default function App() {
   const [tlEventType, setTlEventType] = useState('')
   const [tlNodeKind, setTlNodeKind] = useState('')
   const [tlView, setTlView] = useState<'grouped' | 'flat'>('grouped')
+  const [tlYear, setTlYear] = useState('')
+  const [tlYears, setTlYears] = useState<string[]>([])
   const [tlOpen, setTlOpen] = useState<number[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
   // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
@@ -972,23 +974,32 @@ export default function App() {
 
   async function loadTimeline() {
     try {
-      const [res, reportList] = await Promise.all([
+      const [res, reportList, all] = await Promise.all([
         listTimeline({
           member_id: selectedMember || undefined,
           event_type: tlEventType || undefined,
           node_kind: tlNodeKind || undefined,
+          date_from: tlYear ? `${tlYear}-01-01` : undefined,
+          date_to: tlYear ? `${tlYear}-12-31` : undefined,
           view: tlView,
           limit: 200,
         }),
         api<Report[]>('/reports').catch(() => [] as Report[]),
+        // 年份下拉：取成员全部节点的年份（不随当前筛选变化）
+        tlYear ? Promise.resolve(null) : listTimeline({ member_id: selectedMember || undefined, limit: 1000 }).catch(() => null),
       ])
       setTimelineNodes(res.nodes)
+      if (all) {
+        const ys = [...new Set(all.nodes.map((n) => (n.event_date || n.start_date || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))]
+        ys.sort((a, b) => b.localeCompare(a))
+        setTlYears(ys)
+      }
       // 段内"查看原件"要用到 page_count 做 PDF 翻页，这里补齐报告列表
       if (reportList.length) setReports(reportList)
     } catch (e) { setError((e as Error).message) }
   }
 
-  useEffect(() => { if (page === 'timeline') void loadTimeline() }, [page, selectedMember, tlEventType, tlNodeKind, tlView])
+  useEffect(() => { if (page === 'timeline') void loadTimeline() }, [page, selectedMember, tlEventType, tlNodeKind, tlView, tlYear])
 
   useEffect(() => { if (page === 'visit' && selectedMember) void prepareVisit() }, [page, selectedMember])
   useEffect(() => {
@@ -2020,6 +2031,7 @@ export default function App() {
       <div className="tl-viewbar">
         <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件类型</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
         <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
+        <select className="field" aria-label="年份" value={tlYear} onChange={(e) => setTlYear(e.target.value)}><option value="">全部年份</option>{tlYears.map((y) => <option key={y} value={y}>{y} 年</option>)}</select>
         <div className="segmented" role="group" aria-label="展示方式"><button className={tlView === 'grouped' ? 'active' : ''} onClick={() => setTlView('grouped')}>聚合</button><button className={tlView === 'flat' ? 'active' : ''} onClick={() => setTlView('flat')}>平铺</button></div>
         <span className="spacer" style={{ flex: 1 }} />
         <span className="muted" style={{ fontSize: 12 }}>共 {timelineNodes.length} 条 · 由体检报告与手动体检数据自动生成</span>
