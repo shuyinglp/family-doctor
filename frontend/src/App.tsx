@@ -2443,8 +2443,10 @@ export default function App() {
     <div className="main">
       <header className="topbar">
         <span className="family-name">{familyName}</span>
-        {/* v5.4：顶栏头像组 = 全局「当前查看成员」切换，只切人、不跳页；有成员维度的页面原地刷新 */}
-        <div className="member-switch" role="group" aria-label="切换当前成员">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}</div>
+        {/* v5.4：顶栏头像组 = 全局「当前查看成员」切换，只切人、不跳页；有成员维度的页面原地刷新。
+            问医生是全家级对话（医生掌握全家，可点名提问），不按单个成员过滤，因此该页不显示成员切换。
+            上传报告有自己「归属成员」选择；设置在成员列表里管理，也不显示。 */}
+        {page !== 'ai' && page !== 'import' && page !== 'settings' && <div className="member-switch" role="group" aria-label="切换当前成员">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}</div>}
         <span className="spacer" />
       </header>
       <main className="page active">
