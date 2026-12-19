@@ -390,6 +390,12 @@ class ChatMessage(Base):
     member_labels_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     # v4.8：一次对话会话（类 ChatGPT 的会话列表）；空 = 旧数据按时间自动归组
     session_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # v5.1：结构化元数据（JSON）：复查提醒建议 reminders、新报告识别 need_ingest、来源引用 sources
+    meta_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # v5.1：附件（原文件留档，可在会话里回看/再导入）：attachment_name / attachment_file / attachment_path
+    attachment_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attachment_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attachment_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 
@@ -402,6 +408,8 @@ class Reminder(Base):
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    # v5.1：来源聊天消息（由医生建议一键转成）；同一消息重复点击时幂等去重
+    source_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ModelConfig(Base):

@@ -1,23 +1,94 @@
+import hashlib
+import json
 import re
 import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..config import CHAT_ATTACH_DIR, UPLOAD_DIR
 from ..db import get_db
-from ..models import ChatMessage, Member
-from ..schemas import ChatMessageOut, ChatRequest, ChatSessionOut
+from ..models import ChatMessage, Member, Report
+from ..schemas import ChatMessageOut, ChatRequest, ChatSessionOut, VoiceChatRequest
 from ..services.ai import chat_answer
+from ..services.storage import save_upload
 from ..services.text_extract import extract_text
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+_ATTACH_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".pdf", ".txt", ".md", ".csv", ".json"}
+_MAX_ATTACH_BYTES = 20 * 1024 * 1024
 
 
 def _next_session_id(db: Session) -> int:
     current = db.query(func.max(ChatMessage.session_id)).scalar() or 0
     return current + 1
+
+
+def _safe_attachment_name(filename: str) -> str:
+    name = Path(filename or "upload").name
+    return name[:200] or "upload"
+
+
+def _save_chat_attachments(filename: str, data: bytes) -> dict:
+    """把随消息发送的附件存到本机 data/chat_attachments（v5.1，会话里可回看/再导入）。"""
+    CHAT_ATTACH_DIR.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(data).hexdigest()
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _ATTACH_EXTS:
+        suffix = ""
+    stored = f"{digest}{suffix}"
+    target = CHAT_ATTACH_DIR / stored
+    if not target.exists():
+        target.write_bytes(data)
+    kind = "pdf" if suffix == ".pdf" else "image" if suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"} else "text"
+    return {
+        "name": _safe_attachment_name(filename),
+        "file": digest,
+        "path": stored,
+        "kind": kind,
+        "size": len(data),
+    }
+
+
+def _attach_by_file(file_digest: str, name_hint: str = "") -> dict | None:
+    """按 chat_attachments 里的文件哈希找附件（用于同会话里继续追问该附件）。"""
+    if not file_digest or not re.fullmatch(r"[0-9a-f]{64}", file_digest):
+        return None
+    CHAT_ATTACH_DIR.mkdir(parents=True, exist_ok=True)
+    for p in CHAT_ATTACH_DIR.iterdir():
+        if p.is_file() and p.name.startswith(file_digest):
+            suffix = p.suffix.lower()
+            kind = "pdf" if suffix == ".pdf" else "image" if suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"} else "text"
+            name = _safe_attachment_name(name_hint) if name_hint else p.name
+            return {"path": p.name, "kind": kind, "name": name}
+    return None
+
+
+def _attachment_url(row: ChatMessage) -> str | None:
+    return f"/api/chat/attachments/{row.id}/file" if row.attachment_file else None
+
+
+def _meta_of(m: ChatMessage) -> dict:
+    try:
+        meta = json.loads(m.meta_json or "{}")
+        return meta if isinstance(meta, dict) else {}
+    except Exception:
+        return {}
+
+
+def _msg_out(m: ChatMessage) -> ChatMessageOut:
+    """统一出口：补上附件 URL 与结构化 meta（ChatMessageOut 不直接暴露存储路径）。
+
+    注意：历史消息（/sessions 里返回的）也要带上这些字段，前端才能渲染「回看原图 / 依据 / 复查提醒」。
+    """
+    out = ChatMessageOut.model_validate(m)
+    out.attachment_url = _attachment_url(m)
+    out.meta = _meta_of(m)
+    return out
 
 
 @router.post("", response_model=ChatMessageOut, status_code=201)
@@ -26,6 +97,8 @@ async def chat(
     member_ids: str = Form("[]"),
     session_id: str = Form(""),
     explicit: str = Form("false"),
+    attachment_file: str = Form(""),
+    attachment_name: str = Form(""),
     file: UploadFile | None = File(None),
     db: Session = Depends(get_db),
 ):
@@ -34,10 +107,11 @@ async def chat(
     v4.9：支持随消息附带图片 / 文件（截图问医生、上传报告让他解读或导入）。
     - 不带 file：等同以前的 JSON 调用；
     - 带 file：先用 OCR/文本提取拿到附件文字，作为 attachment 交给模型，再给回答。
+    v5.1：附件原文件存到本机 data/chat_attachments 并在消息上记 attachment_file，
+    前端可回看原图、同会话里继续追问同一附件（attachment_file 传文件哈希）。
     """
-    import json as _json
     try:
-        ids = [int(x) for x in _json.loads(member_ids or "[]")]
+        ids = [int(x) for x in json.loads(member_ids or "[]")]
     except Exception:
         ids = []
     if not ids:
@@ -47,22 +121,68 @@ async def chat(
         raise HTTPException(status_code=404, detail="成员不存在")
     q = (question or "").strip()
     attachment_text = ""
-    attachment_name = ""
+    att_name = attachment_name.strip()
+    attachment_file = attachment_file.strip()
+    attachment_path = ""
+    attachment_kind = ""
     if file is not None and file.filename:
-        attachment_name = file.filename
         data = await file.read()
+        if len(data) > _MAX_ATTACH_BYTES:
+            raise HTTPException(status_code=413, detail="附件不能超过 20MB")
+        info = _save_chat_attachments(file.filename, data)
+        att_name = info["name"]
+        attachment_file = info["file"]
+        attachment_path = info["path"]
+        attachment_kind = info["kind"]
         attachment_text = _extract_attachment_text(file.filename, data)
         if not q:
             q = f"[发来一份文件：{file.filename}] 请帮我看看这份报告，解释一下主要结论和我需要注意的地方。"
+    elif attachment_file:
+        # 继续追问同一会话里的附件（没有重新上传）：复用已保存的原文件
+        info = _attach_by_file(attachment_file, name_hint=att_name)
+        if info is not None:
+            path = CHAT_ATTACH_DIR / info["path"]
+            try:
+                data = path.read_bytes()
+                attachment_text = _extract_attachment_text(info["name"], data)
+            except Exception:
+                attachment_text = ""
+            att_name = info["name"]
+            attachment_path = path.name
+            attachment_kind = info["kind"]
     if not q:
         raise HTTPException(status_code=422, detail="请输入问题或附上文件")
 
     sid = int(session_id) if (session_id or "").strip() else 0
     sid = sid or _next_session_id(db)
-    db.add(ChatMessage(role="user", content=q, evidence_json="[]", member_labels_json="{}", session_id=sid))
+    user_msg = ChatMessage(
+        role="user", content=q, evidence_json="[]", member_labels_json="{}",         session_id=sid,
+        attachment_name=att_name or None,
+        attachment_file=attachment_file or None,
+        attachment_path=attachment_path or None,
+    )
+    db.add(user_msg)
     db.commit()
-    return chat_answer(db, q, ids, explicit=(explicit == "true"), session_id=sid,
-                       attachment_text=attachment_text, attachment_name=attachment_name)
+    answer = chat_answer(db, q, ids, explicit=(explicit == "true"), session_id=sid,
+                         attachment_text=attachment_text, attachment_name=att_name,
+                         attachment_file=attachment_file or None, attachment_kind=attachment_kind)
+    # v5.1：回答上记录本轮对应的附件（医生识别到「新报告」时，前端给「导入到档案」按钮）
+    if attachment_file and att_name:
+        meta = _load_meta(answer)
+        meta["attachment_file"] = attachment_file
+        meta["attachment_name"] = att_name
+        answer.meta_json = json.dumps(meta, ensure_ascii=False)
+        db.commit()
+        db.refresh(answer)
+    return _msg_out(answer)
+
+
+def _load_meta(m: ChatMessage) -> dict:
+    try:
+        meta = json.loads(m.meta_json or "{}")
+        return meta if isinstance(meta, dict) else {}
+    except Exception:
+        return {}
 
 
 def _extract_attachment_text(filename: str, data: bytes) -> str:
@@ -78,8 +198,6 @@ def _extract_attachment_text(filename: str, data: bytes) -> str:
     tmp_path = tmp_dir / ("upload" + suffix if suffix else "upload.png")
     tmp_path.write_bytes(data)
     try:
-        # extract_text 接收相对 UPLOAD_DIR 的路径；这里用绝对路径构造相对它的路径不可行 → 直接调底层
-        from ..config import UPLOAD_DIR
         rel = str(tmp_path)
         try:
             text, _pages = extract_text(rel)
@@ -102,26 +220,86 @@ def _extract_attachment_text(filename: str, data: bytes) -> str:
             pass
 
 
+@router.post("/voice", response_model=ChatMessageOut, status_code=201)
+def add_voice_message(payload: VoiceChatRequest, db: Session = Depends(get_db)):
+    """v5.1：记一条语音提问（用户已听写确认的文字），与随后 /chat 的回答组成一轮；不调用模型。"""
+    sid = payload.session_id
+    if not sid:
+        running = _running_sessions(db)
+        if running:
+            sid = running[0]
+        else:
+            sid = _next_session_id(db)
+    att = payload.attachment or {}
+    name = str(att.get("name") or "").strip()[:200] or None
+    digest = str(att.get("file") or "").strip()[:64] or None
+    msg = ChatMessage(
+        role="user", content=payload.content.strip(), evidence_json="[]", member_labels_json="{}",
+        session_id=sid, attachment_name=name, attachment_file=digest,
+        attachment_path=(_attach_by_file(digest) or {}).get("path") if digest else None,
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return _msg_out(msg)
+
+
+def _running_sessions(db: Session) -> list[int]:
+    """尚未得到医生回答的会话（最后一条是 user 消息）。"""
+    last_ids = (
+        db.query(func.max(ChatMessage.id).label("mid"))
+        .filter(ChatMessage.session_id.isnot(None))
+        .group_by(ChatMessage.session_id)
+        .all()
+    )
+    if not last_ids:
+        return []
+    rows = db.query(ChatMessage).filter(ChatMessage.id.in_([r.mid for r in last_ids])).order_by(ChatMessage.id.desc()).all()
+    return [m.session_id for m in rows if m.role == "user" and m.session_id is not None]
+
+
 @router.post("/ingest", status_code=201)
 async def ingest_from_chat(
     background_tasks: BackgroundTasks,
     member_id: int = Form(...),
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    attachment_file: str = Form(""),
     db: Session = Depends(get_db),
 ):
-    """在对话里直接「把这份报告导入档案」：复用报告导入管线（建报告 + 后台解析）。"""
-    from ..models import Report
+    """在对话里直接「把这份报告导入档案」：复用报告导入管线（建报告 + 后台解析）。
+
+    v5.1：支持传 file（重新上传）或 attachment_file（会话里已保存的附件哈希）。
+    """
     from ..services.parser import process_report
-    from ..services.storage import save_upload
 
     if db.get(Member, member_id) is None:
         raise HTTPException(status_code=404, detail="成员不存在")
-    rel, file_hash = save_upload(file)
+
+    if file is not None and file.filename:
+        rel, file_hash = save_upload(file)
+        name = file.filename
+    elif attachment_file:
+        if not re.fullmatch(r"[0-9a-f]{64}", attachment_file):
+            raise HTTPException(status_code=422, detail="附件标识无效")
+        info = _attach_by_file(attachment_file)
+        if info is None:
+            raise HTTPException(status_code=404, detail="会话附件已不存在，请重新上传")
+        path = CHAT_ATTACH_DIR / info["path"]
+        data = path.read_bytes()
+        file_hash = hashlib.sha256(data).hexdigest()
+        rel = f"{file_hash}{path.suffix}"
+        target = UPLOAD_DIR / rel
+        if not target.exists():
+            target.write_bytes(data)
+        name = info["name"]
+    else:
+        raise HTTPException(status_code=422, detail="请上传文件")
+
     if db.query(Report).filter(Report.file_hash == file_hash).first():
         raise HTTPException(status_code=409, detail="该文件已导入过")
     report = Report(
         member_id=member_id, report_type="其他", report_type_source="default",
-        original_name=file.filename or rel, source_file=rel, file_hash=file_hash,
+        original_name=name or rel, source_file=rel, file_hash=file_hash,
         parse_status="queued",
     )
     db.add(report)
@@ -131,12 +309,142 @@ async def ingest_from_chat(
     return {"report_id": report.id, "status": report.parse_status, "original_name": report.original_name}
 
 
+@router.post("/messages/{message_id}/attach", response_model=ChatMessageOut)
+async def attach_to_message(message_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """给已存在的一条 user 消息补挂附件（语音提问后追加原图，让回答能解释这张图）。"""
+    msg = db.get(ChatMessage, message_id)
+    if msg is None or msg.role != "user":
+        raise HTTPException(status_code=404, detail="消息不存在")
+    data = await file.read()
+    if len(data) > _MAX_ATTACH_BYTES:
+        raise HTTPException(status_code=413, detail="附件不能超过 20MB")
+    info = _save_chat_attachments(file.filename, data)
+    msg.attachment_name = info["name"]
+    msg.attachment_file = info["file"]
+    msg.attachment_path = info["path"]
+    db.commit()
+    db.refresh(msg)
+    return _msg_out(msg)
+
+
+@router.get("/messages/{message_id}", response_model=ChatMessageOut)
+def get_message(message_id: int, db: Session = Depends(get_db)):
+    msg = db.get(ChatMessage, message_id)
+    if msg is None:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    return _msg_out(msg)
+
+
+@router.get("/attachments/{message_id}/file")
+def get_attachment(message_id: int, db: Session = Depends(get_db)):
+    msg = db.get(ChatMessage, message_id)
+    if msg is None or not msg.attachment_path:
+        raise HTTPException(status_code=404, detail="附件不存在")
+    path = CHAT_ATTACH_DIR / msg.attachment_path
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="附件文件已不存在")
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        media = "application/pdf"
+    elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}:
+        media = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".bmp": "image/bmp", ".gif": "image/gif"}.get(suffix, "application/octet-stream")
+    else:
+        media = "text/plain; charset=utf-8"
+    return FileResponse(path, media_type=media, filename=msg.attachment_name or path.name, content_disposition_type="inline")
+
+
+@router.get("/search")
+def search_chats(q: str = "", limit: int = 30, db: Session = Depends(get_db)):
+    """v5.2：全局搜索历史对话（用户问题与医生回答），返回命中的会话与片段。"""
+    kw = (q or "").strip()
+    if not kw:
+        return []
+    like = f"%{kw}%"
+    rows = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.content.like(like))
+        .order_by(ChatMessage.id.desc())
+        .limit(200)
+        .all()
+    )
+    out: list[dict] = []
+    seen: dict[int, dict] = {}
+    for m in rows:
+        sid = m.session_id or 0
+        if sid in seen:
+            continue
+        title = next((x.content for x in db.query(ChatMessage).filter(ChatMessage.session_id == m.session_id).order_by(ChatMessage.id).limit(1).all()), m.content)
+        item = {
+            "session_id": m.session_id,
+            "title": (title or "").strip()[:60],
+            "message_id": m.id,
+            "role": m.role,
+            "snippet": (m.content or "")[:160],
+            "created_at": m.created_at.isoformat(),
+        }
+        seen[sid] = item
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.post("/messages/{message_id}/regen", response_model=ChatMessageOut, status_code=201)
+def regenerate_answer(message_id: int, db: Session = Depends(get_db)):
+    """v5.2：对某条回答「重新生成」——用该回答之前的问题（含附件）再问一次。旧回答保留，新回答接在后面。"""
+    msg = db.get(ChatMessage, message_id)
+    if msg is None or msg.role != "assistant":
+        raise HTTPException(status_code=404, detail="只能对医生回答重新生成")
+    # 找到同会话里这条回答之前最近的一条用户消息
+    prev = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.session_id == msg.session_id, ChatMessage.role == "user", ChatMessage.id < msg.id)
+        .order_by(ChatMessage.id.desc())
+        .first()
+    )
+    if prev is None:
+        raise HTTPException(status_code=422, detail="找不到对应的问题")
+    from ..models import Member as _M
+
+    ids = [m.id for m in db.query(_M.id).order_by(_M.id).all()]
+    attachment_text = ""
+    if prev.attachment_path:
+        path = CHAT_ATTACH_DIR / prev.attachment_path
+        if path.exists():
+            try:
+                attachment_text = _extract_attachment_text(prev.attachment_name or path.name, path.read_bytes())
+            except Exception:
+                attachment_text = ""
+    # 重新生成时，先把「旧回答」从会话历史里临时摘掉（否则模型会看到自己上一次的回答而照抄），生成后再恢复
+    old_session = msg.session_id
+    old_meta = msg.meta_json
+    try:
+        msg.session_id = -1
+        db.commit()
+        answer = chat_answer(db, prev.content, ids, explicit=False, session_id=old_session,
+                             attachment_text=attachment_text, attachment_name=prev.attachment_name or "",
+                             attachment_file=prev.attachment_file, attachment_kind="")
+    finally:
+        msg.session_id = old_session
+        msg.meta_json = old_meta
+        db.commit()
+    meta = _load_meta(answer)
+    if prev.attachment_file:
+        meta["attachment_file"] = prev.attachment_file
+        meta["attachment_name"] = prev.attachment_name
+    meta["regenerated"] = True
+    answer.meta_json = json.dumps(meta, ensure_ascii=False)
+    db.commit()
+    db.refresh(answer)
+    return _msg_out(answer)
+
+
 @router.get("/messages", response_model=list[ChatMessageOut])
 def list_messages(limit: int = 200, session_id: int | None = None, db: Session = Depends(get_db)):
     q = db.query(ChatMessage)
     if session_id is not None:
         q = q.filter(ChatMessage.session_id == session_id)
-    return q.order_by(ChatMessage.id.desc()).limit(limit).all()[::-1]
+    return [_msg_out(m) for m in q.order_by(ChatMessage.id.desc()).limit(limit).all()[::-1]]
 
 
 @router.delete("/messages", status_code=204)
@@ -154,7 +462,6 @@ def _split_sessions(rows: list[ChatMessage]) -> list[dict]:
     - 有 session_id 的按 session_id 分组；
     - 旧数据（session_id 为空）按时间切：两条用户提问相隔 > 6 小时算新会话。
     """
-    from datetime import datetime as _dt
     sessions: list[dict] = []
     by_sid: dict[int, dict] = {}
     legacy: list[ChatMessage] = []
@@ -192,19 +499,21 @@ def _split_sessions(rows: list[ChatMessage]) -> list[dict]:
             "started_at": msgs[0].created_at,
             "updated_at": msgs[-1].created_at,
             "count": len(msgs),
-            "messages": [{"id": m.id, "role": m.role, "content": m.content,
-                          "session_id": m.session_id, "created_at": m.created_at} for m in msgs],
+            "messages": [_msg_out(m).model_dump(mode="json") for m in msgs],
         })
     return out
 
 
 @router.get("/sessions", response_model=list[ChatSessionOut])
 def list_sessions(db: Session = Depends(get_db)):
-    """历史会话列表（新的在前）。"""
+    """历史会话列表（新的在前）。running_session_id：还没回答完的会话。"""
     rows = db.query(ChatMessage).order_by(ChatMessage.id.asc()).all()
     sessions = _split_sessions(rows)
+    running = _running_sessions(db)
     for i, s in enumerate(sessions):
         s["id"] = i + 1
+        if s["session_id"] in running:
+            s["running_session_id"] = s["session_id"]
     return list(reversed(sessions))
 
 

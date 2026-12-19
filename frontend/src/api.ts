@@ -167,6 +167,44 @@ export interface SummaryContent {
   questions: string[]
 }
 
+/** v5.1：医生回答的结构化 meta（复查建议 / 新报告识别 / 来源引用 / 成本时延） */
+export interface ChatReminderSuggestion {
+  member: string
+  type: string
+  due_date: string
+  interval: string
+  content: string
+}
+
+export interface ChatSource {
+  date: string
+  member: string
+  report_id: number | null
+  item: string
+  value: string
+  unit: string
+  flag: string
+}
+
+export interface ChatCost {
+  latency_ms: number | null
+  cache_hit: boolean
+  context_mode: 'full' | 'focused'
+  observations: number | null
+  history: number
+}
+
+export interface ChatMeta {
+  reminders?: ChatReminderSuggestion[]
+  need_ingest?: boolean
+  sources?: ChatSource[]
+  cost?: ChatCost
+  suggested_member?: string | null
+  /** v5.2：该轮回答对应的附件（文件哈希），用于「导入到档案」 */
+  attachment_file?: string
+  attachment_name?: string
+}
+
 export interface ChatMessage {
   id: number
   role: string
@@ -174,6 +212,11 @@ export interface ChatMessage {
   evidence_json: string
   session_id?: number | null
   created_at: string
+  /** v5.1：附件原文件名与回看地址 */
+  attachment_name?: string | null
+  attachment_file?: string | null
+  attachment_url?: string | null
+  meta?: ChatMeta
 }
 
 export interface ChatSession {
@@ -183,7 +226,8 @@ export interface ChatSession {
   started_at: string
   updated_at: string
   count: number
-  messages: { id: number; role: string; content: string; created_at: string }[]
+  running_session_id?: number | null
+  messages: ChatMessage[]
 }
 
 export interface VisitPlan {
@@ -193,6 +237,16 @@ export interface VisitPlan {
   reports: { id: number; name: string; type: string; date: string | null }[]
   changes: { item: string; value: string; unit: string; flag: string; date: string }[]
   questions: string[]
+  from_chat?: boolean
+}
+
+/** v5.1：从对话整理出的就诊摘要（就诊准备页可编辑/打印） */
+export interface VisitDigest {
+  member_name: string
+  digest: string
+  questions: string[]
+  department: string
+  from_chat: boolean
 }
 
 export interface Reminder {
@@ -202,6 +256,7 @@ export interface Reminder {
   due_date: string
   content: string
   status: string
+  source_message_id?: number | null
 }
 
 export interface GrowthPoint {

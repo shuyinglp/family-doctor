@@ -483,6 +483,12 @@ class ChatMessageOut(ORMModel):
     content: str
     evidence_json: str
     session_id: int | None = None
+    # v5.1：附件的原文件名/文件哈希（可在会话里回看、再导入）；内部存储路径不对外
+    attachment_name: str | None = None
+    attachment_file: str | None = None
+    # 附件回看地址（/api/chat/attachments/{id}/file）与结构化 meta（复查建议/新报告/来源）
+    attachment_url: str | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -495,12 +501,27 @@ class ChatSessionOut(BaseModel):
     updated_at: datetime
     count: int
     messages: list[dict]
+    # v5.1：还没生成医生回答的会话（最后一条是用户消息，前端可接续/提醒）
+    running_session_id: int | None = None
 
 
 class VisitRequest(BaseModel):
     member_id: int
     visit_date: date | None = None
     department: str = ""
+    # v5.1：从对话「整理成就诊摘要」时带来的补充问题清单（与档案生成的合并）
+    extra_questions: list[str] = Field(default_factory=list)
+    # v5.1：只要「重新生成档案问题清单」，不叠加对话带来的问题（用于成员切换后刷新）
+    ignore_extra: bool = False
+
+
+class VoiceChatRequest(BaseModel):
+    """会话语音提问：把用户已经听写的文字记成一条 user 消息，不调用模型、不扣 token。"""
+
+    session_id: int | None = None
+    content: str = Field(min_length=1, max_length=8000)
+    # v5.1：与 user 消息配对的附件（file 为上传后的 sha256 文件哈希）
+    attachment: dict[str, Any] | None = None
 
 
 class ReminderCreate(BaseModel):
@@ -509,6 +530,24 @@ class ReminderCreate(BaseModel):
     due_date: date
     content: str = ""
     status: str = "open"
+    # v5.1：由医生建议转成的提醒记录来源消息（幂等去重用）
+    source_message_id: int | None = None
+
+
+class ReminderBatchItem(BaseModel):
+    # 成员：传 member_name（医生建议里的成员姓名）或 member_id；都不传落第一个成员
+    member_name: str = ""
+    member_id: int | None = None
+    type: str = "复查"
+    due_date: date
+    content: str = ""
+
+
+class ReminderBatchCreate(BaseModel):
+    """医生回答下的「一键加入复查提醒」：按消息里提取的建议批量创建（幂等去重）。"""
+
+    message_id: int
+    items: list[ReminderBatchItem] = Field(min_length=1)
 
 
 class ReminderUpdate(BaseModel):
@@ -525,6 +564,7 @@ class ReminderOut(ORMModel):
     due_date: date
     content: str
     status: str
+    source_message_id: int | None = None
 
 
 class GrowthPoint(BaseModel):

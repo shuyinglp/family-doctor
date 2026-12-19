@@ -8,7 +8,9 @@ import {
   jsonInit,
   listTimeline,
   type ChatMessage,
+  type ChatMeta,
   type ChatSession,
+  type ChatSource,
   type ConfirmResult,
   type Evidence,
   type ExtractedField,
@@ -32,6 +34,7 @@ import {
   type OrganIssue,
   type SummaryContent,
   type TrendPoint,
+  type VisitDigest,
   type VisitPlan,
   type WearableReading,
 } from './api'
@@ -628,7 +631,16 @@ export default function App() {
   const [chatSessionId, setChatSessionId] = useState<number>(0)
   const [chatFile, setChatFile] = useState<File | null>(null)
   const [lastAttachment, setLastAttachment] = useState<File | null>(null)
+  // v5.1：当前对话里「最近一次带附件的消息」（用于回答里的「导入到档案」按钮与回看原图）
+  const [lastAttachmentMeta, setLastAttachmentMeta] = useState<{ file: string; name: string; url: string; messageId: number } | null>(null)
+  // v5.1：来自对话的就诊摘要（就诊准备页显示并可打印）
+  const [visitDigest, setVisitDigest] = useState<VisitDigest | null>(null)
+  // v5.1：已从回答里一键转成复查提醒的消息 id 集合（按钮变为「已加入复查提醒」）
+  const [reminderDone, setReminderDone] = useState<number[]>([])
   const [pendingQuestion, setPendingQuestion] = useState('')
+  // v5.2：历史对话搜索（≥2 个字符时在会话列表上方显示命中的会话）
+  const [chatQuery, setChatQuery] = useState('')
+  const [chatSearchHits, setChatSearchHits] = useState<{ session_id: number | null; title: string; snippet: string; role: string }[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
@@ -814,6 +826,11 @@ export default function App() {
   useEffect(() => { if (page === 'timeline') void loadTimeline() }, [page, selectedMember, tlEventType, tlNodeKind, tlView])
 
   useEffect(() => { if (page === 'visit' && selectedMember) void prepareVisit() }, [page, selectedMember])
+  useEffect(() => {
+    const m = members.find((x) => x.id === selectedMember)
+    if (visitDigest && m && visitDigest.member_name !== m.name) setVisitDigest(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMember])
 
   async function loadHealthProfile() {
     if (!selectedMember) { setHealthProfile(null); return }
@@ -1125,17 +1142,27 @@ export default function App() {
       fd.append('member_ids', JSON.stringify(allIds))
       fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
       if (fileToSend) fd.append('file', fileToSend)
+      else if (lastAttachmentMeta && lastAttachmentMeta.messageId > 0) {
+        // v5.1：不重新上传，复用会话里已保存的附件（继续追问同一份报告）
+        fd.append('attachment_file', lastAttachmentMeta.file)
+        fd.append('attachment_name', lastAttachmentMeta.name)
+      }
       const resp = await fetch('/api/chat', { method: 'POST', body: fd })
       if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
       const created = (await resp.json()) as ChatMessage
-      if (created.session_id && created.session_id !== chatSessionId) {
-        setChatSessionId(created.session_id)
-        setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${created.session_id}`))
-      } else {
-        setChatMessages(await api<ChatMessage[]>('/chat/messages'))
-      }
+      const sid = created.session_id || chatSessionId
+      if (created.session_id && created.session_id !== chatSessionId) setChatSessionId(created.session_id)
+      // v5.1：同一会话用 session_id 取消息（原来取的是全局最后 200 条，会串会话）
+      const list = await api<ChatMessage[]>(sid ? `/chat/messages?session_id=${sid}` : '/chat/messages', ).catch(() => [] as ChatMessage[])
+      setChatMessages(list.length ? list : [created])
+      // 本轮附件：用户消息上的 attachment_url / file 或回答 meta 里的 attachment_file
+      syncAttachmentMeta(list)
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
       window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
+      // v5.1：医生建议了复查 → 自动亮出「加入复查提醒」；识别到新报告 → 亮出「导入到档案」
+      const meta = created.meta || {}
+      if ((meta.reminders || []).length) setNotice(`医生给出 ${meta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
+      else if (meta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
     } catch (err) {
       // 失败：撤掉乐观消息，把原文放回输入框
       setChatMessages((prev) => prev.filter((m) => m.id !== tempId))
@@ -1144,11 +1171,105 @@ export default function App() {
     finally { setChatBusy(false) }
   }
 
+  // v5.1：同会话继续追问已发的附件（不重新上传文件，只带文件哈希）
+  async function askAboutLastAttachment(question: string) {
+    if (!selectedMember || !lastAttachmentMeta) return
+    const allIds = members.map((m) => m.id)
+    setChatBusy(true); setError('')
+    const tempId = -Date.now()
+    setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
+    try {
+      const fd = new FormData()
+      fd.append('question', question)
+      fd.append('member_ids', JSON.stringify(allIds))
+      fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
+      fd.append('attachment_file', lastAttachmentMeta.file)
+      fd.append('attachment_name', lastAttachmentMeta.name)
+      const resp = await fetch('/api/chat', { method: 'POST', body: fd })
+      if (!resp.ok) throw new Error((await resp.text()).slice(0, 200))
+      const created = (await resp.json()) as ChatMessage
+      const sid = created.session_id || chatSessionId
+      if (created.session_id && created.session_id !== chatSessionId) setChatSessionId(created.session_id)
+      setChatMessages(await api<ChatMessage[]>(sid ? `/chat/messages?session_id=${sid}` : '/chat/messages').catch(() => [] as ChatMessage[]))
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+    } catch (err) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== tempId)); setError((err as Error).message)
+    } finally { setChatBusy(false) }
+  }
+
+  // v5.1：把医生回答里的复查建议一键转成「复查提醒」
+  async function addRemindersFromMessage(msg: ChatMessage) {
+    const suggestions = (msg.meta?.reminders || [])
+      .map((r) => ({ member_name: r.member, type: r.type || '复查', due_date: r.due_date, content: r.content }))
+      .filter((r) => r.due_date && r.content)
+    if (!suggestions.length) return
+    try {
+      const created = await api<Reminder[]>('/reminders/from-message', jsonInit('POST', { message_id: msg.id, items: suggestions }))
+      setReminderDone((ids) => ids.includes(msg.id) ? ids : [...ids, msg.id])
+      setReminders(await api<Reminder[]>('/reminders'))
+      setNotice(`已加入 ${created.length} 条复查提醒，可在「设置 · 提醒」或首页待办查看`)
+    } catch (err) { setError((err as Error).message) }
+  }
+
+  // v5.1：把医生回答下的附件导入档案（成员归属先确认，默认用医生建议的成员）
+  async function importFromMessage(msg: ChatMessage, fileName: string, fileHash: string) {
+    if (!members.length) { setError('还没有家庭成员'); return }
+    const guess = msg.meta?.suggested_member
+    const guessMember = guess ? members.find((m) => m.name === guess) : undefined
+    const defaultId = (guessMember || members.find((m) => m.id === selectedMember) || members[0]).id
+    const label = `请选择这份「${fileName}」要归属到哪位成员：\n` + members.map((m) => `${m.id} = ${m.name}`).join('\n')
+    const picked = window.prompt(label, String(defaultId))
+    if (picked === null) return
+    const memberId = Number(picked)
+    const target = members.find((m) => m.id === memberId)
+    if (!target) { setError('成员编号不存在'); return }
+    try {
+      const fd = new FormData()
+      fd.append('member_id', String(target.id))
+      fd.append('attachment_file', fileHash)
+      const r = await fetch('/api/chat/ingest', { method: 'POST', body: fd })
+      if (!r.ok) throw new Error((await r.text()).slice(0, 200))
+      const data = await r.json() as { report_id: number }
+      setNotice(`已提交导入（报告 #${data.report_id}，归属 ${target.name}），请到「报告与校对」确认`)
+      // 更新这条消息的 need_ingest 状态，避免重复点
+      setChatMessages((prev) => prev.map((m) => m.id === msg.id ? { ...m, meta: { ...(m.meta || {}), need_ingest: false } } : m))
+    } catch (e) { setError((e as Error).message) }
+  }
+
+  // v5.1：在就诊准备页直接「从对话生成摘要」（不跳页）
+  async function refreshDigestFromChat() {
+    if (!selectedMember) { setError('请先选择成员'); return }
+    setBusy('digest'); setError('')
+    try {
+      setVisitDigest(await api<VisitDigest>('/visit/digest', jsonInit('POST', { member_id: selectedMember })))
+      setNotice('已根据最近一次问医生对话生成就诊摘要')
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
+  // v5.1：把医生对话整理成就诊摘要，带到「就诊准备」页（可编辑、可打印）
+  async function digestToVisit() {
+    if (!selectedMember) { setError('请先选择成员'); return }
+    setBusy('digest'); setError('')
+    try {
+      const dig = await api<VisitDigest>('/visit/digest', jsonInit('POST', { member_id: selectedMember }))
+      setVisitDigest(dig)
+      const body: { member_id: number; department?: string; extra_questions?: string[]; ignore_extra?: boolean } = { member_id: selectedMember, extra_questions: dig.questions, ignore_extra: false }
+      if (dig.department) body.department = dig.department
+      const plan = await api<VisitPlan>('/visit/prepare', jsonInit('POST', body))
+      setVisitPlan(plan); setVisitChecked(plan.reports.map((r) => r.id))
+      setPage('visit')
+      setNotice('已从对话整理成就诊摘要，带入就诊准备')
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
   async function prepareVisit() {
     if (!selectedMember) { setError('请先选择成员'); return }
     setBusy('visit')
     try {
-      const body: { member_id: number; department?: string; visit_date?: string } = { member_id: selectedMember }
+      // v5.1：成员切换后刷新用 ignore_extra（保留来自对话的摘要展示，但问题清单以档案为准）
+      const body: { member_id: number; department?: string; visit_date?: string; extra_questions?: string[]; ignore_extra?: boolean } = { member_id: selectedMember, ignore_extra: true }
       if (department) body.department = department
       if (visitDate) body.visit_date = visitDate
       const plan = await api<VisitPlan>('/visit/prepare', jsonInit('POST', body))
@@ -1373,7 +1494,7 @@ export default function App() {
               {chatSessions.length === 0 && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
               {chatSessions.map((sess) => <div key={`${sess.session_id}-${sess.started_at}`} className="doc-hist">
                 <button className="doc-hist-main" onClick={() => { void openSessionFromHome(sess); setPage('ai') }}>
-                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}</span>
+                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}{sess.running_session_id ? <span className="doc-hist-todo"> · 待回答</span> : null}</span>
                   <span className="doc-hist-title">{sess.title || '新对话'}</span>
                 </button>
               </div>)}
@@ -1508,8 +1629,11 @@ export default function App() {
   // v5.0 首页对话入口：与「问医生」页共用同一套状态，发消息后跳到问医生页
   function newChatFromHome() { setChatSessionId(0); setChatMessages([]); setChatInput(''); setChatFile(null); setPage('ai') }
   async function openSessionFromHome(sess: ChatSession) {
-    if (sess.session_id) { setChatSessionId(sess.session_id); setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[])) }
-    else { setChatSessionId(0); setChatMessages((sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' }))) }
+    let list: ChatMessage[]
+    if (sess.session_id) { setChatSessionId(sess.session_id); list = await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[]) }
+    else { setChatSessionId(0); list = (sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })) }
+    setChatMessages(list)
+    syncAttachmentMeta(list)
   }
   async function submitFromHome(e: FormEvent) {
     e.preventDefault()
@@ -2018,6 +2142,37 @@ export default function App() {
     </>
   }
 
+  // v5.2：重新生成某条回答（旧回答保留，新回答接在后面）
+  async function regenerateAnswer(msg: ChatMessage) {
+    setBusy(`regen-${msg.id}`); setError('')
+    try {
+      await api<ChatMessage>(`/chat/messages/${msg.id}/regen`, { method: 'POST' })
+      const sid = chatSessionId
+      setChatMessages(await api<ChatMessage[]>(sid ? `/chat/messages?session_id=${sid}` : '/chat/messages').catch(() => chatMessages))
+      setNotice('已重新生成回答（旧回答仍保留在上面）')
+    } catch (err) { setError((err as Error).message) }
+    finally { setBusy('') }
+  }
+
+  // v5.2：搜索历史对话（防抖 250ms）
+  function onChatQueryChange(v: string) {
+    setChatQuery(v)
+    const kw = v.trim()
+    if (kw.length < 2) { setChatSearchHits([]); return }
+    window.clearTimeout((onChatQueryChange as unknown as { t?: number }).t)
+    ;(onChatQueryChange as unknown as { t?: number }).t = window.setTimeout(async () => {
+      try {
+        setChatSearchHits(await api<{ session_id: number | null; title: string; snippet: string; role: string }[]>(`/chat/search?q=${encodeURIComponent(kw)}`))
+      } catch { setChatSearchHits([]) }
+    }, 250)
+  }
+
+  // v5.1：从一组消息里找最近一次带附件的用户消息，同步「继续追问 / 导入」需要的附件信息
+  function syncAttachmentMeta(list: ChatMessage[]) {
+    const withAtt = [...list].reverse().find((m) => m.role === 'user' && m.attachment_file && m.attachment_url)
+    setLastAttachmentMeta(withAtt ? { file: withAtt.attachment_file!, name: withAtt.attachment_name || '附件', url: withAtt.attachment_url!, messageId: withAtt.id } : null)
+  }
+
   // ── 7. AI 分析 · 家庭智能医生（类 ChatGPT：左侧会话列表 + 右侧对话）──
   function renderAI() {
     // 点推荐问题只把文字填进输入框（并可编辑），不自动发送；用户点「发送」或按 Enter 后才发出
@@ -2029,28 +2184,44 @@ export default function App() {
       }, 30)
     }
     const openSession = async (sess: ChatSession) => {
+      let list: ChatMessage[]
       if (sess.session_id) {
         setChatSessionId(sess.session_id)
-        setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[]))
+        list = await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[])
       } else {
         setChatSessionId(0)
-        setChatMessages((sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })))
+        list = (sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' }))
       }
+      setChatMessages(list)
+      syncAttachmentMeta(list)
       setError('')
     }
-    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
+    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); setLastAttachmentMeta(null); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
     return <>
       <div className="doc-shell">
         {/* 左侧：会话列表 */}
         <aside className="doc-side">
           <button className="doc-new-chat" onClick={newChat}><Icon name="plus" />开启新对话</button>
+          {/* v5.2：历史对话搜索 */}
+          <div className="doc-search"><input className="field doc-search-input" value={chatQuery} onChange={(e) => onChatQueryChange(e.target.value)} placeholder="搜索历史对话…" aria-label="搜索历史对话" /></div>
+          {chatQuery.trim().length >= 2 && <div className="doc-search-hits">
+            {chatSearchHits.length === 0 && <p className="muted" style={{ fontSize: 11, padding: '2px 8px' }}>没有匹配的对话</p>}
+            {chatSearchHits.map((h) => <button key={`${h.session_id}-${h.snippet.length}-${h.title}`} className="doc-hit" onClick={async () => {
+              const sess = chatSessions.find((x) => (x.session_id || 0) === (h.session_id || 0))
+              if (sess) await openSession(sess)
+              setChatQuery(''); setChatSearchHits([])
+            }} title={h.snippet}>
+              <span className="doc-hit-title">{h.title || '未命名对话'}</span>
+              <span className="doc-hit-snip">{h.role === 'user' ? '我：' : '医生：'}{h.snippet.slice(0, 40)}</span>
+            </button>)}
+          </div>}
           <div className="doc-side-list">
             {chatSessions.length === 0 && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
             {chatSessions.map((sess) => {
               const active = (sess.session_id || 0) === chatSessionId && chatMessages.length > 0
               return <div key={`${sess.session_id}-${sess.started_at}`} className={`doc-hist ${active ? 'active' : ''}`}>
                 <button className="doc-hist-main" onClick={() => void openSession(sess)} title={sess.title}>
-                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}</span>
+                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}{sess.running_session_id ? <span className="doc-hist-todo"> · 待回答</span> : null}</span>
                   <span className="doc-hist-title">{sess.title || '新对话'}</span>
                 </button>
                 {sess.session_id && <button className="doc-hist-del" title="删除这段对话" onClick={async (e) => {
@@ -2075,20 +2246,55 @@ export default function App() {
             <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
           </div>}
           {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
-            {chatMessages.map((msg) => msg.role === 'user'
-              ? <div key={msg.id} className="question">{msg.content}
-                {msg.content.includes('[发来一份文件：') && lastAttachment && <div className="doc-ingest-row"><button className="btn sm" onClick={async () => {
-                  if (!selectedMember) { setError('请先选择要归属的成员'); return }
-                  const fd = new FormData(); fd.append('member_id', String(selectedMember)); fd.append('file', lastAttachment)
-                  try {
-                    const r = await fetch('/api/chat/ingest', { method: 'POST', body: fd })
-                    if (!r.ok) throw new Error((await r.text()).slice(0, 200))
-                    const data = await r.json() as { report_id: number }
-                    setNotice(`已提交导入（报告 #${data.report_id}），请到「报告与校对」确认`)
-                  } catch (e) { setError((e as Error).message) }
-                }}>导入这份报告到档案</button></div>}
+            {chatMessages.map((msg) => {
+              if (msg.role === 'user') return <div key={msg.id} className="question">
+                {msg.content}
+                {msg.attachment_file && msg.attachment_url && <div className="doc-attach-view"><a className="doc-attach-thumb" href={msg.attachment_url} target="_blank" rel="noreferrer" title="查看原图 / 原文件">
+                  {(msg.attachment_url || '').match(/\.(png|jpe?g|webp|bmp|gif)$/i) || (!msg.attachment_name && true) ? <img src={msg.attachment_url} alt={msg.attachment_name || '附件'} /> : <Icon name="file" />}
+                  <span>{msg.attachment_name || '附件'}</span>
+                </a></div>}
+                {msg.id > 0 && <div className="doc-msg-actions">
+                  {msg.attachment_file && <button className="doc-msg-link" onClick={() => void importFromMessage({ ...msg, meta: {} }, msg.attachment_name || '附件', msg.attachment_file!)}>导入到档案</button>}
+                  <button className="doc-msg-link" onClick={() => { setChatInput('这份报告里刚才没讲清楚的地方，能再解释一下吗？'); const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null; ta?.focus() }}>继续追问</button>
+                </div>}
               </div>
-              : <div key={msg.id} className="answer"><div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div></div>)}
+              const meta: ChatMeta = msg.meta || {}
+              const sources: ChatSource[] = meta.sources || []
+              const suggestions = meta.reminders || []
+              return <div key={msg.id} className="answer">
+                <div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div>
+                {/* v5.1：来源依据 —— 回答末尾一行可点小字，不占视线；点开回看报告原件对应页 */}
+                {sources.length > 0 && <div className="doc-sources">
+                  <span className="doc-sources-label">依据</span>
+                  {sources.slice(0, 4).map((s, i) => {
+                    const text = [s.member, s.date, s.item ? `${s.item} ${s.value || ''}${s.unit || ''}` : ''].filter(Boolean).join(' · ')
+                    if (!s.report_id) return <span key={i} className="doc-source">{text}</span>
+                    return <a key={i} className="doc-source link-view" title="查看报告原件" onClick={() => { const r = reports.find((x) => x.id === s.report_id); if (r) openViewer(r); else void api<Report[]>('/reports').then((list) => { const f = list.find((x) => x.id === s.report_id); if (f) openViewer(f) }) }}>{text}</a>
+                  })}
+                </div>}
+                {/* v5.1：医生给出复查建议 → 一键加入复查提醒（幂等，重复点不会重复建） */}
+                {suggestions.length > 0 && <div className="doc-actions">
+                  {reminderDone.includes(msg.id)
+                    ? <span className="doc-action-done"><Icon name="check" />已加入复查提醒（{suggestions.length} 条）</span>
+                    : <button className="btn sm accent" onClick={() => void addRemindersFromMessage(msg)}><Icon name="calendar" />一键加入复查提醒（{suggestions.length} 条）</button>}
+                  {suggestions.slice(0, 4).map((r, i) => <span key={i} className="doc-chip" title={r.content}>{r.member} · {r.interval || r.due_date} · {r.content.slice(0, 16)}{r.content.length > 16 ? '…' : ''}</span>)}
+                  {suggestions.length > 4 && <span className="doc-chip muted">等 {suggestions.length} 条</span>}
+                </div>}
+                {/* v5.1：医生识别到尚未导入的新报告 → 导入到档案 */}
+                {meta.need_ingest && meta.attachment_file && <div className="doc-actions">
+                  <button className="btn sm" onClick={() => void importFromMessage(msg, meta.attachment_name || '新报告', meta.attachment_file!)}><Icon name="upload" />导入这份报告到档案</button>
+                  <span className="muted" style={{ fontSize: 11 }}>导入后需到「报告与校对」确认入库</span>
+                </div>}
+                {/* v5.1：多轮任务 —— 把这段对话整理成就诊摘要，带入就诊准备 */}
+                {!meta.need_ingest && <div className="doc-actions doc-actions-quiet">
+                  <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+                    <button className="doc-msg-link" onClick={() => void digestToVisit()} disabled={busy === 'digest'}><Icon name="calendar" />{busy === 'digest' ? '正在整理就诊摘要…' : '整理成就诊摘要'}</button>
+                    {msg.id > 0 && <button className="doc-msg-link" onClick={() => void regenerateAnswer(msg)} disabled={busy === `regen-${msg.id}`}>{busy === `regen-${msg.id}` ? '正在重新生成…' : '重新生成'}</button>}
+                  </span>
+                  {meta.cost && <span className="doc-cost" title={`上下文：${meta.cost.context_mode === 'focused' ? '按问题裁剪' : '全家全量'} · 证据 ${meta.cost.observations ?? '—'} 条 · 历史 ${meta.cost.history} 条`}>{meta.cost.cache_hit ? '命中缓存 · ' : ''}{meta.cost.cache_hit ? '秒回' : meta.cost.latency_ms ? `${(meta.cost.latency_ms / 1000).toFixed(1)} 秒` : ''}</span>}
+                </div>}
+              </div>
+            })}
             {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
           </div>}
           <div className="doc-composer">
@@ -2106,9 +2312,15 @@ export default function App() {
               }}>导入档案</button>
               <button type="button" className="doc-attach-x" onClick={() => setChatFile(null)} title="移除附件">×</button>
             </div>}
+            {/* v5.1：会话里已有附件时，输入框上方提示「可继续追问这份附件」（不重新上传文件） */}
+            {!chatFile && lastAttachmentMeta && <div className="doc-attach doc-follow">
+              <span className="doc-attach-name"><Icon name="file" />正在追问：{lastAttachmentMeta.name}</span>
+              <button type="button" className="doc-msg-link" onClick={() => { setChatInput('这份报告里刚才没讲清楚的地方，能再解释一下吗？'); const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null; ta?.focus() }}>继续追问</button>
+              <button type="button" className="doc-attach-x" onClick={() => { setLastAttachmentMeta(null); setChatFile(null) }} title="不再追问这份附件">×</button>
+            </div>}
             <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
               <label className="doc-clip" title="上传图片 / 报告文件，让医生解读或帮你导入">
-                <input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) setChatFile(f); e.currentTarget.value = '' }} disabled={chatBusy} />
+                <input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setChatFile(f); setLastAttachmentMeta(null) } e.currentTarget.value = '' }} disabled={chatBusy} />
                 <Icon name="file" />
               </label>
               <textarea className="field doc-textarea" rows={1} value={chatInput}
@@ -2144,8 +2356,16 @@ export default function App() {
         <div><h1 className="page-title">就诊准备</h1><p className="page-sub">{visitPlan ? `${visitPlan.member_name} · ${visitPlan.department || '科室未填'} · ${visitPlan.visit_date}` : '选择成员后自动生成清单'}</p></div>
         <span className="spacer" />
         <select className="field" value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))} aria-label="成员">{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
-        <button className="btn" onClick={() => setPrintSheet((v) => !v)}><Icon name="download" />一页 A4 打印稿</button>
+        <button className="btn" onClick={() => { setPrintSheet((v) => !v) }}><Icon name="download" />一页 A4 打印稿</button>
+        <button className="btn accent" onClick={() => void refreshDigestFromChat()} disabled={busy === 'digest'}><Icon name="message" />{busy === 'digest' ? '整理中…' : '从对话生成摘要'}</button>
       </div>
+      {/* v5.1：来自问医生对话的就诊摘要（可编辑、可加入打印稿） */}
+      {visitDigest && visitDigest.member_name === visitPlan?.member_name && <div className="card digest-card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><h2 className="card-title">来自问医生的就诊摘要</h2><span className="muted" style={{ fontSize: 12 }}>{visitDigest.member_name} · 可修改后打印给医生看</span><span className="spacer" />
+          <button className="btn sm" onClick={() => { setVisitDigest(null) }}>收起</button></div>
+        <textarea className="field digest-text" value={visitDigest.digest} onChange={(e) => setVisitDigest({ ...visitDigest, digest: e.target.value })} rows={Math.min(14, Math.max(6, visitDigest.digest.split('\n').length + 1))} />
+        <div className="digest-actions"><span className="muted" style={{ fontSize: 11 }}>内容由对话与档案生成，仅作就诊参考；不会改动档案数据</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('ai')}>回到问医生</button></div>
+      </div>}
       {printSheet && visitPlan && <div className="card print-sheet" style={{ marginBottom: 16 }}>
         <div className="print-head"><h3>就诊准备单 · {visitPlan.member_name}</h3><div>{visitPlan.department || '科室未填'} · {visitPlan.visit_date} · 共 {visitPlan.changes.length} 项需关注指标 · 数据来源：本人健康档案</div></div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
@@ -2159,6 +2379,7 @@ export default function App() {
             {visitPlan.questions.map((q, i) => <li className="list-row" key={`q${i}`}>{String(i + 1).padStart(2, '0')} {q}</li>)}
           </ul></div>
         </div>
+        {visitDigest && visitDigest.member_name === visitPlan.member_name && <div className="print-digest"><h4 style={{ fontSize: 13, fontWeight: 500, margin: '14px 0 6px' }}>就诊摘要（来自问医生）</h4><div className="print-digest-text">{visitDigest.digest}</div></div>}
         <p className="muted" style={{ fontSize: 11, margin: '16px 0 0', borderTop: '1px solid var(--line)', paddingTop: 8 }}>本打印稿由健康档案生成，仅供就诊参考，不构成诊断 · 可在浏览器打印对话框中选择“另存为 PDF”</p>
         <div className="no-print" style={{ marginTop: 12 }}><button className="btn accent sm" onClick={() => window.print()}>打印 / 另存为 PDF</button></div>
       </div>}

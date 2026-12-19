@@ -1,5 +1,6 @@
 import json
 import re
+from collections import OrderedDict
 
 import httpx
 
@@ -73,6 +74,38 @@ def _normalize(data: object) -> list[dict]:
     return result
 
 
+# v5.2：问医生回答缓存（进程内 LRU，本机单进程足够）。
+# 键 = sha256(模型 + 温度 + system + user)；作用：
+#   1) 完全相同的问题（如反复点推荐问题、历史会话重放）不再重复计费、秒回；
+#   2) 缓存命中时记录在 llm_last_call()，界面显示「命中缓存」。
+_LLM_CACHE_MAX = 64
+_LLM_CACHE: "OrderedDict[str, str]" = OrderedDict()
+_LLM_LAST: dict = {"last_call": {}}
+
+
+def _llm_cache_get(key: str) -> str | None:
+    value = _LLM_CACHE.get(key)
+    if value is not None:
+        _LLM_CACHE.move_to_end(key)
+    return value
+
+
+def _llm_cache_put(key: str, value: str) -> None:
+    _LLM_CACHE[key] = value
+    _LLM_CACHE.move_to_end(key)
+    while len(_LLM_CACHE) > _LLM_CACHE_MAX:
+        _LLM_CACHE.popitem(last=False)
+
+
+def clear_llm_cache() -> None:
+    _LLM_CACHE.clear()
+
+
+def llm_last_call() -> dict:
+    """最近一次 call_llm 的耗时/缓存命中信息（诊断用，不参与业务逻辑）。"""
+    return dict(_LLM_LAST.get("last_call") or {})
+
+
 def call_llm(
     system: str,
     user: str,
@@ -82,7 +115,11 @@ def call_llm(
 
     返回 (响应文本, 实际使用的模型名)。无可用配置或未填密钥时抛错，
     由调用方回退到本地规则。密钥与地址均来自本机配置，不硬编码。
+    v5.2：同一请求（模型+温度+system+user 完全一致）在内存级缓存命中时不重复调用模型。
     """
+    import hashlib
+    import time as _time
+
     db = SessionLocal()
     try:
         config = get_active_config(db)
@@ -90,12 +127,20 @@ def call_llm(
             raise RuntimeError("尚未配置可用模型，请在设置中启用一个模型配置")
         if not config.api_key and config.provider != "ollama":
             raise RuntimeError("当前模型的 API Key 未配置，请在设置中填写")
-        from ..config import settings as _settings
         from .model_config import check_config_ready
 
         ok, reason = check_config_ready(config)
         if not ok:
             raise RuntimeError(f"模型配置不可用：{reason}")
+
+        temp = config.temperature if temperature is None else temperature
+        cache_key = hashlib.sha256(
+            f"{config.model}\x00{temp}\x00{system}\x00{user[:24000]}".encode("utf-8", "ignore")
+        ).hexdigest()
+        cached = _llm_cache_get(cache_key)
+        if cached is not None:
+            _LLM_LAST["last_call"] = {"model": config.model, "latency_ms": 0, "cache_hit": True}
+            return cached, config.model
 
         payload = {
             "model": config.model,
@@ -103,16 +148,20 @@ def call_llm(
                 {"role": "system", "content": system},
                 {"role": "user", "content": user[:24000]},
             ],
-            "temperature": config.temperature if temperature is None else temperature,
+            "temperature": temp,
             "response_format": {"type": "json_object"},
         }
         headers = {"Content-Type": "application/json"}
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
+        started = _time.monotonic()
         with httpx.Client(timeout=180, trust_env=True) as client:
             response = client.post(chat_url(config.base_url), headers=headers, json=payload)
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
+        latency_ms = int((_time.monotonic() - started) * 1000)
+        _llm_cache_put(cache_key, content)
+        _LLM_LAST["last_call"] = {"model": config.model, "latency_ms": latency_ms, "cache_hit": False}
         return content, config.model
     finally:
         db.close()

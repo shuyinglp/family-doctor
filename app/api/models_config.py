@@ -22,6 +22,13 @@ from ..services.model_config import (
 router = APIRouter(prefix="/models", tags=["models"])
 
 
+def _clear_cache() -> None:
+    """v5.2：模型配置变更（启用/禁用/换模型/换地址）后清空回答缓存，避免继续命中旧模型的结果。"""
+    from ..services.llm import clear_llm_cache
+
+    clear_llm_cache()
+
+
 def to_out(config: ModelConfig) -> ModelConfigOut:
     ready, reason = check_config_ready(config)
     if ready and not config.enabled:
@@ -63,6 +70,7 @@ def create_model(payload: ModelConfigCreate, db: Session = Depends(get_db)):
     db.add(config)
     db.commit()
     db.refresh(config)
+    _clear_cache()
     return to_out(config)
 
 
@@ -81,6 +89,7 @@ def update_model(config_id: int, payload: ModelConfigUpdate, db: Session = Depen
         db.query(ModelConfig).filter(ModelConfig.id != config_id).update({ModelConfig.is_active: False})
     db.commit()
     db.refresh(config)
+    _clear_cache()
     return to_out(config)
 
 
@@ -95,6 +104,7 @@ def activate(config_id: int, db: Session = Depends(get_db)):
         activate_config(db, config_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    _clear_cache()
     return [to_out(c) for c in db.query(ModelConfig).order_by(ModelConfig.id).all()]
 
 
@@ -106,6 +116,7 @@ def delete_model(config_id: int, db: Session = Depends(get_db)):
     was_active = config.is_active
     db.delete(config)
     db.commit()
+    _clear_cache()
     if was_active:
         # 删除当前默认后自动启用剩余第一个可用配置
         remaining = db.query(ModelConfig).filter(ModelConfig.enabled.is_(True)).order_by(ModelConfig.id).first()

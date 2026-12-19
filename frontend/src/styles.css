@@ -626,3 +626,37 @@ label.full{flex-basis:100%}
 .doc-home-input{margin-top:14px;width:min(640px,90vw);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
 .doc-ingest-row{display:flex;justify-content:flex-end;margin-top:6px}
 .topbar-doctor{display:inline-flex;align-items:center;gap:5px}
+
+/* v5.1 问医生结构化回答：附件回看 / 来源依据 / 复查提醒 / 导入新报告 / 就诊摘要 */
+.doc-attach-view{margin-top:8px;display:flex;justify-content:flex-end}
+.doc-attach-thumb{display:inline-flex;align-items:center;gap:6px;max-width:240px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text-2);font-size:12px;text-decoration:none;overflow:hidden}
+.doc-attach-thumb img{width:34px;height:34px;object-fit:cover;border-radius:5px;flex:none}
+.doc-attach-thumb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-attach-thumb:hover{border-color:var(--accent);color:var(--accent)}
+.doc-msg-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.doc-msg-link{border:0;background:none;padding:0;color:var(--text-2);font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.doc-msg-link:hover{color:var(--accent);text-decoration:underline}
+.doc-msg-link:disabled{opacity:.5;cursor:default}
+.doc-sources{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:11px;color:var(--text-3,#9a948a)}
+.doc-sources-label{font-weight:600;color:var(--text-2)}
+.doc-source{color:var(--text-3,#9a948a);cursor:default}
+.doc-source.link-view{cursor:pointer;text-decoration:underline dotted}
+.doc-source.link-view:hover{color:var(--accent)}
+.doc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.doc-actions-quiet{margin-top:8px;gap:10px;justify-content:space-between}
+.doc-action-done{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--accent)}
+.doc-chip{font-size:11px;color:var(--text-2);background:rgba(47,107,90,.07);border:1px solid rgba(47,107,90,.16);border-radius:12px;padding:2px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-cost{font-size:11px;color:var(--text-3,#9a948a);font-family:var(--mono,"IBM Plex Mono",monospace)}
+.doc-follow{font-size:11px}
+.digest-card .digest-text{width:100%;box-sizing:border-box;min-height:120px;line-height:1.6;font-size:13px;resize:vertical}
+.digest-actions{display:flex;align-items:center;gap:8px;margin-top:8px}
+.print-digest{break-inside:avoid;margin-top:4px}
+.print-digest-text{font-size:12px;line-height:1.6;white-space:pre-wrap}
+.doc-hist-todo{color:#b7791f}
+.doc-search{margin-bottom:8px}
+.doc-search-input{width:100%;box-sizing:border-box;font-size:12px;padding:5px 8px}
+.doc-search-hits{max-height:180px;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:8px;padding-bottom:6px}
+.doc-hit{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;border:0;background:none;padding:4px 8px;border-radius:6px;cursor:pointer}
+.doc-hit:hover{background:rgba(31,27,22,.05)}
+.doc-hit-title{font-size:12px;color:var(--text)}
+.doc-hit-snip{font-size:11px;color:var(--text-3,#9a948a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
