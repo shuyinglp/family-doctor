@@ -690,3 +690,8 @@ label.full{flex-basis:100%}
 .gc-chart-empty{margin:0 2px 4px;font-size:11px;color:var(--text-3,#9a948a)}
 .doc-actions-done{gap:6px 10px}
 .doc-action-fail{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#b7791f}
+
+/* v5.21：生长曲线测量点悬停提示与热区 */
+.gc-chart .gc-dot{cursor:pointer}
+.gc-chart .gc-dot:focus{outline:none}
+.gc-chart .gc-tip text{font-family:inherit}

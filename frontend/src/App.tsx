@@ -227,7 +227,14 @@ function GrowthChart({ bundle, kind }: { bundle: GrowthBundle; kind: 'height' | 
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => yMin + (yMax - yMin) * t)
   const pctText = (p: number | null | undefined) => p === null || p === undefined ? '—' : (p > 99 ? '>99%' : p < 1 ? '<1%' : `${p}%`)
   const pctOf = (p: typeof points[number]) => pctText(p.kind === 'height' ? p.height_percentile : p.kind === 'weight' ? p.weight_percentile : p.head_percentile)
+  const zOf = (p: typeof points[number]) => { const z = p.kind === 'height' ? p.height_z : p.kind === 'weight' ? p.weight_z : p.head_z; return z == null ? null : (z > 0 ? `+${z.toFixed(2)}` : z.toFixed(2)) }
   const latest = points.length ? points[points.length - 1] : null
+  // v5.21：测量点悬停提示——SVG <title> 太迟钝且样式不可控，改为自绘 HTML tooltip（鼠标移入/聚焦即显示）
+  const [hover, setHover] = useState<number | null>(null)
+  const hp = hover != null ? points[hover] : null
+  const tipW = 172, tipH = hp ? (zOf(hp) ? 76 : 62) : 0
+  const tipLeft = hp ? Math.min(Math.max(x(hp.month as number) - tipW / 2, 2), W - tipW - 2) : 0
+  const tipTop = hp ? Math.max(T, y(hp.value as number) - tipH - 12) : 0
   return <div className="gc-chart">
     <div className="gc-chart-head"><b>{meta.label}</b><span className="muted">{meta.unit}</span>{latest && <span className="gc-chart-latest">最近 {latest.value} {meta.unit} · {pctOf(latest)}</span>}</div>
     <svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
@@ -241,10 +248,20 @@ function GrowthChart({ bundle, kind }: { bundle: GrowthBundle; kind: 'height' | 
         return <text key={`lb-${e.pct}`} x={W - R + 2} y={y(last[1]) + 3} fontSize="8" fill="rgba(47,107,90,.75)">{e.pct}%</text>
       })}
       {points.length > 1 && <path d={pathOf(points.map((p) => [p.month as number, p.value as number]))} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />}
-      {points.map((p, i) => <g key={i}>
-        <circle cx={x(p.month as number)} cy={y(p.value as number)} r="3.2" fill={p.level === 'high' || p.level === 'low' ? '#c0392b' : 'var(--accent)'} stroke="#fff" strokeWidth="1.2" />
-        <title>{`${p.date} · ${p.month} 月龄 · ${meta.label} ${p.value} ${meta.unit} · 百分位 ${pctOf(p)}`}</title>
+      {points.map((p, i) => <g key={i} className="gc-dot" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover((h) => (h === i ? null : h))} onFocus={() => setHover(i)} onBlur={() => setHover((h) => (h === i ? null : h))} tabIndex={0}
+        aria-label={`${p.date} ${meta.label} ${p.value} ${meta.unit} 百分位 ${pctOf(p)}`}>
+        {/* 透明热区：把 3px 的小点扩到 22px，方便鼠标悬停 */}
+        <circle cx={x(p.month as number)} cy={y(p.value as number)} r="11" fill="transparent" style={{ cursor: 'pointer' }} />
+        {hover === i && <circle cx={x(p.month as number)} cy={y(p.value as number)} r="7" fill="rgba(47,107,90,.16)" pointerEvents="none" />}
+        <circle cx={x(p.month as number)} cy={y(p.value as number)} r={hover === i ? 4.2 : 3.4} fill={p.level === 'high' || p.level === 'low' ? '#c0392b' : 'var(--accent)'} stroke="#fff" strokeWidth="1.4" pointerEvents="none" />
       </g>)}
+      {hp && <g className="gc-tip" pointerEvents="none">
+        <rect x={tipLeft} y={tipTop} width={tipW} height={tipH} rx="7" fill="var(--card, #fff)" stroke="var(--line, #d9d4c8)" strokeWidth="1" />
+        <text x={tipLeft + 10} y={tipTop + 16} fontSize="10" fill="var(--text-2, #5b564c)">{hp.date}</text>
+        <text x={tipLeft + 10} y={tipTop + 31} fontSize="11" fontWeight="600" fill="var(--text-1, #1f1c16)">{meta.label} {hp.value} {meta.unit}</text>
+        <text x={tipLeft + 10} y={tipTop + 46} fontSize="10" fill="var(--text-2, #5b564c)">{hp.month != null ? `${hp.month} 月龄` : '—'} · 百分位 {pctOf(hp)}</text>
+        {zOf(hp) && <text x={tipLeft + 10} y={tipTop + 61} fontSize="10" fill="var(--text-3, #9a948a)">Z 评分 {zOf(hp)}{hp.level === 'high' || hp.level === 'low' ? ' · 偏离正常范围' : ''}</text>}
+      </g>}
     </svg>
     {points.length === 0 && <p className="gc-chart-empty">还没有{meta.label}记录</p>}
   </div>
