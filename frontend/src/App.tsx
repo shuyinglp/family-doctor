@@ -161,71 +161,147 @@ const SLOT_STATUS = (issues: OrganIssue[] | undefined) => {
 }
 
 // ── 人体图（正面示意图，非医学绘图；只表示部位相关性） ──────────────
+// v4.5 人体示意图：参考体检报告「健康警示灯」页的版式
+// 蓝色扁平人体剪影 + 深蓝器官 + 左右两列中文器官名（带圆形图标）+ 异常留（橙色 ★）
+const BODY_WARN: { key: string; label: string; side: 'L' | 'R'; y: number; organ?: string }[] = [
+  { key: 'head', label: '头部', side: 'L', y: 92 },
+  { key: 'eye', label: '眼', side: 'L', y: 116, organ: '眼' },
+  { key: 'ent', label: '耳鼻喉', side: 'L', y: 140, organ: '耳鼻喉' },
+  { key: 'mouth', label: '口腔', side: 'L', y: 164, organ: '口腔' },
+  { key: 'spine', label: '脊柱/颈椎', side: 'L', y: 188, organ: '脊柱/颈椎' },
+  { key: 'lung', label: '胸腔', side: 'L', y: 212, organ: '胸腔/肺' },
+  { key: 'heart', label: '心脏', side: 'L', y: 236, organ: '心脏' },
+  { key: 'lab', label: '其他部位', side: 'L', y: 264 },
+  { key: 'lab2', label: '实验室检查', side: 'L', y: 292 },
+  { key: 'thyroid', label: '甲状腺', side: 'R', y: 92, organ: '甲状腺' },
+  { key: 'liver', label: '肝', side: 'R', y: 116, organ: '肝' },
+  { key: 'gallbladder', label: '胆', side: 'R', y: 140, organ: '胆' },
+  { key: 'pancreas', label: '胰', side: 'R', y: 164, organ: '胰' },
+  { key: 'spleen', label: '脾', side: 'R', y: 188, organ: '脾' },
+  { key: 'kidney', label: '肾', side: 'R', y: 212, organ: '肾' },
+  { key: 'stomach', label: '胃肠', side: 'R', y: 236, organ: '胃肠' },
+  { key: 'urinary', label: '泌尿/前列腺', side: 'R', y: 262, organ: '泌尿/前列腺' },
+  { key: 'general', label: '一般检查', side: 'R', y: 292, organ: '一般检查' },
+]
+
 function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProfile; active: string; selected: string; onPick: (key: string) => void }) {
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
-  const st = (key: string) => SLOT_STATUS(issuesBySlot[key])
-  const fill = (key: string) => st(key) === 'danger' ? '#e8a99c' : st(key) === 'warn' ? '#f4cf96' : '#dfeae4'
-  const stroke = (key: string) => st(key) === 'normal' ? '#9dbba9' : '#b05348'
-  const has = (key: string) => !!issuesBySlot[key] && issuesBySlot[key].length > 0
-  const on = (key: string) => selected === key
-  const Slot = ({ k, children }: { k: string; children: ReactNode }) => (
-    <g className={`body-slot ${has(k) ? 'is-clickable' : ''} ${on(k) ? 'is-active' : ''}`} onClick={() => has(k) && onPick(k)}>
-      {children}
-      {has(k) && <circle cx={DOT[k][0]} cy={DOT[k][1]} r="4.2" fill="#c0392b" stroke="#fff" strokeWidth="1.4" pointerEvents="none" />}
-    </g>
-  )
-  return <svg className="body-svg" viewBox="0 0 240 340" role="img" aria-label="人体健康画像示意图（正面）">
+  // 系统/风险类（代谢等）归到「一般检查 / 实验室检查」标签上
+  const sysIssues = ['metabolic', 'blood', 'tumor', 'general'].flatMap((k) => issuesBySlot[k] || [])
+  const hasIssue = (row: typeof BODY_WARN[number]) => {
+    if (row.key === 'general' || row.key === 'lab2') return sysIssues.length > 0
+    if (!row.organ) return false
+    return (issuesBySlot[row.key] || []).length > 0
+  }
+  const countOf = (row: typeof BODY_WARN[number]) => {
+    if (row.key === 'general' || row.key === 'lab2') return sysIssues.length
+    return (issuesBySlot[row.key] || []).length
+  }
+  const selKey = selected
+  const isSel = (row: typeof BODY_WARN[number]) => {
+    if (row.key === 'general' || row.key === 'lab2') return ['general', 'metabolic', 'blood', 'tumor'].includes(selKey)
+    return selKey === row.key
+  }
+  const clickRow = (row: typeof BODY_WARN[number]) => {
+    if (!hasIssue(row)) return
+    if (row.key === 'general' || row.key === 'lab2') { onPick('metabolic'); return }
+    onPick(row.key)
+  }
+  // 连线：标签 → 器官（简化）
+  const LINKS: Record<string, [number, number]> = {
+    head: [96, 40], eye: [96, 54], ent: [72, 58], mouth: [96, 66], spine: [96, 100], lung: [84, 118], heart: [108, 130],
+    thyroid: [96, 86], liver: [118, 148], gallbladder: [110, 158], pancreas: [100, 162], spleen: [78, 154],
+    kidney: [85, 172], stomach: [84, 144], urinary: [96, 196],
+  }
+  return <svg className="body-svg" viewBox="0 0 480 340" role="img" aria-label="健康警示灯 · 人体示意图">
     <defs>
       <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f2eee6" /></linearGradient>
     </defs>
-    <rect x="0" y="0" width="240" height="340" rx="14" fill="url(#bodyBg)" />
-    {/* 身体轮廓 */}
-    <g fill="#fffdfa" stroke="#c3d1ca" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-      {/* 头部：颅顶椭圆 + 下颌轮廓 + 耳 */}
-      <path d="M72 46 q0 -22 24 -22 q24 0 24 22 q0 16 -8 22 q-8 8 -16 8 q-8 0 -16 -8 q-8 -6 -8 -22 z" />
-      <ellipse cx="72.5" cy="54" rx="4" ry="7" fill="#f6eee8" />
-      <ellipse cx="119.5" cy="54" rx="4" ry="7" fill="#f6eee8" />
-      <rect x="84" y="78" width="24" height="12" rx="5" />
-      <path d="M78 90 Q96 84 114 90 L120 142 Q120 160 110 170 L84 170 Q72 160 72 142 Z" />
-      <path d="M74 98 Q54 112 48 150 Q45 180 42 208" strokeWidth="12" fill="none" />
-      <path d="M118 98 Q138 112 144 150 Q147 180 150 208" strokeWidth="12" fill="none" />
-      <path d="M84 190 Q78 246 76 296 Q75 310 73 318" strokeWidth="13" fill="none" />
-      <path d="M108 190 Q114 246 116 296 Q117 310 119 318" strokeWidth="13" fill="none" />
+    <rect x="0" y="0" width="480" height="340" rx="14" fill="url(#bodyBg)" />
+    {/* 中间的人体剪影（列居中） */}
+    <g transform="translate(126 0)">
+      {/* 头 */}
+      <ellipse cx="114" cy="46" rx="23" ry="27" fill="#bfd6e8" />
+      <rect x="103" y="70" width="22" height="12" rx="5" fill="#bfd6e8" />
+      {/* 躯干 + 手臂 + 腿：扁平色块 */}
+      <path d="M98 82 Q114 74 130 82 L138 132 Q138 148 128 158 L100 158 Q90 148 90 132 Z" fill="#bfd6e8" />
+      <path d="M92 88 Q74 100 70 138 Q67 172 64 214 L78 214 Q81 176 84 148 Q86 118 98 104 Z" fill="#bfd6e8" />
+      <path d="M136 88 Q154 100 158 138 Q161 172 164 214 L150 214 Q147 176 144 148 Q142 118 130 104 Z" fill="#bfd6e8" />
+      <path d="M100 156 Q92 214 90 286 L104 286 Q106 232 110 180 Z" fill="#bfd6e8" />
+      <path d="M128 156 Q136 214 138 286 L124 286 Q122 232 118 180 Z" fill="#bfd6e8" />
+      <ellipse cx="94" cy="292" rx="12" ry="6" fill="#bfd6e8" /><ellipse cx="134" cy="292" rx="12" ry="6" fill="#bfd6e8" />
+      {/* 器官（深蓝） */}
+      <g className={`body-slot ${(issuesBySlot['thyroid'] || []).length ? 'is-clickable' : ''} ${selKey === 'thyroid' ? 'is-active' : ''}`} onClick={() => onPick('thyroid')}>
+        <path d="M108 80 q6 -5 12 0 q-6 6 -12 0 z" fill="#25506f" />
+        {(issuesBySlot['thyroid'] || []).length > 0 && <circle cx="114" cy="76" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['lung'] || []).length ? 'is-clickable' : ''} ${selKey === 'lung' ? 'is-active' : ''}`} onClick={() => onPick('lung')}>
+        <path d="M100 98 q-8 2 -8 22 q0 14 6 16 q6 0 7 -10 z" fill="#25506f" />
+        <path d="M128 98 q8 2 8 22 q0 14 -6 16 q-6 0 -7 -10 z" fill="#25506f" />
+        {(issuesBySlot['lung'] || []).length > 0 && <circle cx="92" cy="112" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['heart'] || []).length ? 'is-clickable' : ''} ${selKey === 'heart' ? 'is-active' : ''}`} onClick={() => onPick('heart')}>
+        <path d="M112 118 q6 -4 10 0 q3 5 -5 12 q-2 2 -5 0 q-8 -7 -5 -12 q4 -4 5 0 z" fill="#25506f" />
+        {(issuesBySlot['heart'] || []).length > 0 && <circle cx="122" cy="124" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['stomach'] || []).length ? 'is-clickable' : ''} ${selKey === 'stomach' ? 'is-active' : ''}`} onClick={() => onPick('stomach')}>
+        <path d="M98 134 q-10 6 -6 16 q4 8 12 4 q3 -6 0 -11 z" fill="#25506f" />
+        {(issuesBySlot['stomach'] || []).length > 0 && <circle cx="94" cy="146" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['liver'] || []).length ? 'is-clickable' : ''} ${selKey === 'liver' ? 'is-active' : ''}`} onClick={() => onPick('liver')}>
+        <path d="M118 128 q18 -4 22 8 q0 10 -16 10 q-8 -2 -8 -8 z" fill="#25506f" />
+        {(issuesBySlot['liver'] || []).length > 0 && <circle cx="140" cy="136" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['gallbladder'] || []).length ? 'is-clickable' : ''} ${selKey === 'gallbladder' ? 'is-active' : ''}`} onClick={() => onPick('gallbladder')}>
+        <ellipse cx="112" cy="148" rx="4" ry="6" fill="#25506f" />
+        {(issuesBySlot['gallbladder'] || []).length > 0 && <circle cx="112" cy="158" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['pancreas'] || []).length ? 'is-clickable' : ''} ${selKey === 'pancreas' ? 'is-active' : ''}`} onClick={() => onPick('pancreas')}>
+        <path d="M100 150 q10 -4 20 2 q-3 6 -11 4 q-6 0 -9 -6 z" fill="#25506f" />
+        {(issuesBySlot['pancreas'] || []).length > 0 && <circle cx="108" cy="154" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['spleen'] || []).length ? 'is-clickable' : ''} ${selKey === 'spleen' ? 'is-active' : ''}`} onClick={() => onPick('spleen')}>
+        <ellipse cx="88" cy="136" rx="5" ry="8" fill="#25506f" />
+        {(issuesBySlot['spleen'] || []).length > 0 && <circle cx="84" cy="144" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['kidney'] || []).length ? 'is-clickable' : ''} ${selKey === 'kidney' ? 'is-active' : ''}`} onClick={() => onPick('kidney')}>
+        <ellipse cx="104" cy="158" rx="5" ry="8" fill="#25506f" /><ellipse cx="124" cy="158" rx="5" ry="8" fill="#25506f" />
+        {(issuesBySlot['kidney'] || []).length > 0 && <circle cx="118" cy="166" r="4" fill="#ef8a3c" />}
+      </g>
+      <g className={`body-slot ${(issuesBySlot['urinary'] || []).length ? 'is-clickable' : ''} ${selKey === 'urinary' ? 'is-active' : ''}`} onClick={() => onPick('urinary')}>
+        <path d="M114 166 v8" stroke="#25506f" strokeWidth="2" /><ellipse cx="114" cy="180" rx="7" ry="4" fill="#25506f" />
+        {(issuesBySlot['urinary'] || []).length > 0 && <circle cx="106" cy="180" r="4" fill="#ef8a3c" />}
+      </g>
+      {/* 眼、耳、口、脊柱：小标记（非器官，仅示意） */}
+      <circle cx="106" cy="46" r="2.4" fill="#25506f" /><circle cx="122" cy="46" r="2.4" fill="#25506f" />
     </g>
-    {/* 头颈区 */}
-    <Slot k="brain"><path d="M82 42 q7 -13 14 -13 q7 0 14 13 q3 9 -3 15 q-5 6 -11 6 q-6 0 -11 -6 q-6 -6 -3 -15 z" fill={fill('brain')} stroke={stroke('brain')} strokeWidth="1.1" opacity="0.9" /></Slot>
-    <Slot k="eye"><ellipse cx="85" cy="54" rx="5.4" ry="4.4" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.1" /><ellipse cx="107" cy="54" rx="5.4" ry="4.4" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.1" /><circle cx="85" cy="54" r="1.7" fill="#5d4f44" /><circle cx="107" cy="54" r="1.7" fill="#5d4f44" /></Slot>
-    <Slot k="ent"><path d="M78 60 q-5 4 -1 8" fill="none" stroke={stroke('ent')} strokeWidth="2.2" /><path d="M114 60 q5 4 1 8" fill="none" stroke={stroke('ent')} strokeWidth="2.2" /></Slot>
-    <Slot k="mouth"><path d="M88 66 q8 4 16 0" fill="none" stroke={stroke('mouth')} strokeWidth="2.4" strokeLinecap="round" /></Slot>
-    <Slot k="thyroid"><path d="M88 84 q8 -6 16 0 q-8 8 -16 0 z" fill={fill('thyroid')} stroke={stroke('thyroid')} strokeWidth="1.2" /></Slot>
-    <Slot k="vessels"><path d="M72 88 Q66 100 68 116 Q70 130 64 146" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" strokeLinecap="round" /><path d="M120 88 Q126 100 124 116" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" strokeLinecap="round" /></Slot>
-    <Slot k="spine"><path d="M96 86 v56 M96 96 h-4 M96 106 h4 M96 116 h-4 M96 126 h4 M96 136 h-4" fill="none" stroke={stroke('spine')} strokeWidth="2.2" strokeLinecap="round" /></Slot>
-    {/* 胸腔 */}
-    <Slot k="lung"><rect x="76" y="102" width="17" height="32" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /><rect x="99" y="102" width="17" height="32" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /></Slot>
-    <Slot k="heart"><path d="M103 126 q8 -6 13 0 q4 6 -6 14 q-3 3 -6 0 q-10 -8 -6 -14 q5 -6 5 0 z" fill={fill('heart')} stroke={stroke('heart')} strokeWidth="1.2" /></Slot>
-    {/* 腹腔 */}
-    <Slot k="liver"><path d="M100 140 q22 -5 26 8 q0 11 -18 11 q-9 -2 -9 -9 z" fill={fill('liver')} stroke={stroke('liver')} strokeWidth="1.2" /></Slot>
-    <Slot k="stomach"><path d="M78 140 q-12 7 -7 18 q5 9 14 4 q4 -6 0 -12 z" fill={fill('stomach')} stroke={stroke('stomach')} strokeWidth="1.2" /></Slot>
-    <Slot k="gallbladder"><ellipse cx="116" cy="158" rx="4.2" ry="6.4" fill={fill('gallbladder')} stroke={stroke('gallbladder')} strokeWidth="1.1" /></Slot>
-    <Slot k="pancreas"><path d="M88 162 q10 -5 22 2 q-3 7 -12 5 q-7 0 -10 -7 z" fill={fill('pancreas')} stroke={stroke('pancreas')} strokeWidth="1" /></Slot>
-    <Slot k="spleen"><ellipse cx="83" cy="156" rx="5" ry="8.5" fill={fill('spleen')} stroke={stroke('spleen')} strokeWidth="1" /></Slot>
-    <Slot k="kidney"><ellipse cx="85" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /><ellipse cx="113" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /></Slot>
-    <Slot k="urinary"><path d="M96 180 v12" fill="none" stroke={stroke('urinary')} strokeWidth="2.2" /><circle cx="96" cy="196" r="4.6" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1.1" /></Slot>
-    {/* 底部图注 */}
-    <g fontSize="8.5" fill="#8a8275">
-      <text x="12" y="330">正面示意 · 器官按解剖关系排布</text>
+
+    {/* 左右两列标签 */}
+    {BODY_WARN.map((row) => {
+      const y = 84 + (row.y - 92) * 1.16 + (row.y >= 260 ? 6 : 0)
+      const bump = hasIssue(row)
+      const tx = row.side === 'L' ? 118 : 346
+      const anchor = row.side === 'L' ? 'end' : 'start'
+      const iconX = row.side === 'L' ? 130 : 338
+      const starX = row.side === 'L' ? 30 : 456
+      const link = LINKS[row.key]
+      return <g key={row.key} className={`warn-row ${bump ? 'is-bump' : ''} ${isSel(row) ? 'is-sel' : ''}`} onClick={() => clickRow(row)}>
+        {link && <line x1={row.side === 'L' ? 138 : 330} y1={y - 3} x2={link[0] + 126} y2={link[1]} stroke="rgba(37,80,111,.25)" strokeWidth="0.8" />}
+        <text x={tx} y={y} textAnchor={anchor} fontSize="12" fill={bump ? '#c46a1f' : '#6d7d8a'} fontWeight={bump ? 600 : 400}>{row.label}</text>
+        {/* 圆形小图标 */}
+        <circle cx={iconX} cy={y - 4} r="7.5" fill={bump ? 'rgba(239,138,60,.18)' : 'rgba(37,80,111,.08)'} stroke={bump ? '#ef8a3c' : 'rgba(37,80,111,.35)'} strokeWidth="1.1" />
+        <circle cx={iconX} cy={y - 5} r="2" fill={bump ? '#c46a1f' : '#6d7d8a'} />
+        {/* 异常：橙色 ★ 圆标 */}
+        {bump && <g><circle cx={starX} cy={y - 4} r="7" fill="#ef8a3c" /><text x={starX} y={y - 0.5} textAnchor="middle" fontSize="9" fill="#fff">★</text></g>}
+        {bump && countOf(row) > 1 && <text x={tx} y={y + 12} textAnchor={anchor} fontSize="8" fill="#c46a1f">{countOf(row)} 项</text>}
+      </g>
+    })}
+    {/* 图注 */}
+    <g fontSize="10" fill="#8a8275">
+      <text x="12" y="336">健康警示灯 · 参考体检报告版式 · 橙色★表示本次有异常发现</text>
     </g>
   </svg>
-}
-
-// 每个槽位红点位置（与 BodyFigure 内器官位置对应）
-const DOT: Record<string, [number, number]> = {
-  brain: [96, 36], eye: [85, 54], ent: [78, 64], mouth: [96, 66], thyroid: [96, 84],
-  vessels: [68, 110], spine: [96, 104], lung: [85, 112], heart: [109, 132],
-  liver: [120, 149], stomach: [80, 152], gallbladder: [116, 158], pancreas: [100, 165],
-  spleen: [83, 152], kidney: [99, 172], urinary: [96, 196],
-  blood: [152, 76], metabolic: [152, 88], tumor: [152, 58], general: [151, 106],
 }
 
 function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void; onPick?: (code: string) => void }) {
@@ -263,7 +339,7 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
   const totalIssues = profile.organs.reduce((n, g) => n + g.issues.length, 0)
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
-      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告汇总 · 正面示意（非医学影像）</span></h2>
+      <h2 className="card-title">人体健康画像 · 健康警示灯 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告汇总</span></h2>
       <span className="spacer" />
       <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
     </div>
@@ -273,12 +349,11 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
       <div className="hp-body-figure">
         <BodyFigure profile={profile} active={active} selected={selected} onPick={pickSlot} />
         <div className="hp-legend">
-          <span><i className="lg-dot" style={{ background: '#e8a99c' }} />需关注</span>
-          <span><i className="lg-dot" style={{ background: '#f4cf96' }} />提示</span>
-          <span><i className="lg-dot" style={{ background: '#dfeae4' }} />暂无异常</span>
-          <span><i className="lg-dot ring" />红点 = 有发现</span>
+          <span><i className="lg-dot" style={{ background: '#ef8a3c' }} />橙色 ★ = 该部位有异常发现</span>
+          <span><i className="lg-dot" style={{ background: '#bfd6e8' }} />蓝色器官 = 本次未发现异常</span>
+          <span><i className="lg-dot ring" />可点击标签查看</span>
         </div>
-        <p className="hp-note">内容为示意：器官位置按解剖关系排布，颜色只表示“该部位在报告中有发现”，不是医学定位，也不做诊断。血液、代谢、肿瘤标志物、一般检查等“系统 / 风险”类发现不对应单一器官，放在右侧标签里。</p>
+        <p className="hp-note">版式参考体检报告「健康警示灯」页：橙色 ★ 表示该部位在报告中有明确发现，点标签或器官可看原文与该部位相关指标；不诊断、不作为医疗意见。</p>
       </div>
       {/* 右：摘要 + 选中部位问题 */}
       <div className="hp-body-side">
