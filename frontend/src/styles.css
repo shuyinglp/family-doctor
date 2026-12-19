@@ -727,7 +727,12 @@ label.full{flex-basis:100%}
 .home-grid .list-row .row-title{overflow-wrap:anywhere}
 
 /* v5.28 成员主页重排：左历程+摘要，右需关注+提醒，关键指标通栏 */
-.member-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:start}
+/* v5.30 两栏完全等高：grid 行高由内容较高一栏决定，另一栏的卡片 flex 拉伸填满到同一高度 */
+.member-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:stretch}
+.member-grid > .stack{align-self:stretch;height:100%}
+.member-grid > .stack > .card{margin-bottom:0}
+.member-grid > .stack > .card:last-child{flex:1;display:flex;flex-direction:column}
+.member-grid > .stack > .card .ul-reset{flex:1}
 .member-grid .card{margin-bottom:0}
 .member-metrics{margin-top:0}
 .member-attention{border-left:3px solid var(--negative)}
