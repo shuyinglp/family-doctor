@@ -580,3 +580,29 @@ label.full{flex-basis:100%}
 .hist-role{flex:none;font-size:11px;border-radius:6px;padding:1px 6px;height:fit-content;background:rgba(31,27,22,.06);color:var(--text-2)}
 .hist-msg.user .hist-role{background:rgba(47,107,90,.12);color:#2f6b5a}
 .hist-text{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ══ v4.8 类 ChatGPT 布局：左会话列表 + 右对话 ═══════════════════ */
+.doc-shell{display:flex;gap:0;height:calc(100vh - 170px);min-height:480px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.doc-side{width:230px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px 10px;background:rgba(31,27,22,.02)}
+.doc-new-chat{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 10px;font-size:13px;color:var(--text);cursor:pointer;margin-bottom:10px}
+.doc-new-chat:hover{border-color:var(--accent);color:var(--accent)}
+.doc-side-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.doc-hist{display:flex;align-items:center;border-radius:8px}
+.doc-hist:hover{background:rgba(31,27,22,.05)}
+.doc-hist.active{background:rgba(47,107,90,.10)}
+.doc-hist-main{flex:1;min-width:0;border:0;background:none;text-align:left;padding:6px 8px;cursor:pointer;display:flex;flex-direction:column;gap:1px}
+.doc-hist-date{font-size:10px;color:var(--text-3,#9a948a);font-family:var(--mono,"IBM Plex Mono",monospace)}
+.doc-hist-title{font-size:12.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-hist-del{border:0;background:none;color:var(--text-3,#9a948a);cursor:pointer;padding:4px;opacity:0;display:flex}
+.doc-hist:hover .doc-hist-del{opacity:1}
+.doc-hist-del:hover{color:#c0392b}
+.doc-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.doc-hero{margin:auto;text-align:center;padding:24px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;max-width:640px}
+.doc-hero-title{font-size:22px;font-weight:600;color:var(--text)}
+.doc-hero-sub{font-size:13px;color:var(--text-2);line-height:1.6}
+.doc-messages{flex:1;overflow:auto;padding:20px 18px;display:flex;flex-direction:column;gap:14px}
+.doc-messages .question{max-width:78%}
+.doc-messages .answer{max-width:88%;padding:14px 16px}
+.doc-composer{padding:0 18px 10px}
+.doc-composer .doc-input{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.doc-composer .doc-disclaimer{padding:6px 4px 0}

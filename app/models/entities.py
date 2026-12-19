@@ -388,6 +388,8 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     evidence_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     member_labels_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # v4.8：一次对话会话（类 ChatGPT 的会话列表）；空 = 旧数据按时间自动归组
+    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
 
 

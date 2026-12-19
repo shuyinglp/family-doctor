@@ -174,7 +174,8 @@ def _fallback_answer(question: str, context: dict) -> dict:
     return {"answer": "当前档案中没有找到与该问题相关的异常指标，也没有足够数据做趋势判断。", "evidence": []}
 
 
-def chat_answer(db: Session, question: str, member_ids: list[int], explicit: bool = False) -> ChatMessage:
+def chat_answer(db: Session, question: str, member_ids: list[int], explicit: bool = False,
+                session_id: int | None = None) -> ChatMessage:
     """回答家庭成员的提问。
 
     v4.7：默认让医生掌握「全家所有成员」的健康情况（不按成员过滤上下文），
@@ -221,6 +222,7 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         content=answer_text,
         evidence_json=json.dumps(context["evidence"], ensure_ascii=False),
         member_labels_json=json.dumps(context["name_map"], ensure_ascii=False),
+        session_id=session_id,
     )
     db.add(message)
     db.commit()

@@ -619,6 +619,7 @@ export default function App() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
+  const [chatSessionId, setChatSessionId] = useState<number>(0)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
@@ -715,8 +716,19 @@ export default function App() {
         setReportFieldCounts(counts)
       }
       if (target === 'ai') {
-        setChatMessages(await api<ChatMessage[]>('/chat/messages'))
-        setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+        const sessions = await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[])
+        setChatSessions(sessions)
+        if (!chatSessionId && sessions.length > 0) {
+          // 默认进入最近一次会话（类 ChatGPT 的“继续上次对话”），没有则空态新对话
+          const latest = sessions[0]
+          setChatSessionId(latest.session_id || 0)
+          setChatMessages((latest.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })))
+        } else if (chatSessionId) {
+          const cur = sessions.find((x) => (x.session_id || 0) === chatSessionId)
+          setChatMessages(cur ? (cur.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })) : [])
+        } else {
+          setChatMessages([])
+        }
       }
       if (target === 'visit' && selectedMember) {
         const [obs, reportList] = await Promise.all([
@@ -1081,8 +1093,13 @@ export default function App() {
     setChatBusy(true)
     setError('')
     try {
-      await api('/chat', jsonInit('POST', { question, member_ids: allIds }))
-      setChatMessages(await api<ChatMessage[]>('/chat/messages'))
+      const created = await api<ChatMessage>('/chat', jsonInit('POST', { question, member_ids: allIds, session_id: chatSessionId || null }))
+      if (created.session_id && created.session_id !== chatSessionId) {
+        setChatSessionId(created.session_id)
+        setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${created.session_id}`))
+      } else {
+        setChatMessages(await api<ChatMessage[]>('/chat/messages'))
+      }
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     } catch (err) { setError((err as Error).message); setChatInput(question) }
     finally { setChatBusy(false) }
@@ -1857,7 +1874,7 @@ export default function App() {
     </>
   }
 
-  // ── 7. AI 分析 · 家庭智能医生（对话窗口 + 历史聊天记录）──────────
+  // ── 7. AI 分析 · 家庭智能医生（类 ChatGPT：左侧会话列表 + 右侧对话）──
   function renderAI() {
     const QUICK_QUESTIONS = [
       '最近一次体检有什么异常？',
@@ -1866,52 +1883,67 @@ export default function App() {
       '复查该挂什么科？',
     ]
     const ask = (text: string) => { setChatInput(text); window.setTimeout(() => { const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.requestSubmit() }, 30) }
+    const openSession = async (sess: ChatSession) => {
+      if (sess.session_id) {
+        setChatSessionId(sess.session_id)
+        setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[]))
+      } else {
+        setChatSessionId(0)
+        setChatMessages((sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })))
+      }
+      setError('')
+    }
+    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('input')?.focus() }
     return <>
-      <div className="page-head">
-        <div><h1 className="page-title">家庭智能医生</h1><p className="page-sub">默认了解全家每个人的健康情况 · 随时问，有疑问我会追问 · 不诊断、不开药</p></div>
-        <span className="spacer" />
-        <button className="btn sm" onClick={() => setHistoryOpen(true)}><Icon name="clock" />历史记录{chatSessions.length > 0 ? `（${chatSessions.length}）` : ''}</button>
-      </div>
-      <div className="doc-chat">
-        <div className="doc-chat-body" id="chat-body">
-          {chatMessages.length === 0 && <div className="doc-empty">
-            <div className="doc-empty-title">你好，我是你的家庭智能医生</div>
-            <div className="doc-empty-sub">我已经了解全家的健康档案（{members.map((m) => m.name).join('、')}），可以问我体检报告、指标变化、生活方式或复查安排</div>
+      <div className="doc-shell">
+        {/* 左侧：会话列表 */}
+        <aside className="doc-side">
+          <button className="doc-new-chat" onClick={newChat}><Icon name="plus" />开启新对话</button>
+          <div className="doc-side-list">
+            {chatSessions.length === 0 && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
+            {chatSessions.map((sess) => {
+              const active = (sess.session_id || 0) === chatSessionId && chatMessages.length > 0
+              return <div key={`${sess.session_id}-${sess.started_at}`} className={`doc-hist ${active ? 'active' : ''}`}>
+                <button className="doc-hist-main" onClick={() => void openSession(sess)} title={sess.title}>
+                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}</span>
+                  <span className="doc-hist-title">{sess.title || '新对话'}</span>
+                </button>
+                {sess.session_id && <button className="doc-hist-del" title="删除这段对话" onClick={async (e) => {
+                  e.stopPropagation()
+                  if (!window.confirm('确定删除这段对话吗？')) return
+                  try {
+                    await api(`/chat/sessions/${sess.session_id}/delete`, { method: 'POST' })
+                    setChatSessions((list) => list.filter((x) => x.session_id !== sess.session_id))
+                    if (chatSessionId === sess.session_id) { setChatSessionId(0); setChatMessages([]) }
+                  } catch (err) { setError((err as Error).message) }
+                }}><Icon name="trash" /></button>}
+              </div>
+            })}
+          </div>
+        </aside>
+
+        {/* 右侧：对话 */}
+        <section className="doc-main">
+          {chatMessages.length === 0 && <div className="doc-hero">
+            <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
+            <div className="doc-hero-sub">我了解全家每个人的健康档案（{members.map((m) => m.name).join('、')}）——可以问我体检报告、指标变化、生活方式或复查安排</div>
             <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => ask(q)}>{q}</button>)}</div>
           </div>}
-          {chatMessages.map((msg) => msg.role === 'user'
-            ? <div key={msg.id} className="question">{msg.content}</div>
-            : <div key={msg.id} className="answer"><div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div></div>)}
-          {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
-        </div>
-        <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
-          <input className="field" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="输入你的问题，例如：我的血脂正常吗？" aria-label="提问" disabled={chatBusy} />
-          <button className="btn accent" type="submit" disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '思考中…' : '发送'}</button>
-        </form>
-        <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
+          {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
+            {chatMessages.map((msg) => msg.role === 'user'
+              ? <div key={msg.id} className="question">{msg.content}</div>
+              : <div key={msg.id} className="answer"><div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div></div>)}
+            {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
+          </div>}
+          <div className="doc-composer">
+            <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
+              <input className="field" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？" aria-label="提问" disabled={chatBusy} />
+              <button className="btn accent" type="submit" disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '思考中…' : '发送'}</button>
+            </form>
+            <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
+          </div>
+        </section>
       </div>
-
-      {historyOpen && <div className="drawer-backdrop" onClick={() => setHistoryOpen(false)}>
-        <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
-          <div className="drawer-head">
-            <div><strong>历史聊天记录</strong><div className="muted" style={{ fontSize: 12 }}>共 {chatSessions.length} 次对话 · 点击可回看</div></div>
-            <div className="drawer-actions">
-              {chatMessages.length > 0 && <button className="btn sm danger" onClick={async () => { if (!window.confirm('确定清空全部聊天记录吗？')) return; try { await api('/chat/messages', { method: 'DELETE' }); setChatMessages([]); setChatSessions([]); setHistoryOpen(false); setNotice('聊天记录已清空') } catch (e) { setError((e as Error).message) } }}>清空全部</button>}
-              <button className="btn sm" onClick={() => setHistoryOpen(false)}>关闭</button>
-            </div>
-          </div>
-          <div className="member-form">
-            {chatSessions.length === 0 && <p className="muted">还没有聊天记录</p>}
-            {chatSessions.map((sess) => <div key={sess.id} className="hist-item">
-              <div className="hist-head">
-                <span className="hist-title">{sess.title || '(无标题)'}</span>
-                <span className="muted hist-time">{sess.started_at.slice(0, 16).replace('T', ' ')} · {sess.count} 条</span>
-              </div>
-              {sess.messages.map((m) => <div key={m.id} className={`hist-msg ${m.role}`}><span className="hist-role">{m.role === 'user' ? '我' : '医生'}</span><span className="hist-text">{m.content}</span></div>)}
-            </div>)}
-          </div>
-        </div>
-      </div>}
     </>
   }
 

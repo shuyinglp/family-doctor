@@ -473,6 +473,8 @@ class ChatRequest(BaseModel):
     # v4.7：AI 医生默认掌握全家所有成员信息；这里只用于「用户明确点名某人/多选」,
     # 不再作为上下文过滤条件（留空 = 全家）。
     explicit: bool = False
+    # v4.8：所属会话；不传 = 新建一个会话
+    session_id: int | None = None
 
 
 class ChatMessageOut(ORMModel):
@@ -480,12 +482,14 @@ class ChatMessageOut(ORMModel):
     role: str
     content: str
     evidence_json: str
+    session_id: int | None = None
     created_at: datetime
 
 
 class ChatSessionOut(BaseModel):
-    """历史会话（由消息按时间切分）。"""
+    """历史会话。"""
     id: int
+    session_id: int | None = None
     title: str
     started_at: datetime
     updated_at: datetime

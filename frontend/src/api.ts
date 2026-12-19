@@ -172,11 +172,13 @@ export interface ChatMessage {
   role: string
   content: string
   evidence_json: string
+  session_id?: number | null
   created_at: string
 }
 
 export interface ChatSession {
   id: number
+  session_id: number | null
   title: string
   started_at: string
   updated_at: string
