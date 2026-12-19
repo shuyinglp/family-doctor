@@ -753,12 +753,13 @@ label.full{flex-basis:100%}
 /* v5.32 时间线重排：年度章节（左侧大年份 + 时间轴）→ 月份 → 普通卡片（时间段与时间点同款） */
 .tl-year{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 20px;padding:0 0 26px}
 .tl-year:last-child{padding-bottom:4px}
+.tl-year:last-child .tl-year-body{padding-bottom:18px}
 .tl-year-side{position:relative;display:flex;flex-direction:column;align-items:flex-end;padding-top:2px}
 .tl-year-num{font-family:var(--mono);font-size:30px;line-height:1;font-weight:700;color:var(--text);letter-spacing:-.02em}
 .tl-year-num small{display:block;font-family:inherit;font-size:11px;font-weight:400;color:var(--muted);margin-top:6px;letter-spacing:.05em}
 .tl-year-axis{position:absolute;right:-11px;top:6px;bottom:-26px;width:2px;border-radius:2px;
   background:linear-gradient(180deg, rgba(47,107,90,.55), rgba(47,107,90,.18))}
-.tl-year:last-child .tl-year-axis{display:none}
+.tl-year:last-child .tl-year-axis{bottom:18px}
 .tl-year-dot{position:absolute;right:-15px;top:8px;width:10px;height:10px;border-radius:50%;
   background:var(--card);border:2px solid var(--accent);z-index:1}
 .tl-year-body{min-width:0;display:flex;flex-direction:column;gap:18px}
