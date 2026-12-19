@@ -205,7 +205,7 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
   }
   const clickRow = (row: typeof BODY_WARN[number]) => {
     if (!hasIssue(row)) return
-    if (row.key === 'general' || row.key === 'lab2') { onPick('metabolic'); return }
+    if (row.key === 'general' || row.key === 'lab2') { onPick('general'); return }
     onPick(row.key)
   }
   // 连线：标签 → 器官（简化）
@@ -323,8 +323,6 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
   const hasData = profile.report_count > 0
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
-  const activeIssues = active ? (issuesBySlot[active] || []) : []
-  const activeLabel = active ? (SLOT_LABEL[active] || active) : ''
   // 选中部位的器官（用于显示系统名 + 该部位对应的器官 + 可回跳的指标）
   const activeOrgan = active ? (profile.organs || []).find((g) => slotForOrgan(g.organ).includes(active)) : undefined
   const activeItems = activeOrgan?.item_codes || []
@@ -335,6 +333,10 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
   // 系统 / 风险 小标签组
   const sysList = Object.entries(issuesBySlot).filter(([k]) => SYSTEM_SLOTS.includes(k))
     .map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
+  // 合并成 1 个「系统 / 风险」胶囊：显示总数，点击后列出各项（代谢、血液、肿瘤标志物、一般检查）
+  const sysAll = sysList.flatMap((s) => s.issues)
+  const activeIssues = active === 'general' ? sysAll : (active ? (issuesBySlot[active] || []) : [])
+  const activeLabel = active === 'general' ? '系统 / 风险' : (active ? (SLOT_LABEL[active] || active) : '')
   const abnormalCount = [...slotList, ...sysList].filter((s) => s.status !== 'normal').length
   const totalIssues = profile.organs.reduce((n, g) => n + g.issues.length, 0)
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
@@ -362,11 +364,11 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
           <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)} title={s.issues.map((it) => `${it.title}：${cleanDetail(it.detail) || ''}`).join('\n')}>
             {s.label}<b>{s.issues.length}</b>
           </button>)}</div>
-          {sysList.length > 0 && <div className="hp-sys-row">
+          {sysAll.length > 0 && <div className="hp-sys-row">
             <span className="hp-sys-label">系统 / 风险</span>
-            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)} title={s.issues.map((it) => `${it.title}：${cleanDetail(it.detail) || ''}`).join('\n')}>
-              {s.label}<b>{s.issues.length}</b>
-            </button>)}
+            <button className={`hp-pill sys ${selected === 'general' ? 'cur' : ''}`} onClick={() => pickSlot('general')} title={sysAll.map((it) => `${it.title}：${cleanDetail(it.detail) || ''}`).join('\n')}>
+              代谢 / 血液 / 一般检查<b>{sysAll.length}</b>
+            </button>
             <span className="hp-sys-note">非单一器官</span>
           </div>}
         </div>
