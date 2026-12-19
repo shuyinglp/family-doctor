@@ -32,6 +32,7 @@ export default function PointNodeCard({ node, embedded, onOpenReport, onEdit, on
       <div className="muted" style={{ fontSize: 12 }}>
         {node.summary}
         {isReport && <> · {node.report?.hospital || '医院未填'}</>}
+        {!isReport && node.location ? <> · {node.location}</> : null}
         {node.abnormal_count > 0 && <> · <span className="negative">{node.abnormal_count} 项异常</span></>}
       </div>
     </div>

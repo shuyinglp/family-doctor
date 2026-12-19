@@ -123,6 +123,32 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
             msg += f"；另有 {len(missing)} 条未录入（" + "；".join(f"{o.get('name')}：{o.get('reason')}" for o in missing[:2]) + "）"
         return {"type": typ, "ok": ok, "message": msg, "items": out, "missing": missing}
 
+    if typ == "set_location":
+        # v5.18：「这几次体检是在 XX 医院做的」→ 把该成员手动测量对应日期的生长节点写上 location
+        member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
+        location = str(raw.get("location") or "").strip()
+        if member is None or not location:
+            return {"type": typ, "ok": False, "message": "缺少成员或体检机构名称"}
+        dates_raw = raw.get("dates")
+        dates: list[date] = []
+        if isinstance(dates_raw, list):
+            for d in dates_raw:
+                parsed = _parse_date(str(d))
+                if parsed:
+                    dates.append(parsed)
+        from ..models import Observation, PointEvent
+        from .timeline import sync_growth_nodes
+        locs = {d: location for d in dates} if dates else {}
+        # 无日期则给该成员所有手动生长测量节点
+        sync_growth_nodes(db, member.id, locations=locs)
+        if not dates:
+            nodes = db.query(PointEvent).filter(PointEvent.member_id == member.id,
+                                                PointEvent.event_type == "growth", PointEvent.report_id.is_(None)).all()
+            for n in nodes:
+                n.location = location
+        db.commit()
+        return {"type": typ, "ok": True, "message": f"已把 {member.name} 的体检机构记为「{location}」"}
+
     if typ == "add_reminder":
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
         content = str(raw.get("content") or "").strip()

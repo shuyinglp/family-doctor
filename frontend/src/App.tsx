@@ -1833,7 +1833,7 @@ export default function App() {
                     {!isEpisode && <span className="tl-date num">{date || '待确认'}</span>}
                     <span className="tl-body">
                       <span className="row-title">{isEpisode ? <><span className="tag neg">住院</span> {n.title} <span className="episode-span">{(n.start_date || '').slice(5)} ～ {(n.end_date || '').slice(5)} · {n.span_days ?? '—'} 天</span></> : <>{n.title}{n.report?.hospital ? ` · ${n.report.hospital}` : ''}</>}{tlView === 'flat' && n.parent_episode_id != null && <span className="flat-badge">时间段内</span>}</span>
-                      <span className="row-sub">{isEpisode ? `${memberName(n.member_id)} · 段内 ${n.report_count} 份报告` : n.event_type === 'growth' ? <>生长测量 · {n.summary || '手动录入的测量数据'}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
+                      <span className="row-sub">{isEpisode ? `${memberName(n.member_id)} · 段内 ${n.report_count} 份报告` : n.event_type === 'growth' ? <>生长测量 · {n.summary || '手动录入的测量数据'}{n.location ? ` · ${n.location}` : ''}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
                       {isEpisode && <span className="episode-band" />}
                     </span>
                     {isEpisode ? <span className="tag accent">{n.report_count} 份报告自动归段</span> : n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}
@@ -1844,7 +1844,7 @@ export default function App() {
                       <div className="state-line" style={{ marginBottom: 8 }}><span className="dot pos" /><span className="muted">系统按日期相近自动归为一个病程段，无需手动拼接 · 段内报告均可调阅原件</span></div>
                       {n.reports.map((r) => <div className="episode-report" key={r.id}><span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span><span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span><a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a></div>)}
                     </div> : <>
-                      <p style={{ margin: 0, fontSize: 13 }}>{n.summary || n.title}{n.date_uncertain && ' · 日期待确认'}</p>
+                      <p style={{ margin: 0, fontSize: 13 }}>{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}{n.date_uncertain && ' · 日期待确认'}</p>
                       {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
                         <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
                         <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>

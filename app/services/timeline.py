@@ -69,7 +69,7 @@ _REPORT_TYPE_TO_EVENT_TYPE = (
 )
 
 # TimelineNodeOut 中逐字段拷贝的通用字段
-_COMMON_FIELDS = ("id", "node_kind", "member_id", "title", "summary", "source", "created_at")
+_COMMON_FIELDS = ("id", "node_kind", "member_id", "title", "summary", "location", "source", "created_at")
 _POINT_FIELDS = ("event_date", "date_precision", "event_type", "report_id", "parent_episode_id")
 _EPISODE_FIELDS = (
     "start_date", "end_date", "start_precision", "end_precision", "end_status", "episode_type",
@@ -213,10 +213,11 @@ _GROWTH_TITLE = "生长测量"
 _GROWTH_TYPE = "growth"
 
 
-def sync_growth_nodes(db: Session, member_id: int | None = None) -> None:
+def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict[date, str] | None = None) -> None:
     """把「手动录入的测量数据」（report_id 为空）同步为时间线上的「生长测量」节点（幂等）。
 
     - 每个（成员, 测量日期）一个节点；summary 如「身高 53 cm · 体重 4.1 kg · 头围 34 cm」；
+    - location：体检机构/地点（用户口述「在 XX 医院体检」时写入；按日期或全量）；
     - 已存在则更新摘要；数据被删/改后对应节点也同步移除；
     - 只处理 report_id IS NULL 的观测（报告导入的由 ensure_report_node 负责）。
     """
@@ -253,18 +254,23 @@ def sync_growth_nodes(db: Session, member_id: int | None = None) -> None:
             parts.append(f"头围 {vals['HEAD_CIRC']:g} cm")
         return " · ".join(parts)
 
+    loc_map = locations or {}
     for key, vals in grouped.items():
         node = by_key.get(key)
         summary = _summary(vals)
+        loc = loc_map.get(key[1], "")
         if node is None:
             node = PointEvent(
                 member_id=key[0], event_date=key[1], date_precision="day", event_type=_GROWTH_TYPE,
-                title=_GROWTH_TITLE, summary=summary, source="auto", report_id=None,
+                title=_GROWTH_TITLE, summary=summary, location=loc, source="auto", report_id=None,
             )
             validate_node(node)
             db.add(node)
-        elif node.summary != summary or node.title != _GROWTH_TITLE:
-            node.summary = summary
+        else:
+            if node.summary != summary or node.title != _GROWTH_TITLE:
+                node.summary = summary
+            if loc and node.location != loc:
+                node.location = loc
     # 数据已删的节点清理掉
     for key, node in by_key.items():
         if key not in grouped:

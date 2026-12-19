@@ -294,6 +294,8 @@ class TimelineNode(Base):
     node_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # v5.18：体检机构/地点（手动录入的测量没有 Report，地点单独存在节点上）
+    location: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     source: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

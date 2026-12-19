@@ -69,6 +69,8 @@ export interface TimelineNode {
   member_id: number
   title: string
   summary: string
+  /** v5.18：体检机构/地点（手动录入的测量节点用） */
+  location?: string
   source: 'auto' | 'manual'
   created_at: string
   // point 专有

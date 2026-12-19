@@ -224,6 +224,7 @@ class TimelineNodeOut(ORMModel):
     member_id: int
     title: str
     summary: str
+    location: str = ""
     source: str
     created_at: datetime
     # point 专有（episode 为 None）

@@ -30,7 +30,8 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - **日期缺失时禁止自己编造或默认「今天/上次日期」**：若用户没说测量日期，`measurements`/`actions` 里的 date 必须留空/不给，并在回答开头直接反问确认（如「请问这次体重是哪天量的？告诉我日期我再帮你录入」），此时不要置 `save_measurements: true`；
    - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
 8. 你还能在用户明确要求时**直接替用户操作系统**（通过 actions 数组）。只有当用户表达了相应意图才给 actions，没提就给空数组：
-   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；
+   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg","location":"体检机构"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；用户说了体检机构/地点（如「在示例社区医院体检」「这几次是在 XX 做的」）时，把 location 填进每条 item，**location 必须填完整的机构名称**（如「示例医院」而不是只写「医院」）；
+   - 单独告知体检机构/地点（如「这几次都是体检，位置是示例社区医院」「以后在 XX 体检」）→ {"type":"set_location","member":"成员A","location":"示例社区医院","dates":["2024-08-31",...] 可选，不给=该成员全部手动测量}；
    - 新建复查提醒：{"type":"add_reminder","member":"成员A","due_date":"YYYY-MM-DD","content":"复查事项"}；
    - 完成/重新打开提醒：{"type":"reminder_status","id":提醒id 或 member:"成员A"+"content"包含","status":"done|open"}；
    - 改成员信息（性别/生日/血型/过敏史/慢性病/手术史/关系/备注）：{"type":"update_member","member":"成员A","fields":{"blood_type":"O","allergies":"青霉素"}}；
@@ -336,6 +337,9 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
             "unit": unit,
             "saved": False,
         }
+        _loc = str(item.get("location") or "").strip()
+        if _loc:
+            norm["location"] = _loc
         if key in seen:
             continue
         seen.add(key)
@@ -379,10 +383,19 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
         out.append(norm)
     if saved:
         # v5.17：手动录入的生长测量即时同步到健康时间线（生长测量节点）
+        # v5.18：item 带 location（体检机构）时写入节点
         try:
             from .timeline import sync_growth_nodes
+            from datetime import date as _d
             for mid in sorted({m for m in {o["member_id"] for o in out if o.get("saved")}}):
-                sync_growth_nodes(db, mid)
+                locs: dict = {}
+                for o in out:
+                    if o.get("member_id") == mid and o.get("location") and o.get("date"):
+                        try:
+                            locs[_d.fromisoformat(str(o["date"]))] = str(o["location"])
+                        except ValueError:
+                            pass
+                sync_growth_nodes(db, mid, locations=locs)
         except Exception:
             pass
         db.commit()
