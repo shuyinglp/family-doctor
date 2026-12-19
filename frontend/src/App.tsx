@@ -1618,7 +1618,6 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 按事件类型与日期筛选</p></div>
         <span className="spacer" />
-        <select className="field" aria-label="成员" value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
         <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
       </div>
       <div className="tl-viewbar">
@@ -1858,7 +1857,6 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">报告与校对</h1><p className="page-sub">请核对识别结果，未确认的字段不会进入时间线</p></div>
         <span className="spacer" />
-        <select className="field" value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))} aria-label="成员">{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
         <div className="segmented"><button className={page === 'reports' ? 'active' : ''} onClick={() => setPage('reports')}>列表</button><button className={page === 'proof' ? 'active' : ''} onClick={() => proofReport ? setPage('proof') : setNotice('请从列表选择一份报告')}>校对</button></div>
       </div>
       {page === 'reports' ? <div className="card"><table className="table"><thead><tr><th>报告</th><th>类型</th><th>日期</th><th>指标数</th><th>状态</th><th className="r">操作</th></tr></thead><tbody>
@@ -2233,7 +2231,6 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">就诊准备</h1><p className="page-sub">{visitPlan ? `${visitPlan.member_name} · ${visitPlan.department || '科室未填'} · ${visitPlan.visit_date}` : '选择成员后自动生成清单'}</p></div>
         <span className="spacer" />
-        <select className="field" value={selectedMember} onChange={(e) => setSelectedMember(Number(e.target.value))} aria-label="成员">{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
         <button className="btn" onClick={() => { setPrintSheet((v) => !v) }}><Icon name="download" />一页 A4 打印稿</button>
         <button className="btn accent" onClick={() => void refreshDigestFromChat()} disabled={busy === 'digest'}><Icon name="message" />{busy === 'digest' ? '整理中…' : '从对话生成摘要'}</button>
       </div>
@@ -2446,7 +2443,8 @@ export default function App() {
     <div className="main">
       <header className="topbar">
         <span className="family-name">{familyName}</span>
-        <div className="member-switch">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={m.name} onClick={() => { setSelectedMember(m.id); setPage('member') }}>{avatarChar(m.name)}</button>)}</div>
+        {/* v5.4：顶栏头像组 = 全局「当前查看成员」切换，只切人、不跳页；有成员维度的页面原地刷新 */}
+        <div className="member-switch" role="group" aria-label="切换当前成员">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}</div>
         <span className="spacer" />
       </header>
       <main className="page active">
