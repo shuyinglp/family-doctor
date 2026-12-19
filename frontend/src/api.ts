@@ -325,6 +325,8 @@ export interface OrganIssue {
 
 export interface OrganGroup {
   organ: string
+  system?: string
+  item_codes?: string[]
   issues: OrganIssue[]
   count: number
 }

@@ -153,72 +153,96 @@ const SLOT_STATUS = (issues: OrganIssue[] | undefined) => {
 function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; active: string; onPick: (key: string) => void }) {
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
-  const fill = (key: string) => SLOT_STATUS(issuesBySlot[key]) === 'danger' ? '#e8b4aa' : SLOT_STATUS(issuesBySlot[key]) === 'warn' ? '#f2cf9a' : '#d8e5df'
-  const stroke = (key: string) => SLOT_STATUS(issuesBySlot[key]) === 'normal' ? '#8fb3a6' : '#b05348'
+  const st = (key: string) => SLOT_STATUS(issuesBySlot[key])
+  const fill = (key: string) => st(key) === 'danger' ? '#e8a99c' : st(key) === 'warn' ? '#f4cf96' : '#dfeae4'
+  const stroke = (key: string) => st(key) === 'normal' ? '#9dbba9' : '#b05348'
   const has = (key: string) => !!issuesBySlot[key] && issuesBySlot[key].length > 0
   const on = (key: string) => active === key
-  const Slot = ({ k, cx, cy, children }: { k: string; cx: number; cy: number; children: ReactNode }) => (
+  const Slot = ({ k, children }: { k: string; children: ReactNode }) => (
     <g className={`body-slot ${has(k) ? 'is-clickable' : ''} ${on(k) ? 'is-active' : ''}`} onClick={() => has(k) && onPick(k)}>
       {children}
-      {has(k) && <circle cx={cx} cy={cy} r="4.5" fill="#c0392b" stroke="#fff" strokeWidth="1.5" pointerEvents="none" />}
+      {has(k) && <circle cx={DOT[k][0]} cy={DOT[k][1]} r="4.2" fill="#c0392b" stroke="#fff" strokeWidth="1.4" pointerEvents="none" />}
     </g>
   )
-  return <svg className="body-svg" viewBox="0 0 240 340" role="img" aria-label="人体健康画像示意图">
+  return <svg className="body-svg" viewBox="0 0 240 340" role="img" aria-label="人体健康画像示意图（正面）">
     <defs>
-      <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f3efe8" /></linearGradient>
+      <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f2eee6" /></linearGradient>
     </defs>
     <rect x="0" y="0" width="240" height="340" rx="14" fill="url(#bodyBg)" />
-    {/* 躯干/四肢轮廓（圆角块更易读） */}
-    <g fill="#fdfbf7" stroke="#b9c9c2" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-      <rect x="110" y="10" width="70" height="82" rx="34" opacity="0" />
-      <ellipse cx="120" cy="52" rx="25" ry="29" fill="#fdfbf7" />
-      <rect x="107" y="78" width="26" height="14" rx="6" />
-      <path d="M96 92 Q120 84 144 92 L152 150 Q152 168 140 176 L100 176 Q88 168 88 150 Z" fill="#fdfbf7" />
-      {/* 手臂 */}
-      <path d="M92 100 Q64 116 58 156 Q54 188 50 214" strokeWidth="13" fill="none" />
-      <path d="M148 100 Q176 116 182 156 Q186 188 190 214" strokeWidth="13" fill="none" />
-      {/* 腿 */}
-      <path d="M106 196 Q100 252 98 300 Q97 314 95 322" strokeWidth="15" fill="none" />
-      <path d="M134 196 Q140 252 142 300 Q143 314 145 322" strokeWidth="15" fill="none" />
+    {/* 背景分区：内容=解剖器官，附注=系统/风险类 */}
+    <rect x="132" y="24" width="92" height="86" rx="12" fill="none" stroke="rgba(192,57,43,.28)" strokeDasharray="3 3" />
+    <text x="222" y="38" textAnchor="end" fontSize="8.5" fill="#b05348">系统 / 风险</text>
+    {/* 身体轮廓 */}
+    <g fill="#fffdfa" stroke="#c3d1ca" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+      {/* 头部：颅顶椭圆 + 下颌轮廓 + 耳 */}
+      <path d="M72 46 q0 -22 24 -22 q24 0 24 22 q0 16 -8 22 q-8 8 -16 8 q-8 0 -16 -8 q-8 -6 -8 -22 z" />
+      <ellipse cx="72.5" cy="54" rx="4" ry="7" fill="#f6eee8" />
+      <ellipse cx="119.5" cy="54" rx="4" ry="7" fill="#f6eee8" />
+      <rect x="84" y="78" width="24" height="12" rx="5" />
+      <path d="M78 90 Q96 84 114 90 L120 142 Q120 160 110 170 L84 170 Q72 160 72 142 Z" />
+      <path d="M74 98 Q54 112 48 150 Q45 180 42 208" strokeWidth="12" fill="none" />
+      <path d="M118 98 Q138 112 144 150 Q147 180 150 208" strokeWidth="12" fill="none" />
+      <path d="M84 190 Q78 246 76 296 Q75 310 73 318" strokeWidth="13" fill="none" />
+      <path d="M108 190 Q114 246 116 296 Q117 310 119 318" strokeWidth="13" fill="none" />
     </g>
-    {/* 器官槽位（圆角、颜色区分状态） */}
-    <Slot k="brain" cx={120} cy={42}><rect x="104" y="30" width="32" height="22" rx="9" fill={fill('brain')} stroke={stroke('brain')} strokeWidth="1.2" /></Slot>
-    <Slot k="eye" cx={108} cy={60}><circle cx="108" cy="59" r="4.2" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.2" /><circle cx="132" cy="59" r="4.2" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.2" /></Slot>
-    <Slot k="ent" cx={120} cy={67}><path d="M114 64 q-6 4 -1 9" fill="none" stroke={stroke('ent')} strokeWidth="2.4" /><path d="M126 64 q6 4 1 9" fill="none" stroke={stroke('ent')} strokeWidth="2.4" /></Slot>
-    <Slot k="mouth" cx={120} cy={73}><path d="M114 73 h12" fill="none" stroke={stroke('mouth')} strokeWidth="2.6" strokeLinecap="round" /></Slot>
-    <Slot k="thyroid" cx={120} cy={94}><path d="M112 94 q8 -7 16 0 q-8 9 -16 0 z" fill={fill('thyroid')} stroke={stroke('thyroid')} strokeWidth="1.2" /></Slot>
-    <Slot k="lung" cx={108} cy={126}><rect x="98" y="112" width="18" height="30" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /><rect x="124" y="112" width="18" height="30" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /></Slot>
-    <Slot k="heart" cx={132} cy={140}><path d="M131 132 q9 -7 14 0 q4 7 -7 16 q-3 3 -7 0 q-11 -9 -7 -16 q5 -7 7 0 z" fill={fill('heart')} stroke={stroke('heart')} strokeWidth="1.2" /></Slot>
-    <Slot k="liver" cx={140} cy={156}><path d="M128 148 q24 -5 26 10 q0 12 -20 12 q-10 -2 -10 -10 z" fill={fill('liver')} stroke={stroke('liver')} strokeWidth="1.2" /></Slot>
-    <Slot k="stomach" cx={104} cy={160}><path d="M96 148 q-14 8 -8 20 q6 9 14 4 q4 -6 0 -13 z" fill={fill('stomach')} stroke={stroke('stomach')} strokeWidth="1.2" /></Slot>
-    <Slot k="gallbladder" cx={152} cy={166}><ellipse cx="152" cy="166" rx="4.5" ry="7" fill={fill('gallbladder')} stroke={stroke('gallbladder')} strokeWidth="1" /></Slot>
-    <Slot k="pancreas" cx={118} cy={172}><path d="M108 172 q12 -6 26 2 q-4 8 -14 6 q-8 0 -12 -8 z" fill={fill('pancreas')} stroke={stroke('pancreas')} strokeWidth="1" /></Slot>
-    <Slot k="spleen" cx={100} cy={172}><ellipse cx="100" cy="172" rx="6" ry="9" fill={fill('spleen')} stroke={stroke('spleen')} strokeWidth="1" /></Slot>
-    <Slot k="kidney" cx={106} cy={188}><ellipse cx="104" cy="188" rx="6" ry="9" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1" /><ellipse cx="137" cy="188" rx="6" ry="9" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1" /></Slot>
-    <Slot k="urinary" cx={120} cy={198}><path d="M120 180 v18" stroke={stroke('urinary')} strokeWidth="2.4" /><circle cx="120" cy="203" r="5" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1" /></Slot>
-    <Slot k="spine" cx={120} cy={98}><path d="M120 82 v44 M120 92 h-6 M120 102 h6 M120 112 h-6 M120 122 h6" stroke={stroke('spine')} strokeWidth="2.4" strokeLinecap="round" fill="none" /></Slot>
-    <Slot k="vessels" cx={188} cy={150}><path d="M188 126 q6 12 2 24 q-4 10 2 20" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" /></Slot>
-    <Slot k="metabolic" cx={204} cy={214}><circle cx="204" cy="214" r="9" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M199 214 H209 M204 209 V219" stroke={stroke('metabolic')} strokeWidth="1.6" /></Slot>
-    <Slot k="blood" cx={206} cy={94}><path d="M206 86 q7 10 0 16 q-7 -6 0 -16 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1" /></Slot>
-    <Slot k="general" cx={32} cy={296}><circle cx="32" cy="296" r="9" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.2" /></Slot>
-    <Slot k="tumor" cx={206} cy={296}><circle cx="206" cy="296" r="9" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /></Slot>
+    {/* 头颈区 */}
+    <Slot k="brain"><path d="M82 42 q7 -13 14 -13 q7 0 14 13 q3 9 -3 15 q-5 6 -11 6 q-6 0 -11 -6 q-6 -6 -3 -15 z" fill={fill('brain')} stroke={stroke('brain')} strokeWidth="1.1" opacity="0.9" /></Slot>
+    <Slot k="eye"><ellipse cx="85" cy="54" rx="5.4" ry="4.4" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.1" /><ellipse cx="107" cy="54" rx="5.4" ry="4.4" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.1" /><circle cx="85" cy="54" r="1.7" fill="#5d4f44" /><circle cx="107" cy="54" r="1.7" fill="#5d4f44" /></Slot>
+    <Slot k="ent"><path d="M78 60 q-5 4 -1 8" fill="none" stroke={stroke('ent')} strokeWidth="2.2" /><path d="M114 60 q5 4 1 8" fill="none" stroke={stroke('ent')} strokeWidth="2.2" /></Slot>
+    <Slot k="mouth"><path d="M88 66 q8 4 16 0" fill="none" stroke={stroke('mouth')} strokeWidth="2.4" strokeLinecap="round" /></Slot>
+    <Slot k="thyroid"><path d="M88 84 q8 -6 16 0 q-8 8 -16 0 z" fill={fill('thyroid')} stroke={stroke('thyroid')} strokeWidth="1.2" /></Slot>
+    <Slot k="vessels"><path d="M72 88 Q66 100 68 116 Q70 130 64 146" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" strokeLinecap="round" /><path d="M120 88 Q126 100 124 116" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" strokeLinecap="round" /></Slot>
+    <Slot k="spine"><path d="M96 86 v56 M96 96 h-4 M96 106 h4 M96 116 h-4 M96 126 h4 M96 136 h-4" fill="none" stroke={stroke('spine')} strokeWidth="2.2" strokeLinecap="round" /></Slot>
+    {/* 胸腔 */}
+    <Slot k="lung"><rect x="76" y="102" width="17" height="32" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /><rect x="99" y="102" width="17" height="32" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /></Slot>
+    <Slot k="heart"><path d="M103 126 q8 -6 13 0 q4 6 -6 14 q-3 3 -6 0 q-10 -8 -6 -14 q5 -6 5 0 z" fill={fill('heart')} stroke={stroke('heart')} strokeWidth="1.2" /></Slot>
+    {/* 腹腔 */}
+    <Slot k="liver"><path d="M100 140 q22 -5 26 8 q0 11 -18 11 q-9 -2 -9 -9 z" fill={fill('liver')} stroke={stroke('liver')} strokeWidth="1.2" /></Slot>
+    <Slot k="stomach"><path d="M78 140 q-12 7 -7 18 q5 9 14 4 q4 -6 0 -12 z" fill={fill('stomach')} stroke={stroke('stomach')} strokeWidth="1.2" /></Slot>
+    <Slot k="gallbladder"><ellipse cx="116" cy="158" rx="4.2" ry="6.4" fill={fill('gallbladder')} stroke={stroke('gallbladder')} strokeWidth="1.1" /></Slot>
+    <Slot k="pancreas"><path d="M88 162 q10 -5 22 2 q-3 7 -12 5 q-7 0 -10 -7 z" fill={fill('pancreas')} stroke={stroke('pancreas')} strokeWidth="1" /></Slot>
+    <Slot k="spleen"><ellipse cx="83" cy="156" rx="5" ry="8.5" fill={fill('spleen')} stroke={stroke('spleen')} strokeWidth="1" /></Slot>
+    <Slot k="kidney"><ellipse cx="85" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /><ellipse cx="113" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /></Slot>
+    <Slot k="urinary"><path d="M96 180 v12" fill="none" stroke={stroke('urinary')} strokeWidth="2.2" /><circle cx="96" cy="196" r="4.6" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1.1" /></Slot>
+    {/* 系统 / 风险类（附注，非单一器官） */}
+    <Slot k="blood"><path d="M190 70 q7 10 0 16 q-7 -6 0 -16 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1.1" /></Slot>
+    <Slot k="metabolic"><circle cx="190" cy="98" r="8" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M186 98 h8 M190 94 v8" stroke={stroke('metabolic')} strokeWidth="1.5" /></Slot>
+    <Slot k="tumor"><circle cx="190" cy="42" r="8" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /></Slot>
+    <Slot k="general"><rect x="140" y="112" width="14" height="14" rx="4" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.1" /></Slot>
+    {/* 底部图注 */}
+    <g fontSize="8.5" fill="#8a8275">
+      <text x="12" y="330">正面示意 · 器官按解剖关系排布</text>
+    </g>
   </svg>
 }
 
-function BodyProfileCard({ profile, onView }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void }) {
+// 每个槽位红点位置（与 BodyFigure 内器官位置对应）
+const DOT: Record<string, [number, number]> = {
+  brain: [96, 36], eye: [85, 54], ent: [78, 64], mouth: [96, 66], thyroid: [96, 84],
+  vessels: [68, 110], spine: [96, 104], lung: [85, 112], heart: [109, 132],
+  liver: [120, 149], stomach: [80, 152], gallbladder: [116, 158], pancreas: [100, 165],
+  spleen: [83, 152], kidney: [99, 172], urinary: [96, 196],
+  blood: [190, 78], metabolic: [190, 98], tumor: [190, 42], general: [147, 119],
+}
+
+function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void; onPick?: (code: string) => void }) {
   const [active, setActive] = useState('')
   const hasData = profile.report_count > 0
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
   const activeIssues = active ? (issuesBySlot[active] || []) : []
   const activeLabel = active ? (SLOT_LABEL[active] || active) : ''
-  // 器官问题统计（按 slot 去重）
+  // 选中部位的器官（用于显示系统名 + 该部位对应的器官 + 可回跳的指标）
+  const activeOrgan = active ? (profile.organs || []).find((g) => slotForOrgan(g.organ).includes(active)) : undefined
+  const activeItems = activeOrgan?.item_codes || []
+  // 所有部位（按 有发现 → 无发现 排序）
   const slotList = Object.entries(issuesBySlot).map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
     .sort((a, b) => (a.status === 'normal' ? 1 : 0) - (b.status === 'normal' ? 1 : 0))
   const abnormalCount = slotList.filter((s) => s.status !== 'normal').length
+  const totalIssues = profile.organs.reduce((n, g) => n + g.issues.length, 0)
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
-      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告的「主检建议 / 影像结论 / 科室小结」汇总</span></h2>
+      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告汇总 · 正面示意（非医学影像）</span></h2>
       <span className="spacer" />
       <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
     </div>
@@ -228,31 +252,39 @@ function BodyProfileCard({ profile, onView }: { profile: HealthProfile; onView: 
       <div className="hp-body-figure">
         <BodyFigure profile={profile} active={active} onPick={(k) => setActive(k === active ? '' : k)} />
         <div className="hp-legend">
-          <span><i className="lg-dot" style={{ background: '#e8b4aa' }} />需关注</span>
-          <span><i className="lg-dot" style={{ background: '#f2cf9a' }} />提示</span>
-          <span><i className="lg-dot" style={{ background: '#d8e5df' }} />暂无异常</span>
-          <span><i className="lg-dot ring" />点击圆点看问题</span>
+          <span><i className="lg-dot" style={{ background: '#e8a99c' }} />需关注</span>
+          <span><i className="lg-dot" style={{ background: '#f4cf96' }} />提示</span>
+          <span><i className="lg-dot" style={{ background: '#dfeae4' }} />暂无异常</span>
+          <span><i className="lg-dot ring" />红点 = 有发现</span>
         </div>
-        <p className="hp-note">示意图只表示“报告问题与哪一部位相关”，不是医学定位，也不做诊断。</p>
+        <p className="hp-note">内容为示意：器官位置按解剖关系排布，颜色只表示“该部位在报告中有发现”，不是医学定位，也不做诊断。右框为系统/风险类（血液、代谢、肿瘤标志物、一般检查），不对应单一器官。</p>
       </div>
       {/* 右：摘要 + 选中部位问题 */}
       <div className="hp-body-side">
         <div className="hp-body-summary">
-          <div><b className="hp-num">{abnormalCount}</b> 个部位有需要关注的发现 <span className="muted">· 共 {profile.organs.reduce((n, g) => n + g.issues.length, 0)} 条</span></div>
+          <div><b className="hp-num">{abnormalCount}</b> 个部位有需要关注的发现 <span className="muted">· 共 {totalIssues} 条</span></div>
           <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
             {s.label}<b>{s.issues.length}</b>
           </button>)}</div>
         </div>
         {active && <div className="hp-body-issues">
-          <div className="hp-body-issues-head"><b>{activeLabel}</b> <span className="muted">{activeIssues.length} 条发现</span></div>
+          <div className="hp-body-issues-head">
+            <b>{activeLabel}</b>
+            {activeOrgan && <span className="hp-sys-tag">{activeOrgan.system}</span>}
+            <span className="muted"> · {activeIssues.length} 条发现</span>
+          </div>
           {activeIssues.map((issue, i) => <button key={i} className="hp-issue-row" onClick={() => onView(issue.report_id, issue.source_page)} title={issue.detail}>
             <span className={`tag ${issue.severity === 'important' ? 'neg' : 'warn'}`}>{issue.severity === 'important' ? '需关注' : '提示'}</span>
             <span className="hp-issue-title">{issue.title}</span>
             <span className="hp-issue-date">{issue.date}</span>
             <span className="hp-issue-arrow">原件 →</span>
           </button>)}
+          {activeItems.length > 0 && <div className="hp-items-row">
+            <span className="muted" style={{ fontSize: 11.5 }}>该部位相关指标</span>
+            {activeItems.map((c) => <button key={c} className="hp-item-chip" onClick={() => onPick?.(c)} title="查看该指标变化">{c}</button>)}
+          </div>}
         </div>}
-        {!active && <div className="hp-body-hint"><Icon name="body" /><span>点击人体图上的圆点，或在右侧选择部位，查看该部位的体检发现，并可定位到报告原件对应页。</span></div>}
+        {!active && <div className="hp-body-hint"><Icon name="body" /><span>点击人体图上的圆点，或在右侧选择部位，查看该部位的体检发现，并可定位到报告原件对应页；再点「相关指标」可看对应指标的历次变化。</span></div>}
         {profile.diff && (profile.diff.new.length > 0 || profile.diff.persisted.length > 0 || profile.diff.resolved.length > 0) && <div className="hp-diff" style={{ marginTop: 12 }}>
           <div className="hp-diff-col"><span className="tag neg">新出现 {profile.diff.new.length}</span>{profile.diff.new.slice(0, 4).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
           <div className="hp-diff-col"><span className="tag warn">持续存在 {profile.diff.persisted.length}</span>{profile.diff.persisted.slice(0, 4).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
@@ -1408,12 +1440,12 @@ export default function App() {
         <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
         <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
       </>}
-      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
+      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
     </>
   }
 
   function renderTrend() {
-    const ITEM_LABEL: Record<string, string> = { GLU: '空腹血糖', LDL_C: '低密度脂蛋白胆固醇', TC: '总胆固醇', HGB: '血红蛋白', CREA: '肌酐', UA: '血清尿酸', TG: '甘油三酯' }
+    const ITEM_LABEL: Record<string, string> = { GLU: '空腹血糖', LDL_C: '低密度脂蛋白胆固醇', TC: '总胆固醇', HGB: '血红蛋白', CREA: '肌酐', UA: '血清尿酸', TG: '甘油三酯', ALT: '谷丙转氨酶', AST: '谷草转氨酶', GGT: 'γ-谷氨酰转肽酶', ALP: '碱性磷酸酶', TBA: '总胆汁酸', LDH: '乳酸脱氢酶', UREA: '血清尿素', CYSC: '胱抑素C', TSH: '促甲状腺激素', FT3: '游离三碘甲状腺原氨酸', FT4: '游离甲状腺素', HDL_C: '高密度脂蛋白', HBA1C: '糖化血红蛋白', LPA: '脂蛋白(a)', WBC: '白细胞计数', RBC: '红细胞计数', HCT: '红细胞比容', MCV: '红细胞平均体积', PLT: '血小板计数', ESR: '红细胞沉降率', CEA: '癌胚抗原', AFP: '甲胎蛋白', SG: '尿比重', PH: '尿酸碱度', BMI: '体重指数', WEIGHT: '体重', HEIGHT: '身高', SBP: '收缩压', DBP: '舒张压', PULSE: '脉搏' }
     const TREND_ITEMS = [['GLU', '空腹血糖'], ['LDL_C', '低密度脂蛋白胆固醇'], ['TC', '总胆固醇'], ['HGB', '血红蛋白'], ['CREA', '肌酐'], ['UA', '血清尿酸']]
     const memberObs = observations.filter((o) => o.member_id === selectedMember && !o.superseded_by_id)
     const itemObs = memberObs.filter((o) => o.item_code === trendItem)

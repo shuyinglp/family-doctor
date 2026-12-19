@@ -28,6 +28,31 @@ _KIND_LABEL = {
 }
 
 
+# 器官 → 解剖系统（教学/报告常用系统分类）；非单一器官的归「系统/风险」
+ORGAN_SYSTEM: dict[str, str] = {
+    "眼": "感觉器（眼）", "耳鼻喉": "感觉器（耳鼻喉）", "口腔": "消化系统",
+    "甲状腺": "内分泌系统", "胸腔/肺": "呼吸系统", "心脏": "心血管系统",
+    "肝": "消化系统", "胆": "消化系统", "胰": "消化系统", "脾": "免疫/淋巴",
+    "肾": "泌尿系统", "胃肠": "消化系统", "脊柱/颈椎": "运动系统",
+    "泌尿/前列腺": "泌尿生殖系统", "头颈/血管": "心血管系统",
+    "内分泌/代谢": "内分泌/代谢", "血液": "血液系统", "肿瘤标志物": "肿瘤标志物",
+    "一般检查": "一般检查", "其他": "其他",
+}
+# 器官 → 关联的关键指标（可回跳到「关键指标变化」查看）
+ORGAN_ITEM_CODES: dict[str, list[str]] = {
+    "肝": ["ALT", "AST", "GGT", "ALP", "TBA", "LDH"],
+    "肾": ["CREA", "UREA", "UA", "CYSC"],
+    "甲状腺": ["TSH", "FT3", "FT4"],
+    "心脏": ["PULSE", "SBP", "DBP"],
+    "头颈/血管": ["SBP", "DBP", "TC", "LDL_C", "TG", "HDL_C", "LPA"],
+    "内分泌/代谢": ["BMI", "WEIGHT", "GLU", "HBA1C", "TC", "LDL_C", "TG", "HDL_C", "UA"],
+    "血液": ["WBC", "HGB", "RBC", "HCT", "MCV", "PLT", "ESR"],
+    "肿瘤标志物": ["CEA", "AFP"],
+    "泌尿/前列腺": ["SG", "PH"],
+    "眼": ["GLU", "HBA1C"],
+}
+
+
 def _age_text(birth: date | None) -> str:
     if not birth:
         return ""
@@ -87,7 +112,9 @@ def build_health_profile(db: Session, member_id: int) -> dict[str, Any]:
         })
 
     organs = [
-        {"organ": organ, "issues": issues, "count": len(issues)}
+        {"organ": organ, "system": ORGAN_SYSTEM.get(organ, "其他"),
+         "item_codes": ORGAN_ITEM_CODES.get(organ, []),
+         "issues": issues, "count": len(issues)}
         for organ, issues in sorted(organ_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     ]
 
