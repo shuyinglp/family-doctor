@@ -1090,8 +1090,14 @@ export default function App() {
     if (!chatInput.trim()) { setError('请输入问题'); return }
     const question = chatInput
     setChatInput('')
+    const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
+    if (taEl) taEl.style.height = '38px'
     setChatBusy(true)
     setError('')
+    // 乐观更新：不等后端返回，先把用户消息显示出来（此前要等 10~20 秒模型返回才出现，像没发出去）
+    const tempId = -Date.now()
+    setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
+    window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
     try {
       const created = await api<ChatMessage>('/chat', jsonInit('POST', { question, member_ids: allIds, session_id: chatSessionId || null }))
       if (created.session_id && created.session_id !== chatSessionId) {
@@ -1101,7 +1107,12 @@ export default function App() {
         setChatMessages(await api<ChatMessage[]>('/chat/messages'))
       }
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-    } catch (err) { setError((err as Error).message); setChatInput(question) }
+      window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
+    } catch (err) {
+      // 失败：撤掉乐观消息，把原文放回输入框
+      setChatMessages((prev) => prev.filter((m) => m.id !== tempId))
+      setError((err as Error).message); setChatInput(question)
+    }
     finally { setChatBusy(false) }
   }
 
@@ -1893,7 +1904,7 @@ export default function App() {
       }
       setError('')
     }
-    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('input')?.focus() }
+    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
     return <>
       <div className="doc-shell">
         {/* 左侧：会话列表 */}
@@ -1937,7 +1948,9 @@ export default function App() {
           </div>}
           <div className="doc-composer">
             <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
-              <input className="field" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？" aria-label="提问" disabled={chatBusy} />
+              <textarea className="field doc-textarea" rows={1} value={chatInput} onChange={(e) => { setChatInput(e.target.value); (e.target as HTMLTextAreaElement).style.height = 'auto'; (e.target as HTMLTextAreaElement).style.height = Math.min(160, Math.max(38, (e.target as HTMLTextAreaElement).scrollHeight)) + 'px' }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy && chatInput.trim()) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
+                placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行）" aria-label="提问" disabled={chatBusy} />
               <button className="btn accent" type="submit" disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '思考中…' : '发送'}</button>
             </form>
             <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
