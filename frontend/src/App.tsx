@@ -2433,7 +2433,7 @@ export default function App() {
 
   return <div className="app">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">家庭健康档案</div><div className="brand-sub">本机私有部署</div></div></div>
+      <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">智能家庭健康管理 Agent</div><div className="brand-sub">本机私有部署</div></div></div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
         <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>

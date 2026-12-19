@@ -49,10 +49,11 @@ a:hover{text-decoration:underline}
   width:256px;flex:none;background:var(--sidebar);border-right:1px solid var(--line);
   padding:24px 16px;display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh;
 }
-.brand{display:flex;align-items:center;gap:10px;padding:0 8px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px;min-width:0}
+.brand>div{min-width:0}
 .brand-mark{width:24px;height:24px;border:1.5px solid var(--accent);border-radius:4px;display:grid;place-items:center;color:var(--accent)}
 .brand-mark .icon{width:16px;height:16px}
-.brand-name{font-size:16px;font-weight:700;line-height:1.2}
+.brand-name{font-size:14px;font-weight:700;line-height:1.25;letter-spacing:0}
 .brand-sub{font-size:12px;color:var(--muted);line-height:1.2}
 .nav-section-label{font-size:12px;color:var(--muted);padding:0 8px;margin-bottom:8px}
 .nav-group{display:flex;flex-direction:column;gap:2px}
