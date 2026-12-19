@@ -23,6 +23,7 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    若用户要求“整理成就诊摘要 / 给医生的摘要”，请输出一份可直接给医生看的简明摘要：基本信息、主要异常及变化、既往病史/用药/过敏史、想问医生的问题。
 5. 边界：不做诊断、不确诊、不开处方、不建议具体药名和剂量；涉及急症或持续不适，明确提示尽快就医。
 6. 回答用中文、口语化、分点清晰；不要输出身份信息。引用数据时写出对应日期（如 2026-11-14）与指标名，便于系统生成来源引用。
+7. 回答尽量精炼：常规问题控制在 250 字以内，分点不超过 4 条；确有必要详述（如整理就诊摘要、多成员对比）才展开，但不超过 600 字。不要复述题目、不要客套、不要重复同一个意思。
 输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false}"""
 
 
@@ -61,6 +62,21 @@ def build_context(db: Session, member_ids: list[int], start: date | None = None,
                 "ref_text": row.ref_text,
             }
         )
+        # v5.11：flag 为 unknown 但有参考区间与数值的，按区间回填 high/low/normal（与原 flag 一致时不覆盖）。
+        # 否则 prompt 里大量 unknown 导致模型看不到「历史里是否异常」，只能带全量历史 → 又慢又啰嗦。
+        # 注意：参考区间为「对称的双向值」（如 碳13 -3.9--3.9）时 low 无临床意义，只判超上限。
+        flag = row.flag
+        if flag in ("", "unknown") and row.value_num is not None and (row.ref_low is not None or row.ref_high is not None):
+            try:
+                symmetric = row.ref_low is not None and row.ref_high is not None and abs(row.ref_low) == abs(row.ref_high)
+                if row.ref_high is not None and row.value_num > row.ref_high:
+                    flag = "high"
+                elif (not symmetric) and row.ref_low is not None and row.value_num < row.ref_low:
+                    flag = "low"
+                else:
+                    flag = "normal"
+            except Exception:
+                flag = row.flag
         observations.append(
             {
                 "evidence": index,
@@ -70,7 +86,7 @@ def build_context(db: Session, member_ids: list[int], start: date | None = None,
                 "value": row.value_raw,
                 "unit": row.unit,
                 "reference": row.ref_text,
-                "flag": row.flag,
+                "flag": flag,
             }
         )
 
@@ -79,17 +95,25 @@ def build_context(db: Session, member_ids: list[int], start: date | None = None,
         return {k: o[k] for k in ("evidence", "member", "item", "date", "value", "unit", "flag")}
 
     if focus_member_id is not None:
-        # v5.2 降级档（问题明确点名了某个成员、且数据量偏大时）：
-        # 只带「该成员的全部指标 + 其他成员最近一次异常」，其余成员不带全量数据，缩短 prompt、降低时延与成本。
+        # v5.2 降级档 / v5.11 加强：问题点名了某成员（或只选了 1 人）时——
+        #   - 该成员：保留「最新一次检查的全部指标」+「非最新日期里的异常指标」（舍弃大量正常的历史明细）；
+        #   - 其他成员：只带「最近一次异常」一条做参考。
+        # 既知道该成员当前全景，又保留所有历史异常做对比，却砍掉了最占 prompt 的冗余正常历史值。
         focus_label = label_map.get(focus_member_id)
-        obs = [o for o in observations if o["member"] == focus_label]
+        mine = [o for o in observations if o["member"] == focus_label]
+        latest_date = max((str(o.get("date") or "") for o in mine), default="")
+        kept: list[dict] = []
+        for o in mine:
+            # 最新一次检查全部保留；历史只留异常（flag 已按参考区间回填）；无参考区间的历史项保留（信息不足不敢丢）
+            if str(o.get("date") or "") == latest_date or o.get("flag") in ("high", "low", "unknown"):
+                kept.append(o)
         latest_abnormal: dict[str, dict] = {}
         for o in observations:
             if o["member"] != focus_label and o.get("flag") in ("high", "low"):
                 prev = latest_abnormal.get(o["member"])
                 if prev is None or str(o.get("date") or "") > str(prev.get("date") or ""):
                     latest_abnormal[o["member"]] = o
-        obs = [_obs_out(o) for o in obs] + [_obs_out(o) for o in latest_abnormal.values()]
+        obs = [_obs_out(o) for o in kept] + [_obs_out(o) for o in latest_abnormal.values()]
         return {
             "members": [{"label": label_map[m.id], "relation": m.relation, "birth_date": m.birth_date.isoformat() if m.birth_date else None} for m in members],
             "label_map": label_map,
@@ -237,20 +261,45 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         .filter(Observation.member_id.in_(all_member_ids or member_ids), Observation.superseded_by_id.is_(None))
         .count()
     )
-    heavy = obs_total > 200
+    # v5.11 提速：聚焦条件放宽——
+    #   - 问题明确点名唯一成员（如「张三的尿酸」）→ 无论数据量多少都只带该成员全量 + 其他成员最近异常；
+    #   - 数据量 > 60 条（原 >200 太晚触发，实测全家 138 条一直走全量）且未点名 → 仍走全量（医生掌握全家）；
+    #   - 上下文里只选了 1 位成员时也聚焦。
     focus_member_id: int | None = None
-    if heavy and len(all_member_ids) > 1:
-        if len(named_names) == 1:
-            focus_member_id = next((m.id for m in db.query(Member).filter(Member.id.in_(all_member_ids)).all() if m.name == named_names[0]), None)
-        elif len(set(member_ids)) == 1:
-            focus_member_id = member_ids[0]
+    if len(all_member_ids) > 1 and len(named_names) == 1:
+        focus_member_id = next((m.id for m in db.query(Member).filter(Member.id.in_(all_member_ids)).all() if m.name == named_names[0]), None)
+    elif len(set(member_ids)) == 1 and len(all_member_ids) > 1:
+        focus_member_id = member_ids[0]
+    # v5.11 追问也聚焦：问题没点名，但本会话最近一轮里点名了唯一成员（如「张三的尿酸…」→「那平时饮食要注意什么」）→ 沿用该成员
+    if focus_member_id is None and session_id:
+        from ..models import Member as _Member
+        for prev in (db.query(ChatMessage).filter(ChatMessage.session_id == session_id)
+                     .order_by(ChatMessage.id.desc()).limit(3).all()):
+            hit = [m.id for m in db.query(_Member).filter(_Member.id.in_(all_member_ids)).all() if m.name and m.name in (prev.content or "")]
+            if len(hit) == 1:
+                focus_member_id = hit[0]
+                break
     context = build_context(db, all_member_ids or member_ids, focus_member_id=focus_member_id)
     # v4.9：把「综合报告 / 人体画像」里的非数值信息也带给医生（体检发现、报告总结、问卷、成员基本信息）
     from .knowledge import build_knowledge_context
-    knowledge = build_knowledge_context(db, all_member_ids or member_ids)
-    if focus_member_id is not None:
-        # 裁剪档：知识库也只带重点成员的
-        knowledge = build_knowledge_context(db, [focus_member_id])
+    knowledge = build_knowledge_context(db, ([focus_member_id] if focus_member_id is not None else (all_member_ids or member_ids)))
+    # v5.11 提速：knowledge 是 prompt 里最大的一块（实测 12KB+）。只保留回答需要的信息：
+    #   - findings 按严重度（important > attention > info）排序，最多 24 条，detail 截断到 120 字（原来整段 200+ 字，且大量重复）
+    #   - summaries 最多 12 条，text 截断到 300 字
+    #   - 不删字段结构（organ/title/kind/date/page 都在），模型仍能引用页码/日期
+    # v5.11：聚焦档只带重点成员，保留更多发现（家人问自己时信息要全）；全量档全家聚合，更紧
+    _KN_FINDINGS = 24 if focus_member_id is not None else 12
+    _KN_SUMMARIES = 12 if focus_member_id is not None else 8
+    _sev_rank = {"important": 0, "attention": 1, "info": 2}
+    for km in knowledge.get("members", []):
+        fs = km.get("findings") or []
+        fs = sorted(fs, key=lambda x: _sev_rank.get(x.get("severity") or "", 3))
+        km["findings"] = [
+            {**f, "detail": (f.get("detail") or "")[:120]}
+            for f in fs[:_KN_FINDINGS]
+        ]
+        ss = km.get("summaries") or []
+        km["summaries"] = [{**x, "text": (x.get("text") or "")[:300]} for x in ss[:_KN_SUMMARIES]]
     context["knowledge"] = knowledge
     safe_question = deidentify(question)
     for name, label in context["name_map"].items():
@@ -270,7 +319,7 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
                    "knowledge": context["knowledge"]}
         if focus_member_id is not None:
             payload["context_mode"] = "focused"
-            payload["context_note"] = "本次只加载了问题点名成员的全部指标与其他成员最近一次异常；其他成员的历史指标未加载，不代表没有。"
+            payload["context_note"] = "本次只加载了问题点名成员的最新一次检查全部指标 + 该成员历史异常指标，以及其他成员最近一次异常；其余历史明细未加载，不代表没有。"
         else:
             payload["context_mode"] = "full"
         if attachment_text:
@@ -294,16 +343,16 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
             else:
                 payload["attachment"]["source"] = "以上 text 为附件识别出的文字。"
         # v5.0 多轮上下文：带本会话最近的对话（脱敏后），让医生能接住“刚才那个”的追问
-        # v5.2：按需裁剪——最近 4 条全文 + 更早的 4 条截短到 300 字，上限 8 条
+        # v5.11 提速：上限 6 条（最近 2 条 1200 字 + 更早 4 条 300 字）；原来 8 条、4×1200 字
         history = []
         if session_id:
             recent = (db.query(ChatMessage).filter(ChatMessage.session_id == session_id)
-                      .order_by(ChatMessage.id.desc()).limit(9).all())[::-1]
+                      .order_by(ChatMessage.id.desc()).limit(7).all())[::-1]
             for i, m in enumerate(recent[:-1]):
                 txt = deidentify(m.content or "")
                 for nm, lb in context["name_map"].items():
                     txt = txt.replace(nm, lb)
-                limit = 1200 if i >= len(recent) - 5 else 300
+                limit = 1200 if i >= len(recent) - 3 else 300
                 history.append({"role": m.role, "text": txt[:limit]})
         if history:
             payload["history"] = history
@@ -376,7 +425,7 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     history_count = 0
     if session_id:
         try:
-            history_count = min(8, max(0, db.query(ChatMessage).filter(ChatMessage.session_id == session_id).count() - 1))
+            history_count = min(6, max(0, db.query(ChatMessage).filter(ChatMessage.session_id == session_id).count() - 1))
         except Exception:
             history_count = 0
     meta = {
@@ -391,6 +440,10 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
             "context_mode": "focused" if focus_member_id is not None else "full",
             "observations": len(context.get("observations") or []),
             "history": history_count,
+            # v5.11：实测 token（prompt / completion / reasoning）——验证提速效果用
+            "prompt_tokens": last_call.get("prompt_tokens"),
+            "completion_tokens": last_call.get("completion_tokens"),
+            "reasoning_tokens": last_call.get("reasoning_tokens"),
         },
     }
     message = ChatMessage(

@@ -42,6 +42,7 @@ def to_out(config: ModelConfig) -> ModelConfigOut:
         api_key_masked=mask_key(config.api_key),
         model=config.model,
         temperature=config.temperature,
+        reasoning_effort=getattr(config, "reasoning_effort", "none") or "",
         enabled=config.enabled,
         is_active=config.is_active,
         ready=ready,

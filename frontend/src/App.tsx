@@ -667,7 +667,7 @@ export default function App() {
   const [wearableForm, setWearableForm] = useState({ date: new Date().toISOString().slice(0, 10), item_code: 'GLU', value: '', unit: '' })
   const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([])
   const [modelPresets, setModelPresets] = useState<ModelPreset[]>([])
-  const [modelForm, setModelForm] = useState({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, enabled: true })
+  const [modelForm, setModelForm] = useState({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, reasoning_effort: 'none', enabled: true })
   const [modelEditing, setModelEditing] = useState(false)
   const [modelTest, setModelTest] = useState<ModelTestResult | null>(null)
   const [busy, setBusy] = useState('')
@@ -1381,14 +1381,14 @@ export default function App() {
   }
 
   function startNewModel() {
-    setModelForm({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, enabled: true })
+    setModelForm({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, reasoning_effort: 'none', enabled: true })
     setModelEditing(true)
     setModelTest(null)
     setError('')
   }
 
   function editModel(c: ModelConfig) {
-    setModelForm({ id: c.id, name: c.name, provider: c.provider, base_url: c.base_url, api_key: '', model: c.model, temperature: c.temperature, enabled: c.enabled })
+    setModelForm({ id: c.id, name: c.name, provider: c.provider, base_url: c.base_url, api_key: '', model: c.model, temperature: c.temperature, reasoning_effort: c.reasoning_effort ?? 'none', enabled: c.enabled })
     setModelEditing(true)
     setModelTest(null)
     setError('')
@@ -1399,7 +1399,7 @@ export default function App() {
     if (!modelForm.name || !modelForm.base_url || !modelForm.model) { setError('请填写名称、服务地址与模型名称'); return }
     const body = {
       name: modelForm.name, provider: modelForm.provider, base_url: modelForm.base_url,
-      api_key: modelForm.api_key, model: modelForm.model, temperature: Number(modelForm.temperature), enabled: modelForm.enabled,
+      api_key: modelForm.api_key, model: modelForm.model, temperature: Number(modelForm.temperature), reasoning_effort: modelForm.reasoning_effort, enabled: modelForm.enabled,
     }
     setBusy('model-save')
     try {
@@ -2272,7 +2272,7 @@ export default function App() {
                     <button className="doc-msg-link" onClick={() => void digestToVisit()} disabled={busy === 'digest'}><Icon name="calendar" />{busy === 'digest' ? '正在整理就诊摘要…' : '整理成就诊摘要'}</button>
                     {msg.id > 0 && <button className="doc-msg-link" onClick={() => void regenerateAnswer(msg)} disabled={busy === `regen-${msg.id}`}>{busy === `regen-${msg.id}` ? '正在重新生成…' : '重新生成'}</button>}
                   </span>
-                  {meta.cost && <span className="doc-cost" title={`上下文：${meta.cost.context_mode === 'focused' ? '按问题裁剪' : '全家全量'} · 证据 ${meta.cost.observations ?? '—'} 条 · 历史 ${meta.cost.history} 条`}>{meta.cost.cache_hit ? '命中缓存 · ' : ''}{meta.cost.cache_hit ? '秒回' : meta.cost.latency_ms ? `${(meta.cost.latency_ms / 1000).toFixed(1)} 秒` : ''}</span>}
+                  {meta.cost && <span className="doc-cost" title={`上下文：${meta.cost.context_mode === 'focused' ? '按问题裁剪' : '全家全量'} · 证据 ${meta.cost.observations ?? '—'} 条 · 历史 ${meta.cost.history} 条${meta.cost.prompt_tokens ? ` · prompt ${meta.cost.prompt_tokens} tokens` : ''}${meta.cost.completion_tokens ? ` · 输出 ${meta.cost.completion_tokens} tokens` : ''}${meta.cost.reasoning_tokens ? ` · 思考 ${meta.cost.reasoning_tokens} tokens` : ''}`}>{meta.cost.cache_hit ? '命中缓存 · ' : ''}{meta.cost.cache_hit ? '秒回' : meta.cost.latency_ms ? `${(meta.cost.latency_ms / 1000).toFixed(1)} 秒` : ''}</span>}
                 </div>}
               </div>
             })}
@@ -2486,7 +2486,7 @@ export default function App() {
             <div className="setting-row"><span className="grow"><span className="setting-label">去标识化</span><span className="setting-desc">剥离姓名、证件号、住址与医院名称</span></span><span className="tag">始终开启</span></div>
             <details style={{ marginTop: 12 }}><summary className="muted" style={{ cursor: 'pointer', fontSize: 13 }}>展开模型连接设置</summary>
               <div style={{ paddingTop: 12 }}>
-                {modelConfigs.map((c) => <div key={c.id} className="list-row"><span className="grow"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></span><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div>)}
+                {modelConfigs.map((c) => <div key={c.id} className="list-row"><span className="grow"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 推理{(c.reasoning_effort || '') === '' ? '默认' : ({ none: '关闭', low: '低', medium: '中', high: '高' } as Record<string, string>)[c.reasoning_effort || 'none'] || c.reasoning_effort} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></span><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div>)}
                 {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时自动使用本地规则摘要与问答。</p>}
                 <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
                 {modelEditing && <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
@@ -2495,6 +2495,13 @@ export default function App() {
                     <label>名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} required /></label>
                     <label className="full">服务地址<input value={modelForm.base_url} onChange={(e) => setModelForm({ ...modelForm, base_url: e.target.value })} required /></label>
                     <label>模型名称<input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} required /></label>
+                    <label title="推理型模型（如 deepseek-v4-pro）默认会先「思考」很久再回答；关闭思考可提速数倍">推理强度<select value={modelForm.reasoning_effort} onChange={(e) => setModelForm({ ...modelForm, reasoning_effort: e.target.value })}>
+                      <option value="none">关闭（最快，推荐）</option>
+                      <option value="">默认（不传，由服务商决定）</option>
+                      <option value="low">低</option>
+                      <option value="medium">中</option>
+                      <option value="high">高（慢）</option>
+                    </select></label>
                     <label>API Key<input type="password" value={modelForm.api_key} onChange={(e) => setModelForm({ ...modelForm, api_key: e.target.value })} placeholder={modelForm.id ? '留空表示不修改' : '仅保存在本机'} /></label>
                     <label className="check-line"><input type="checkbox" checked={modelForm.enabled} onChange={(e) => setModelForm({ ...modelForm, enabled: e.target.checked })} /> 启用</label>
                     <div className="form-actions"><button type="button" className="btn sm" onClick={() => testModel()} disabled={busy === 'model-test'}>测试连接</button><button type="submit" className="btn sm accent" disabled={busy === 'model-save'}>保存</button><button type="button" className="btn sm" onClick={() => setModelEditing(false)}>收起</button></div>

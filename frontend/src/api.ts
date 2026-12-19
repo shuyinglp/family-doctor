@@ -192,6 +192,10 @@ export interface ChatCost {
   context_mode: 'full' | 'focused'
   observations: number | null
   history: number
+  /** v5.11：实测 token 用量（prompt / completion / reasoning），用于验证提速效果 */
+  prompt_tokens?: number | null
+  completion_tokens?: number | null
+  reasoning_tokens?: number | null
 }
 
 export interface ChatMeta {
@@ -289,6 +293,8 @@ export interface ModelConfig {
   api_key_masked: string
   model: string
   temperature: number
+  /** v5.11：推理强度（none/low/medium/high/""=不传）——推理型模型关闭思考可提速约 4 倍 */
+  reasoning_effort?: string
   enabled: boolean
   is_active: boolean
   /** F9：真实就绪状态（base_url/model/key 齐全且 enabled）与不可用原因 */

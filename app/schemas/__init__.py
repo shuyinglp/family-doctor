@@ -600,6 +600,8 @@ class ModelConfigCreate(BaseModel):
     api_key: str = ""
     model: str = Field(min_length=1, max_length=128)
     temperature: float = Field(default=0.2, ge=0, le=2)
+    # v5.11：推理强度（none / low / medium / high / ""=不传）
+    reasoning_effort: str = Field(default="none", max_length=16)
     enabled: bool = True
     is_active: bool = False
 
@@ -611,6 +613,7 @@ class ModelConfigUpdate(BaseModel):
     api_key: str | None = None
     model: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
+    reasoning_effort: str | None = Field(default=None, max_length=16)
     enabled: bool | None = None
     is_active: bool | None = None
 
@@ -624,6 +627,7 @@ class ModelConfigOut(ORMModel):
     api_key_masked: str
     model: str
     temperature: float
+    reasoning_effort: str = "none"
     enabled: bool
     is_active: bool
     # F9：真实就绪状态（base_url/model/key 齐全且 enabled）+ 不可用原因

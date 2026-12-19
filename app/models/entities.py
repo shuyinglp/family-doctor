@@ -424,6 +424,9 @@ class ModelConfig(Base):
     api_key: Mapped[str] = mapped_column(Text, default="", nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
     temperature: Mapped[float] = mapped_column(Float, default=0.2, nullable=False)
+    # v5.11：推理强度（推理型模型默认会产生很长思考链，耗时十几秒以上）。
+    # "none" = 关闭思考（最快，普通问答足够）；"" = 不传该参数（由服务商默认，可能很慢）
+    reasoning_effort: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
