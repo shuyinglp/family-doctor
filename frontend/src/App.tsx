@@ -1893,7 +1893,14 @@ export default function App() {
       '体重超了该怎么减？',
       '复查该挂什么科？',
     ]
-    const ask = (text: string) => { setChatInput(text); window.setTimeout(() => { const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.requestSubmit() }, 30) }
+    // 点推荐问题只把文字填进输入框（并可编辑），不自动发送；用户点「发送」或按 Enter 后才发出
+    const fillQuestion = (text: string) => {
+      setChatInput(text)
+      window.setTimeout(() => {
+        const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
+        ta?.focus(); ta?.setSelectionRange(text.length, text.length)
+      }, 30)
+    }
     const openSession = async (sess: ChatSession) => {
       if (sess.session_id) {
         setChatSessionId(sess.session_id)
@@ -1938,7 +1945,7 @@ export default function App() {
           {chatMessages.length === 0 && <div className="doc-hero">
             <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
             <div className="doc-hero-sub">我了解全家每个人的健康档案（{members.map((m) => m.name).join('、')}）——可以问我体检报告、指标变化、生活方式或复查安排</div>
-            <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => ask(q)}>{q}</button>)}</div>
+            <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
           </div>}
           {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
             {chatMessages.map((msg) => msg.role === 'user'
