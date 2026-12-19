@@ -8,6 +8,7 @@ import {
   jsonInit,
   listTimeline,
   type ChatMessage,
+  type ChatSession,
   type ConfirmResult,
   type Evidence,
   type ExtractedField,
@@ -615,8 +616,10 @@ export default function App() {
   const [scopeEnd, setScopeEnd] = useState('')
   const [analysisAll, setAnalysisAll] = useState(false)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
   const [department, setDepartment] = useState('')
@@ -712,17 +715,8 @@ export default function App() {
         setReportFieldCounts(counts)
       }
       if (target === 'ai') {
-        setSummaryError('')
-        if (selectedMember) setInsights(await api<Insight[]>(`/insights?member_id=${selectedMember}`))
         setChatMessages(await api<ChatMessage[]>('/chat/messages'))
-        const reportList = await api<Report[]>('/reports')
-        setReports(reportList)
-        const [obsLists, summaryLists] = await Promise.all([
-          Promise.all((analysisAll ? m.map((x) => x.id) : [selectedMember]).filter(Boolean).map((id) => api<Observation[]>(`/observations?member_id=${id}`).catch(() => [] as Observation[]))),
-          Promise.all(reportList.filter((r) => analysisAll || r.member_id === selectedMember).map((r) => api<ReportSummary[]>(`/reports/${r.id}/summaries`).catch(() => [] as ReportSummary[]))),
-        ])
-        setObservations(obsLists.flat())
-        setAiSummaries(summaryLists.flat())
+        setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
       }
       if (target === 'visit' && selectedMember) {
         const [obs, reportList] = await Promise.all([
@@ -1087,6 +1081,7 @@ export default function App() {
     try {
       await api('/chat', jsonInit('POST', { question, member_ids: ids }))
       setChatMessages(await api<ChatMessage[]>('/chat/messages'))
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     } catch (err) { setError((err as Error).message); setChatInput(question) }
     finally { setChatBusy(false) }
   }
@@ -1860,112 +1855,62 @@ export default function App() {
     </>
   }
 
-  // ── 7. AI 分析 ──────────────────────────────────────────────
-  function evMark(evid: Evidence[], n: number, key: string) {
-    const e = evid.find((x) => x.index === n)
-    return <abbr key={key} className="cite" title={e ? `${e.label} · ${e.item_name} ${e.value}${e.unit}（${e.date}）` : '来源不可用'}>{n}</abbr>
-  }
-
+  // ── 7. AI 分析 · 家庭智能医生（对话窗口 + 历史聊天记录）──────────
   function renderAI() {
-    const activeInsight = summary ?? insights[0] ?? null
-    const content = contentOf(activeInsight)
-    const evid = evidenceOf(activeInsight)
-    const scopeIds = analysisMemberIds()
-    const reportCount = new Set(reports.filter((r) => scopeIds.includes(r.member_id)).map((r) => r.id)).size
-    const valueTag = (o: Observation) => o.flag === 'high' || o.flag === 'low'
-      ? <span className="tag neg">{o.flag === 'high' ? '偏高' : '偏低'}</span>
-      : o.flag === 'borderline' ? <span className="tag warn">上界</span> : null
-    const comparisons = [['LDL_C', '低密度脂蛋白胆固醇', 'mmol/L'], ['GLU', '空腹血糖', 'mmol/L']].map(([code, label, unit]) => {
-      // FR-14：只有单位可归一（unit_source != unknown 且 analysis_unit 已填充）的记录才参与跨历史对比；
-      // 不同基准单位不混比；未识别单位的单列"暂不可比"（宁可不比，不可错比）。
-      const rawRows = observations.filter((o) => o.item_code === code && scopeIds.includes(o.member_id))
-      const rows = rawRows.filter((o) => o.unit_source !== 'unknown' && (o.analysis_unit || '').length > 0)
-      const blocked = rawRows.filter((o) => o.unit_source === 'unknown')
-      const analysisUnits = Array.from(new Set(rows.map((o) => o.analysis_unit as string)))
-      const comparableRows = analysisUnits.length > 1 ? rows.filter((o) => o.analysis_unit === analysisUnits[0]) : rows
-      const sorted = comparableRows.slice().sort((a, b) => (a.measured_at || '').localeCompare(b.measured_at || ''))
-      // 只保留有明确日期的数据，按日期去重（同日多次取其一）
-      const datedRows = sorted.filter((o) => !!o.measured_at).filter((o, i, arr) => arr.findIndex((x) => x.measured_at === o.measured_at) === i)
-      const first = datedRows[0]
-      const last = datedRows[datedRows.length - 1]
-      // 只有两个「不同日期」才构成跨历史对比；单条记录不算对比
-      const hasSpan = first && last && first.measured_at !== last.measured_at
-      const days = hasSpan ? Math.round((new Date(`${last!.measured_at}T00:00:00`).getTime() - new Date(`${first!.measured_at}T00:00:00`).getTime()) / (1000 * 60 * 60 * 24)) : 0
-      // 跨度文案按真实天数：不足 30 天显示天数，否则显示月数，不再伪造「1 个月」
-      const spanText = days < 30 ? `${days} 天` : `约 ${Math.round(days / 30)} 个月`
-      return { code, label, unit, first, last, hasSpan, spanText, blockedCount: blocked.length, analysisUnit: analysisUnits[0] }
-    }).filter((x) => x.hasSpan)
+    const QUICK_QUESTIONS = [
+      '最近一次体检有什么异常？',
+      '我的尿酸变化怎么样？',
+      '体重超了该怎么减？',
+      '复查该挂什么科？',
+    ]
+    const ask = (text: string) => { setChatInput(text); window.setTimeout(() => { const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.requestSubmit() }, 30) }
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">AI 分析</h1><p className="page-sub">基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告</p></div>
+        <div><h1 className="page-title">家庭智能医生</h1><p className="page-sub">随时问 · 基于你的历史报告给建议 · 不诊断、不开药</p></div>
         <span className="spacer" />
-        <select className="field" value={analysisAll ? 'all' : selectedMember} onChange={(e) => { if (e.target.value === 'all') setAnalysisAll(true); else { setAnalysisAll(false); setSelectedMember(Number(e.target.value)) } }} aria-label="分析对象"><option value="all">全家 · 近半年</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name} · 近一年</option>)}</select>
-        <button className="btn accent" onClick={generateInsight} disabled={busy === 'summary'}>{busy === 'summary' ? (summaryElapsed > 0 ? `生成中…${summaryElapsed}s` : '生成中…') : '生成摘要'}</button>
+        <select className="field" value={analysisAll ? 'all' : selectedMember} onChange={(e) => { if (e.target.value === 'all') setAnalysisAll(true); else { setAnalysisAll(false); setSelectedMember(Number(e.target.value)) } }} aria-label="分析对象"><option value="all">全家</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        <button className="btn sm" onClick={() => setHistoryOpen(true)}><Icon name="clock" />历史记录{chatSessions.length > 0 ? `（${chatSessions.length}）` : ''}</button>
       </div>
-      <div className="two-col">
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">跨历史对比</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>来自 {reportCount} 份历史报告 · 未手动录入</span></div>
-            {comparisons.length === 0 && <p className="muted">暂无可对比的历史指标，先导入并校对至少两份报告。</p>}
-            {comparisons.map((c, i) => <div key={c.code}>
-              {i > 0 && <div style={{ marginTop: 18 }} />}
-              <div className="card-head" style={{ marginBottom: 4 }}><span className="muted" style={{ fontSize: 12 }}>{c.label} · {c.unit}</span><span className="spacer" /><a className="cite" style={{ cursor: 'pointer' }} onClick={() => { setSelectedMember(c.last!.member_id); setTrendItem(c.code); setPage('trend') }}>{i + 1}</a></div>
-              <div className="compare-row">
-                <span><span className="muted" style={{ fontSize: 12 }}>{c.first!.measured_at}</span><br /><span className="compare-val">{c.first!.value_raw} {valueTag(c.first!)}</span></span>
-                <span className="compare-arrow">→ {c.spanText} →</span>
-                <span><span className="muted" style={{ fontSize: 12 }}>{c.last!.measured_at}</span><br /><span className="compare-val">{c.last!.value_raw} {valueTag(c.last!)}</span></span>
+      <div className="doc-chat">
+        <div className="doc-chat-body" id="chat-body">
+          {chatMessages.length === 0 && <div className="doc-empty">
+            <div className="doc-empty-title">你好，我是你的家庭智能医生</div>
+            <div className="doc-empty-sub">可以问我体检报告、指标变化、生活方式或复查安排</div>
+            <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => ask(q)}>{q}</button>)}</div>
+          </div>}
+          {chatMessages.map((msg) => msg.role === 'user'
+            ? <div key={msg.id} className="question">{msg.content}</div>
+            : <div key={msg.id} className="answer"><div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div></div>)}
+          {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
+        </div>
+        <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
+          <input className="field" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="输入你的问题，例如：我的血脂正常吗？" aria-label="提问" disabled={chatBusy} />
+          <button className="btn accent" type="submit" disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '思考中…' : '发送'}</button>
+        </form>
+        <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
+      </div>
+
+      {historyOpen && <div className="drawer-backdrop" onClick={() => setHistoryOpen(false)}>
+        <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
+          <div className="drawer-head">
+            <div><strong>历史聊天记录</strong><div className="muted" style={{ fontSize: 12 }}>共 {chatSessions.length} 次对话 · 点击可回看</div></div>
+            <div className="drawer-actions">
+              {chatMessages.length > 0 && <button className="btn sm danger" onClick={async () => { if (!window.confirm('确定清空全部聊天记录吗？')) return; try { await api('/chat/messages', { method: 'DELETE' }); setChatMessages([]); setChatSessions([]); setHistoryOpen(false); setNotice('聊天记录已清空') } catch (e) { setError((e as Error).message) } }}>清空全部</button>}
+              <button className="btn sm" onClick={() => setHistoryOpen(false)}>关闭</button>
+            </div>
+          </div>
+          <div className="member-form">
+            {chatSessions.length === 0 && <p className="muted">还没有聊天记录</p>}
+            {chatSessions.map((sess) => <div key={sess.id} className="hist-item">
+              <div className="hist-head">
+                <span className="hist-title">{sess.title || '(无标题)'}</span>
+                <span className="muted hist-time">{sess.started_at.slice(0, 16).replace('T', ' ')} · {sess.count} 条</span>
               </div>
-              <p style={{ margin: '10px 0 0', fontSize: 13 }}>{content.trends[i]?.text || `${c.label}由 ${c.first!.value_raw} 变为 ${c.last!.value_raw} ${c.unit}，两次结果均来自历史报告原件。`}</p>
-              {c.blockedCount > 0 && <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>另有 {c.blockedCount} 条记录单位未识别，暂不参与对比（宁可不比，不可错比）。</p>}
+              {sess.messages.map((m) => <div key={m.id} className={`hist-msg ${m.role}`}><span className="hist-role">{m.role === 'user' ? '我' : '医生'}</span><span className="hist-text">{m.content}</span></div>)}
             </div>)}
           </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">对话</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>已匿名处理</span></div>
-            <div className="chat">
-              {chatMessages.length === 0 && <p className="muted">试着问：“近一年血糖有什么变化？” 回答会标注来源，不提供诊断。</p>}
-              {chatMessages.map((msg) => {
-                const msgEvid = (() => { try { return JSON.parse(msg.evidence_json) as Evidence[] } catch { return [] as Evidence[] } })()
-                const parts = msg.content.split(/(\[\d+\]|#\d+)/g)
-                const body = parts.map((part, i) => { const m = part.match(/\[(\d+)\]|#(\d+)/); return m ? evMark(msgEvid, Number(m[1] ?? m[2]), `${msg.id}-${i}`) : <span key={i}>{part}</span> })
-                return msg.role === 'user'
-                  ? <div key={msg.id} className="question">{msg.content}</div>
-                  : <div key={msg.id} className="answer"><p style={{ margin: 0 }}>{body}</p></div>
-              })}
-              {chatBusy && <div className="answer muted">正在整理带来源的回答…</div>}
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}><input className="field" style={{ flex: 1 }} value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="提问" aria-label="提问" /><button className="btn accent" onClick={() => void sendChat()} disabled={chatBusy}>发送</button></div>
-          </div>
         </div>
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">引用来源</h2><span className="muted" style={{ fontSize: 12 }}>点击编号可跳转到指标并高亮</span></div>
-            <ul className="ul-reset">{evid.slice(0, 8).map((e) => {
-              const sourceReport = reports.find((r) => r.id === e.report_id)
-              return <li className="list-row" key={e.index}><span className="cite" style={{ cursor: 'pointer' }} onClick={() => { setSelectedMember(e.member_id); setTrendItem(FIELD_CODES[e.item_name] || 'GLU'); setPage('trend') }}>{e.index}</span><span className="grow"><span className="row-title">{e.label} · {e.date}</span><span className="row-sub">{e.item_name} {e.value}{e.unit}{sourceReport?.hospital ? ` · ${sourceReport.hospital}` : ''}</span></span>{e.report_id && <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === e.report_id); if (r) openViewer(r) }} title="查看原件"><Icon name="file" /></a>}</li>
-            })}
-              {evid.length === 0 && <li className="list-row muted">生成摘要后显示引用来源</li>}
-            </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">报告总结来源</h2><span className="muted" style={{ fontSize: 12 }}>AI 辅助提取 · 自动入档</span></div>
-            <ul className="ul-reset">{aiSummaries.slice(0, 8).map((s) => {
-              const sourceReport = reports.find((r) => r.id === s.report_id)
-              return <li className="list-row" key={s.id}><span className="tag">{SUMMARY_LABEL[s.summary_type] || s.summary_type}</span><span className="grow"><span className="row-title">{sourceReport?.original_name || `报告 ${s.report_id}`}</span><span className="row-sub">{s.text.slice(0, 90)}{s.text.length > 90 ? '…' : ''} · {s.source === 'llm' ? '模型提取' : '本地兜底'}</span></span>{sourceReport && <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => { setSelectedMember(sourceReport.member_id); setPage('timeline') }}>时间线</button>}{sourceReport && s.source_page && <a className="link-view" onClick={() => openViewer(sourceReport, s.source_page)} title="查看原件"><Icon name="file" /></a>}</li>
-            })}
-              {aiSummaries.length === 0 && <li className="list-row muted">暂无报告总结，导入并解析报告后自动生成</li>}
-            </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">当前分析方式</h2></div>
-            {busy === 'summary'
-              ? <div className="state-line"><span className="dot warn" /><span className="grow"><span className="row-title">正在生成摘要…{summaryElapsed > 0 ? ` ${summaryElapsed}s` : ''}</span><span className="row-sub">大模型需要数十秒（上下文较长 + 网络请求），请稍候</span></span></div>
-              : <div className="state-line"><span className={`dot ${modelReady ? 'pos' : 'warn'}`} /><span className="grow"><span className="row-title">{modelReady ? '大模型摘要' : '本地规则摘要'}</span><span className="row-sub">{modelReady ? `模型 ${activeModelConfig?.model || ''}` : `未就绪：${modelReadyReason || '请在设置中检查模型配置'}`}</span></span></div>}
-            {summaryError && <div className="error" style={{ marginTop: 10, fontSize: 12 }}>上次摘要走的是本地兜底：{summaryError}</div>}
-            <p className="muted" style={{ fontSize: 12, margin: '10px 0 0' }}>模型中未就绪时自动用本地规则兜底，不会阻断使用；调用前仍会去标识化。可在设置中随时调整。</p>
-          </div>
-          <div className="disclaimer">仅供健康管理参考，不构成医疗诊断。调用模型前已剥离姓名、证件号、住址与医院名称，回答中用成员代称，界面再映射回姓名。</div>
-        </div>
-      </div>
+      </div>}
     </>
   }
 

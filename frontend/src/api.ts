@@ -175,6 +175,15 @@ export interface ChatMessage {
   created_at: string
 }
 
+export interface ChatSession {
+  id: number
+  title: string
+  started_at: string
+  updated_at: string
+  count: number
+  messages: { id: number; role: string; content: string; created_at: string }[]
+}
+
 export interface VisitPlan {
   member_name: string
   visit_date: string

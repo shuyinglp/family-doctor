@@ -554,3 +554,29 @@ label.full{flex-basis:100%}
 .hp-body-grid{grid-template-columns:minmax(360px,440px) minmax(0,1fr)}
 .hp-body-figure .body-svg{width:100%;height:auto}
 @media (max-width:1100px){.hp-body-grid{grid-template-columns:1fr}}
+
+/* ══ v4.6 家庭智能医生对话页（AI 分析）══════════════════════════ */
+.doc-chat{display:flex;flex-direction:column;height:calc(100vh - 250px);min-height:420px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.doc-chat-body{flex:1;overflow:auto;padding:20px 18px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth}
+.doc-chat-body .question{max-width:78%}
+.doc-chat-body .answer{max-width:88%;padding:14px 16px}
+.doc-answer-text{white-space:pre-wrap;line-height:1.65}
+.doc-thinking{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:13px}
+.doc-empty{margin:auto;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;padding:24px 0}
+.doc-empty-title{font-size:18px;font-weight:600;color:var(--text)}
+.doc-empty-sub{font-size:13px;color:var(--text-2)}
+.doc-quick{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:6px}
+.doc-quick-item{border:1px solid var(--line);background:var(--card);border-radius:18px;padding:6px 14px;font-size:13px;color:var(--text-2);cursor:pointer}
+.doc-quick-item:hover{border-color:var(--accent);color:var(--accent)}
+.doc-input{display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--line);background:var(--card)}
+.doc-input .field{flex:1;min-width:0}
+.doc-disclaimer{margin:0;padding:0 14px 10px;font-size:11px;color:var(--text-3,#9a948a)}
+/* 历史对话抽屉 */
+.hist-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.hist-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.hist-title{font-size:13px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist-time{font-size:11px;flex:none}
+.hist-msg{display:flex;gap:6px;font-size:12.5px;line-height:1.55;padding:3px 0}
+.hist-role{flex:none;font-size:11px;border-radius:6px;padding:1px 6px;height:fit-content;background:rgba(31,27,22,.06);color:var(--text-2)}
+.hist-msg.user .hist-role{background:rgba(47,107,90,.12);color:#2f6b5a}
+.hist-text{white-space:pre-wrap;overflow-wrap:anywhere}

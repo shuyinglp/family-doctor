@@ -480,6 +480,16 @@ class ChatMessageOut(ORMModel):
     created_at: datetime
 
 
+class ChatSessionOut(BaseModel):
+    """历史会话（由消息按时间切分）。"""
+    id: int
+    title: str
+    started_at: datetime
+    updated_at: datetime
+    count: int
+    messages: list[dict]
+
+
 class VisitRequest(BaseModel):
     member_id: int
     visit_date: date | None = None
