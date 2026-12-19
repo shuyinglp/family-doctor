@@ -105,7 +105,7 @@ const PAGE_META: Record<Page, [string, string]> = {
 }
 
 const SUMMARY_LABEL: Record<string, string> = { overall: '总体结论', abnormal: '异常项解读', followup: '复查/就诊建议' }
-const EVENT_LABEL: Record<string, string> = { checkup: '体检', lab: '检验', visit: '就诊', imaging: '影像', medication: '用药', vaccine: '疫苗', surgery: '手术', hospitalization: '住院', illness: '病程', rehab: '康复', other: '其他' }
+const EVENT_LABEL: Record<string, string> = { checkup: '体检', growth: '生长测量', lab: '检验', visit: '就诊', imaging: '影像', medication: '用药', vaccine: '疫苗', surgery: '手术', hospitalization: '住院', illness: '病程', rehab: '康复', other: '其他' }
 // FR-13：7 大类报告类型（与后端 report_type.REPORT_TYPES 一致；旧文案「影像报告」已统一为「检查影像」）
 const REPORT_TYPE_OPTIONS = ['体检报告', '检验单', '检查影像', '病理报告', '出院小结', '门诊病历', '其他']
 
@@ -1810,7 +1810,7 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 按事件类型与日期筛选</p></div>
         <span className="spacer" />
-        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
+        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件</option><option value="checkup">体检</option><option value="growth">生长测量</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
       </div>
       <div className="tl-viewbar">
         <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
@@ -1833,7 +1833,7 @@ export default function App() {
                     {!isEpisode && <span className="tl-date num">{date || '待确认'}</span>}
                     <span className="tl-body">
                       <span className="row-title">{isEpisode ? <><span className="tag neg">住院</span> {n.title} <span className="episode-span">{(n.start_date || '').slice(5)} ～ {(n.end_date || '').slice(5)} · {n.span_days ?? '—'} 天</span></> : <>{n.title}{n.report?.hospital ? ` · ${n.report.hospital}` : ''}</>}{tlView === 'flat' && n.parent_episode_id != null && <span className="flat-badge">时间段内</span>}</span>
-                      <span className="row-sub">{isEpisode ? `${memberName(n.member_id)} · 段内 ${n.report_count} 份报告` : `${EVENT_LABEL[n.event_type || ''] || '事件'} · ${n.observation_count} 项指标${n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}`}</span>
+                      <span className="row-sub">{isEpisode ? `${memberName(n.member_id)} · 段内 ${n.report_count} 份报告` : n.event_type === 'growth' ? <>生长测量 · {n.summary || '手动录入的测量数据'}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
                       {isEpisode && <span className="episode-band" />}
                     </span>
                     {isEpisode ? <span className="tag accent">{n.report_count} 份报告自动归段</span> : n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}

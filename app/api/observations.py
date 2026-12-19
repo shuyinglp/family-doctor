@@ -227,5 +227,13 @@ def delete_observation(observation_id: int, db: Session = Depends(get_db)):
     if observation is None:
         raise HTTPException(status_code=404, detail="指标不存在")
     db.execute(delete(ObservationEditLog).where(ObservationEditLog.observation_id == observation_id))
+    mid = observation.member_id
     db.delete(observation)
+    db.flush()
+    # v5.17：删除手动测量后同步时间线（移除空的生长测量节点）
+    try:
+        from ..services.timeline import sync_growth_nodes
+        sync_growth_nodes(db, mid)
+    except Exception:
+        pass
     db.commit()

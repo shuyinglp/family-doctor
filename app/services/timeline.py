@@ -25,7 +25,7 @@ from ..schemas import TimelineNodeOut
 
 # ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
 NODE_KINDS = ("point", "episode")
-EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery")
+EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery", "growth")
 EPISODE_TYPES = ("hospitalization", "illness", "rehab", "other")
 END_STATUSES = ("ongoing", "ended_unknown", "ended_dated")
 PRECISIONS = ("day", "month", "year")
@@ -206,6 +206,72 @@ def ensure_report_node(db: Session, report: Report) -> PointEvent:
     return node
 
 
+# v5.17：手动录入的生长测量（report_id 为空、指标为身高/体重/头围等）也应在时间线上有记录。
+# 按「成员 + 测量日期」聚合为一个「生长测量」节点（幂等：节点由 _sync_growth_nodes 派生，随数据变化更新/清理）。
+_GROWTH_CODES = ("WEIGHT", "HEIGHT", "HEAD_CIRC")
+_GROWTH_TITLE = "生长测量"
+_GROWTH_TYPE = "growth"
+
+
+def sync_growth_nodes(db: Session, member_id: int | None = None) -> None:
+    """把「手动录入的测量数据」（report_id 为空）同步为时间线上的「生长测量」节点（幂等）。
+
+    - 每个（成员, 测量日期）一个节点；summary 如「身高 53 cm · 体重 4.1 kg · 头围 34 cm」；
+    - 已存在则更新摘要；数据被删/改后对应节点也同步移除；
+    - 只处理 report_id IS NULL 的观测（报告导入的由 ensure_report_node 负责）。
+    """
+    q = db.query(Observation).filter(
+        Observation.report_id.is_(None),
+        Observation.superseded_by_id.is_(None),
+        Observation.item_code.in_(_GROWTH_CODES),
+    )
+    if member_id is not None:
+        q = q.filter(Observation.member_id == member_id)
+    rows = q.order_by(Observation.measured_at).all()
+    grouped: dict[tuple[int, date], dict[str, float]] = {}
+    for o in rows:
+        if o.value_num is None:
+            continue
+        key = (o.member_id, o.measured_at)
+        grouped.setdefault(key, {})[o.item_code] = o.value_num
+
+    existing = (
+        db.query(PointEvent)
+        .filter(PointEvent.event_type == _GROWTH_TYPE, PointEvent.report_id.is_(None))
+    )
+    if member_id is not None:
+        existing = existing.filter(PointEvent.member_id == member_id)
+    by_key = {(n.member_id, n.event_date): n for n in existing.all()}
+
+    def _summary(vals: dict[str, float]) -> str:
+        parts = []
+        if "HEIGHT" in vals:
+            parts.append(f"身高 {vals['HEIGHT']:g} cm")
+        if "WEIGHT" in vals:
+            parts.append(f"体重 {vals['WEIGHT']:g} kg")
+        if "HEAD_CIRC" in vals:
+            parts.append(f"头围 {vals['HEAD_CIRC']:g} cm")
+        return " · ".join(parts)
+
+    for key, vals in grouped.items():
+        node = by_key.get(key)
+        summary = _summary(vals)
+        if node is None:
+            node = PointEvent(
+                member_id=key[0], event_date=key[1], date_precision="day", event_type=_GROWTH_TYPE,
+                title=_GROWTH_TITLE, summary=summary, source="auto", report_id=None,
+            )
+            validate_node(node)
+            db.add(node)
+        elif node.summary != summary or node.title != _GROWTH_TITLE:
+            node.summary = summary
+    # 数据已删的节点清理掉
+    for key, node in by_key.items():
+        if key not in grouped:
+            db.delete(node)
+    db.flush()
+
+
 def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
     """一次取报告元信息 + 指标数/异常数（SQL2 + SQL4），避免 N+1。"""
     ids = sorted({rid for rid in report_ids if rid is not None})
@@ -348,6 +414,12 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
         .order_by(sort_key.desc(), TimelineNode.id.desc())
         .limit(limit)
     )
+    # v5.17：查询前同步「手动录入测量 → 生长测量节点」（幂等；覆盖历史数据与直接改库的情况）
+    try:
+        sync_growth_nodes(db, filters.get("member_id"))
+        db.commit()
+    except Exception:
+        db.rollback()
     nodes = list(db.execute(stmt).scalars().all())
 
     # SQL3：段内报告节点独立于筛选条件取全，保证 node_kind=episode 时 reports 仍完整

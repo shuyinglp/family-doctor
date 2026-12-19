@@ -378,6 +378,13 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
             norm["observation_id"] = obs.id
         out.append(norm)
     if saved:
+        # v5.17：手动录入的生长测量即时同步到健康时间线（生长测量节点）
+        try:
+            from .timeline import sync_growth_nodes
+            for mid in sorted({m for m in {o["member_id"] for o in out if o.get("saved")}}):
+                sync_growth_nodes(db, mid)
+        except Exception:
+            pass
         db.commit()
     return saved
 
