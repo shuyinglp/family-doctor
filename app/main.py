@@ -68,7 +68,7 @@ app.include_router(models_config.router, prefix="/api")
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": settings.app_version}
 
 
 dist = BASE_DIR / "frontend" / "dist"

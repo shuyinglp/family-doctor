@@ -11,6 +11,7 @@ DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 class Settings(BaseSettings):
     app_name: str = "家庭医生 Agent"
+    app_version: str = "0.1.1"
     host: str = "127.0.0.1"
     port: int = 8000
     deepseek_api_key: str = ""
