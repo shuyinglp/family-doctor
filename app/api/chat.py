@@ -611,6 +611,14 @@ def list_sessions(db: Session = Depends(get_db)):
     return list(reversed(sessions))
 
 
+@router.get("/suggestions")
+def get_suggestions(db: Session = Depends(get_db)):
+    """v5.24：问医生页空态推荐问题——按当前家庭档案动态生成（成员/体检/异常/提醒变化即更新）。"""
+    from ..services.chat_suggestions import build_suggested_questions
+
+    return build_suggested_questions(db)
+
+
 @router.post("/sessions/{session_id}/delete", status_code=204)
 def delete_session(session_id: int, db: Session = Depends(get_db)):
     """删除一个会话（按 session_id；兼容 session_id 为空的旧会话请用 /messages 清空）。"""

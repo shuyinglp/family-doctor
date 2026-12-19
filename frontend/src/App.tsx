@@ -135,6 +135,7 @@ const ORGAN_SLOT_KEYS: Record<string, string[]> = {
   '泌尿/前列腺': ['urinary'], '头颈/血管': ['vessels'], '内分泌/代谢': ['metabolic'],
   '血液': ['blood'], '肿瘤标志物': ['tumor'], '一般检查': ['general'], '其他': [],
 }
+// v5.24：推荐问题不再写死——由后端 /chat/suggestions 按当前家庭档案动态生成（成员/体检/异常/提醒变化即更新）
 const QUICK_QUESTIONS = [
   '最近一次体检有什么异常？',
   '我的尿酸变化怎么样？',
@@ -728,6 +729,9 @@ export default function App() {
   const [analysisAll, setAnalysisAll] = useState(false)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
+  // v5.24：问医生空态推荐问题（后端按档案动态生成），档案变化后重新拉取
+  const [quickQuestions, setQuickQuestions] = useState<string[]>(QUICK_QUESTIONS)
+  const [quickVersion, setQuickVersion] = useState('')
   const [chatInput, setChatInput] = useState('')
   // v5.9：按会话记录「服务端正在生成回答」（true = 轮到医生回答了还没落库）。
   // 这是轮询/会话列表里得到的客观状态，不是某个挂起的 HTTP 请求——切换会话/新建对话完全不受它影响。
@@ -784,6 +788,15 @@ export default function App() {
   const memberName = (id: number) => members.find((m) => m.id === id)?.name ?? '未指定'
   const familyName = members.length ? `${members[0].name.replace(/.$/, '')}家的健康档案` : '我家的健康档案'
   const activeNav = page === 'proof' ? 'reports' : page
+
+  // v5.24：问医生推荐问题——按当前档案动态生成（成员/体检/异常/提醒变化后自动更新）
+  async function loadQuickQuestions() {
+    try {
+      const res = await api<{ questions: string[]; version: string }>('/chat/suggestions')
+      if (res?.questions?.length) setQuickQuestions(res.questions)
+      if (res?.version) setQuickVersion(res.version)
+    } catch { /* 失败时保留兜底问题 */ }
+  }
 
   async function load(target: Page = page) {
     try {
@@ -855,6 +868,7 @@ export default function App() {
       if (target === 'ai') {
         const sessions = await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[])
         setChatSessions(sessions)
+        void loadQuickQuestions()
         // v5.3：每次点导航「问医生」都优先显示「新开启对话窗口」（空态 + 推荐问题），
         // 历史会话在左侧列表里点开即可；从其它页面带预设问题进来时同样落到新对话并填入问题
         if (pendingQuestion) {
@@ -888,6 +902,12 @@ export default function App() {
   }
 
   useEffect(() => { void load(page) }, [page, selectedMember, trendItem])
+
+  // v5.24：停留在问医生页时，家庭成员/体检/观测/提醒变化 → 推荐问题跟着更新
+  useEffect(() => {
+    if (page !== 'ai') return
+    void loadQuickQuestions()
+  }, [page, members.length, stats.observations, stats.attention, observations.length, reminders.length, selectedMember])
 
   // ESC 关闭参考区间弹窗（与成员弹窗、原件查看器一致）
   useEffect(() => {
@@ -1088,6 +1108,7 @@ export default function App() {
       setMemberModalOpen(false)
       setNotice(editing ? '成员已更新' : '成员已添加')
       await load()
+      void loadQuickQuestions()
     } catch (err) { setError((err as Error).message) }
   }
 
@@ -1280,6 +1301,8 @@ export default function App() {
         else if (finalMeta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
       }
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+      // v5.24：医生回答里可能执行了写操作（录入测量/改成员/加提醒…）→ 推荐问题随档案更新
+      if ((finalMeta.actions || []).some((a) => a.ok) || (finalMeta.saved_measurement_ids || []).length) void loadQuickQuestions()
     } catch (err) {
       setChatMessages((prev) => prev.filter((m) => m.id !== opts.tempId))
       setError((err as Error).message)
@@ -2347,7 +2370,7 @@ export default function App() {
           {chatMessages.length === 0 && <div className="doc-hero">
             <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
             <div className="doc-hero-sub">我了解全家每个人的健康档案（{members.map((m) => m.name).join('、')}）——可以问我体检报告、指标变化、生活方式或复查安排</div>
-            <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
+            <div className="doc-quick">{quickQuestions.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
           </div>}
           {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
             {chatMessages.map((msg) => {
