@@ -1690,9 +1690,17 @@ export default function App() {
   function renderDashboard() {
     const pending = reports.filter((r) => r.parse_status !== 'indexed' && r.parse_status !== 'failed')
     const latestUpdate = reports.filter((r) => !!r.report_date).sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))[0]?.report_date
+    const memberCount = members.length
+    const openReminders = reminders.filter((r) => r.status !== 'done')
+    const recentEvents = recentNodes.slice(0, 4)
+    const needCount = attentionRows.length
     return <>
+      {/* v5.27 家庭总览重排：页头 + 关键数字 → 双栏（左：需要关注 / 右：待办与截止提醒）→ 家庭成员 → 全家时间线 */}
       <div className="page-head">
-        <div><h1 className="page-title">家庭总览</h1><p className="page-sub">{members.length} 位成员 · 最近更新 {latestUpdate || '暂无报告'} · 全家健康档案速览</p></div>
+        <div><h1 className="page-title">家庭总览</h1><p className="page-sub">{memberCount} 位成员 · 最近更新 {latestUpdate || '暂无报告'} · 全家健康档案速览</p></div>
+        <span className="spacer" />
+        <button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />问医生</button>
+        <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </div>
       <div className="stat-row">
         <div className="stat"><span className="stat-label">家庭成员</span><span className="stat-value num">{stats.members}</span><span className="stat-note">成人与儿童</span></div>
@@ -1700,62 +1708,63 @@ export default function App() {
         <div className="stat"><span className="stat-label">待校对报告</span><span className="stat-value num">{pending.length}</span><span className="stat-note">确认后进入时间线</span></div>
         <div className="stat"><span className="stat-label">需关注指标</span><span className="stat-value num">{stats.attention}</span><span className="stat-note">偏高或偏低</span></div>
       </div>
-      <div className="card focus-card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>来自最近一次检查 · 点击直达指标</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('visit')}>生成就诊清单</button></div>
-        <ul className="ul-reset">
-          {attentionRows.slice(0, 5).map((o, i) => <li className="list-row" key={i}>
-            <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
-            <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
-          </li>)}
-          {attentionRows.length === 0 && <li className="list-row muted">暂无需关注指标</li>}
-        </ul>
-      </div>
-      <div className="two-col" style={{ marginBottom: 16 }}>
-        <div>
-          <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
-          <div className="grid-members">
-            {members.map((m) => {
-              const hasReport = reports.some((r) => r.member_id === m.id)
-              return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
-                <span className="avatar">{avatarChar(m.name)}</span>
-                <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{memberInfo(m)}</span><span className="member-line">{m.relation || '成员'}</span>
-                  <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
-                </span>
-              </button>
-            })}
-            {members.length === 0 && <p className="muted">还没有成员，先到「设置」添加一位</p>}
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-head"><h2 className="card-title">全家健康时间线</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('timeline')}>进入时间线</button></div>
+
+      <div className="home-grid">
+        {/* 左：全家的「需要关注」——最重要，放最上面左侧 */}
+        <div className="card focus-card">
+          <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>来自最近一次检查 · 点击直达指标</span><span className="spacer" /><span className="tag neg">{needCount} 项</span></div>
           <ul className="ul-reset">
-            {recentNodes.length === 0 && <li className="list-row muted">还没有健康事件，导入报告后自动生成</li>}
-            {recentNodes.slice(0, 5).map((n) => <li className="list-row" key={n.id}><span className="dot accent" /><span className="grow"><span className="row-title">{memberName(n.member_id)} · {n.title}</span><span className="row-sub">{n.date || '日期待确认'} · {n.kind === 'episode' ? '时间段' : '时间点'}{n.hospital ? ` · ${n.hospital}` : ''}</span></span>
+            {attentionRows.slice(0, 5).map((o, i) => <li className="list-row" key={i}>
+              <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
+              <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
+            </li>)}
+            {attentionRows.length === 0 && <li className="list-row muted">暂无需关注指标，继续保持。</li>}
+          </ul>
+          {attentionRows.length > 5 && <p className="muted home-more">还有 {attentionRows.length - 5} 项需关注 · <button className="link-view" onClick={() => setPage('timeline')}>在时间线查看全部</button></p>}
+        </div>
+
+        {/* 右：待办（待校对 + 复查提醒）——用户下一步要做的事 */}
+        <div className="card">
+          <div className="card-head"><h2 className="card-title">待办</h2><span className="muted" style={{ fontSize: 12 }}>待校对报告 + 复查提醒</span><span className="spacer" /><button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前选中成员的异常指标生成复查提醒">按异常生成</button></div>
+          <ul className="ul-reset todo-list">
+            {pending.slice(0, 3).map((r) => <li className="list-row" key={r.id}><span className="dot warn" /><span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.original_name || '新报告'} 待校对</span><span className="row-sub">校对后指标才会进入时间线</span></span><button className="btn sm" onClick={() => { setSelectedMember(r.member_id); openProof(r) }}>去校对</button></li>)}
+            {openReminders.sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 4).map((r) => <li className="list-row" key={r.id}>
+              <span className={`dot ${reminderDueClass(r.due_date)}`} />
+              <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · {dueText(r.due_date)}{r.source_message_id ? ' · 来自问医生' : ' · 异常指标生成'}</span></span>
+              <button className="btn sm" onClick={() => void updateReminder(r, { status: 'done' })}>完成</button>
+            </li>)}
+            {pending.length === 0 && openReminders.length === 0 && <li className="list-row muted">暂无待办：报告校对之后，复查提醒可在「问医生」的回答下点「一键加入复查提醒」生成。</li>}
+          </ul>
+          {openReminders.length > 4 && <p className="muted home-more">还有 {openReminders.length - 4} 条复查提醒 · <button className="link-view" onClick={() => setPage('member')}>去成员主页查看</button></p>}
+        </div>
+      </div>
+
+      {/* 家庭成员：一行卡片，信息不重复（姓名/关系在卡内一次说清） */}
+      <div className="home-section-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
+      <div className="home-bottom-grid">
+        <div className="grid-members home-members">
+          {members.map((m) => {
+            const hasReport = reports.some((r) => r.member_id === m.id)
+            return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
+              <span className="avatar">{avatarChar(m.name)}</span>
+              <span className="member-meta"><span className="member-name">{m.name} <span className="member-relation">{m.relation || '成员'}</span></span><span className="member-line">{memberInfo(m)}</span>
+                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
+              </span>
+            </button>
+          })}
+          {members.length === 0 && <p className="muted">还没有成员，先到「设置」添加一位</p>}
+        </div>
+
+        {/* 全家健康时间线：与家庭成员同排居右，作为「最近发生了什么」的补充 */}
+        <div className="card home-timeline">
+          <div className="card-head"><h2 className="card-title">全家健康时间线</h2><span className="muted" style={{ fontSize: 12 }}>最近 {recentEvents.length} 条</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('timeline')}>进入时间线 →</button></div>
+          <ul className="ul-reset">
+            {recentEvents.length === 0 && <li className="list-row muted">还没有健康事件，导入报告后自动生成</li>}
+            {recentEvents.map((n) => <li className="list-row" key={n.id}><span className="dot accent" /><span className="grow"><span className="row-title">{memberName(n.member_id)} · {n.title}</span><span className="row-sub">{n.date || '日期待确认'} · {n.kind === 'episode' ? '时间段' : '时间点'}{n.hospital ? ` · ${n.hospital}` : n.location ? ` · ${n.location}` : ''}</span></span>
               {n.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === n.report_id); if (r) openViewer(r) }}>原件</a> : null}
             </li>)}
           </ul>
         </div>
-      </div>
-      <div className="card" style={{ maxWidth: '100%' }}>
-        <div className="card-head"><h2 className="card-title">待办</h2><span className="muted" style={{ fontSize: 12 }}>待校对报告 + 复查提醒（到期提醒来自医生建议或异常指标）</span><span className="spacer" />
-          <button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前选中成员的异常指标生成复查提醒">按异常指标生成提醒</button>
-          <button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />去问医生</button>
-        </div>
-        <ul className="ul-reset todo-list">
-          {pending.slice(0, 3).map((r) => <li className="list-row" key={r.id}><span className="dot warn" /><span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.original_name || '新报告'} 待校对</span><span className="row-sub">校对后指标才会进入时间线</span></span><button className="btn sm" onClick={() => { setSelectedMember(r.member_id); openProof(r) }}>去校对</button></li>)}
-          {reminders.filter((r) => r.status !== 'done').sort((a, b) => a.due_date.localeCompare(b.due_date)).map((r) => <li className="list-row" key={r.id}>
-            <span className={`dot ${reminderDueClass(r.due_date)}`} />
-            <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}{r.source_message_id ? null : <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 异常指标生成</span>}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : null}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · {dueText(r.due_date)}</span></span>
-            <button className="btn sm" onClick={() => void updateReminder(r, { status: 'done' })}>完成</button>
-            <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
-          </li>)}
-          {reminders.filter((r) => r.status === 'done').slice(0, 2).map((r) => <li className="list-row muted" key={`done-${r.id}`}>
-            <span className="dot pos" />
-            <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · 已完成</span></span>
-            <button className="btn sm" onClick={() => void updateReminder(r, { status: 'open' })}>重新打开</button>
-          </li>)}
-          {pending.length === 0 && reminders.length === 0 && <li className="list-row muted">暂无待办：报告都在校对之后，复查提醒可在「问医生」的回答下点「一键加入复查提醒」生成。</li>}
-        </ul>
       </div>
     </>
   }
