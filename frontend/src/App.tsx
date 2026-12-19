@@ -79,8 +79,8 @@ const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: strin
   { label: '健康档案', items: [
     { id: 'dashboard', label: '家庭总览', icon: 'home' },
     { id: 'member', label: '成员主页', icon: 'users' },
-    { id: 'report', label: '综合报告', icon: 'chart' },
     { id: 'timeline', label: '健康时间线', icon: 'clock' },
+    { id: 'report', label: '综合报告', icon: 'chart' },
   ] },
   { label: '报告与工具', items: [
     { id: 'import', label: '上传报告', icon: 'upload' },
