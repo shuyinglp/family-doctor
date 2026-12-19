@@ -36,7 +36,7 @@ import {
 } from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
-type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings'
+type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -56,6 +56,7 @@ const ICONS: Record<string, ReactNode> = {
   alert: <><path d="M12 4 2.5 20h19z" /><path d="M12 10v4.5M12 17.5v.5" /></>,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   down: <path d="m6 9 6 6 6-6" />,
+  chevronLeft: <path d="m14 6-6 6 6 6" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></>,
   server: <><rect x="4" y="4" width="16" height="6" rx="1.5" /><rect x="4" y="14" width="16" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
 }
@@ -69,7 +70,7 @@ const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: strin
     { id: 'dashboard', label: '家庭总览', icon: 'home' },
     { id: 'member', label: '成员主页', icon: 'users' },
     { id: 'timeline', label: '健康时间线', icon: 'clock' },
-    { id: 'trend', label: '指标趋势', icon: 'chart' },
+    { id: 'report', label: '综合报告', icon: 'chart' },
   ] },
   { label: '报告与分析', items: [
     { id: 'import', label: '报告导入', icon: 'upload' },
@@ -87,6 +88,7 @@ const PAGE_META: Record<Page, [string, string]> = {
   member: ['成员主页', '个人健康档案 · 由报告自动汇聚，无手动录入'],
   timeline: ['健康时间线', '按事件类型与日期筛选 · 全部来自报告'],
   trend: ['指标趋势', '同一指标的历次结果变化 · 儿科使用独立区间'],
+  report: ['综合健康报告', '异常提醒 + 关键指标变化 + 人体健康画像 · 由历史报告自动汇总'],
   import: ['报告导入', 'PDF 与照片导入后自动识别，结果需人工确认才入库'],
   reports: ['报告与校对', '核对识别结果，未确认的字段不会进入时间线'],
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
@@ -536,6 +538,15 @@ export default function App() {
         await loadHealthProfile()
       }
       if (target === 'timeline') await loadTimeline()
+      if (target === 'report' && selectedMember) {
+        const [obs, reportList] = await Promise.all([
+          api<Observation[]>(`/observations?member_id=${selectedMember}`),
+          api<Report[]>('/reports'),
+        ])
+        setObservations(obs)
+        setReports(reportList)
+        await loadHealthProfile()
+      }
       if (target === 'trend' && selectedMember) {
         const child = m.find((x) => x.birth_date && ageMonths(x.birth_date) < 144)
         const [growthRows, obs] = await Promise.all([
@@ -1231,7 +1242,7 @@ export default function App() {
       <div className="segmented" style={{ marginBottom: 16 }}>
         <button className="active">档案</button>
         <button onClick={() => setPage('timeline')}>时间线</button>
-        <button onClick={() => setPage('trend')}>指标</button>
+        <button onClick={() => setPage('report')}>指标</button>
         <button onClick={() => setPage('reports')}>报告</button>
         <button onClick={() => setPage('ai')}>AI 分析</button>
       </div>
@@ -1382,6 +1393,25 @@ export default function App() {
   }
 
   // ── 4. 指标趋势（严格对齐原型 §638-698）────────────────────────
+  // ── 9.5 综合健康报告（v4.4）：异常提醒 + 关键指标变化 + 人体健康画像 同页 ──
+  function renderReport() {
+    const km = healthProfile?.key_metrics
+    return <>
+      <div className="page-head">
+        <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {healthProfile?.report_count ?? 0} 次体检报告自动汇总（{healthProfile?.report_dates?.join('、') || '—'}）</p></div>
+        <span className="spacer" />
+        <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>
+      </div>
+      {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
+      {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}
+      {km && km.rows.length > 0 && <>
+        <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
+        <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
+      </>}
+      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
+    </>
+  }
+
   function renderTrend() {
     const ITEM_LABEL: Record<string, string> = { GLU: '空腹血糖', LDL_C: '低密度脂蛋白胆固醇', TC: '总胆固醇', HGB: '血红蛋白', CREA: '肌酐', UA: '血清尿酸', TG: '甘油三酯' }
     const TREND_ITEMS = [['GLU', '空腹血糖'], ['LDL_C', '低密度脂蛋白胆固醇'], ['TC', '总胆固醇'], ['HGB', '血红蛋白'], ['CREA', '肌酐'], ['UA', '血清尿酸']]
@@ -1424,6 +1454,7 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}</p></div>
         <span className="spacer" />
+        <button className="btn sm" onClick={() => setPage('report')} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回综合报告</button>
         <div className="segmented">
           <button className={trendRange === 3 ? 'active' : ''} onClick={() => setTrendRange(3)}>3 月</button>
           <button className={trendRange === 6 ? 'active' : ''} onClick={() => setTrendRange(6)}>6 月</button>
@@ -1431,11 +1462,6 @@ export default function App() {
           <button className={trendRange === 0 ? 'active' : ''} onClick={() => setTrendRange(0)}>全部</button>
         </div>
       </div>
-      {healthProfile?.key_metrics && healthProfile.key_metrics.rows.length > 0 && <>
-        <AbnormalMetricsCard km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} />
-        <MetricChangeGrid km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} />
-      </>}
-      {healthProfile && <BodyProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
       <div className="two-col">
         <div className="stack">
           <div className="chart-wrap">
@@ -1994,6 +2020,7 @@ export default function App() {
     member: renderMember,
     timeline: renderTimeline,
     trend: renderTrend,
+    report: renderReport,
     import: renderImport,
     reports: renderReports,
     proof: renderReports,
