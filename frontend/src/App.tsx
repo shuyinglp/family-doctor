@@ -169,9 +169,6 @@ function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; activ
       <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f2eee6" /></linearGradient>
     </defs>
     <rect x="0" y="0" width="240" height="340" rx="14" fill="url(#bodyBg)" />
-    {/* 背景分区：内容=解剖器官，附注=系统/风险类 */}
-    <rect x="134" y="20" width="94" height="92" rx="12" fill="rgba(192,57,43,.03)" stroke="rgba(192,57,43,.30)" strokeDasharray="3 3" />
-    <text x="140" y="32" fontSize="8.5" fill="#b05348">系统 / 风险（非单一器官）</text>
     {/* 身体轮廓 */}
     <g fill="#fffdfa" stroke="#c3d1ca" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
       {/* 头部：颅顶椭圆 + 下颌轮廓 + 耳 */}
@@ -204,11 +201,6 @@ function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; activ
     <Slot k="spleen"><ellipse cx="83" cy="156" rx="5" ry="8.5" fill={fill('spleen')} stroke={stroke('spleen')} strokeWidth="1" /></Slot>
     <Slot k="kidney"><ellipse cx="85" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /><ellipse cx="113" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /></Slot>
     <Slot k="urinary"><path d="M96 180 v12" fill="none" stroke={stroke('urinary')} strokeWidth="2.2" /><circle cx="96" cy="196" r="4.6" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1.1" /></Slot>
-    {/* 系统 / 风险类（附注，非单一器官） */}
-    <Slot k="tumor"><circle cx="152" cy="58" r="7.5" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /><text x="165" y="61" fontSize="8" fill="#6d655a">肿瘤标志物</text></Slot>
-    <Slot k="blood"><path d="M152 70 q6 9 0 14 q-6 -5 0 -14 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1.1" /><text x="165" y="81" fontSize="8" fill="#6d655a">血液</text></Slot>
-    <Slot k="metabolic"><circle cx="152" cy="90" r="7" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M148.5 90 h7 M152 86.5 v7" stroke={stroke('metabolic')} strokeWidth="1.5" /><text x="165" y="93" fontSize="8" fill="#6d655a">代谢</text></Slot>
-    <Slot k="general"><rect x="145" y="100" width="13" height="13" rx="4" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.1" /><text x="165" y="110" fontSize="8" fill="#6d655a">一般检查</text></Slot>
     {/* 底部图注 */}
     <g fontSize="8.5" fill="#8a8275">
       <text x="12" y="330">正面示意 · 器官按解剖关系排布</text>
@@ -235,10 +227,14 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
   // 选中部位的器官（用于显示系统名 + 该部位对应的器官 + 可回跳的指标）
   const activeOrgan = active ? (profile.organs || []).find((g) => slotForOrgan(g.organ).includes(active)) : undefined
   const activeItems = activeOrgan?.item_codes || []
-  // 所有部位（按 有发现 → 无发现 排序）
-  const slotList = Object.entries(issuesBySlot).map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
+  // 人体图上的器官部位（排除系统/风险类槽位——它们归到右侧「系统 / 风险」小标签组）
+  const SYSTEM_SLOTS = ['blood', 'metabolic', 'tumor', 'general']
+  const slotList = Object.entries(issuesBySlot).filter(([k]) => !SYSTEM_SLOTS.includes(k)).map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
     .sort((a, b) => (a.status === 'normal' ? 1 : 0) - (b.status === 'normal' ? 1 : 0))
-  const abnormalCount = slotList.filter((s) => s.status !== 'normal').length
+  // 系统 / 风险 小标签组
+  const sysList = Object.entries(issuesBySlot).filter(([k]) => SYSTEM_SLOTS.includes(k))
+    .map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
+  const abnormalCount = [...slotList, ...sysList].filter((s) => s.status !== 'normal').length
   const totalIssues = profile.organs.reduce((n, g) => n + g.issues.length, 0)
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
@@ -257,7 +253,7 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
           <span><i className="lg-dot" style={{ background: '#dfeae4' }} />暂无异常</span>
           <span><i className="lg-dot ring" />红点 = 有发现</span>
         </div>
-        <p className="hp-note">内容为示意：器官位置按解剖关系排布，颜色只表示“该部位在报告中有发现”，不是医学定位，也不做诊断。右框为系统/风险类（血液、代谢、肿瘤标志物、一般检查），不对应单一器官。</p>
+        <p className="hp-note">内容为示意：器官位置按解剖关系排布，颜色只表示“该部位在报告中有发现”，不是医学定位，也不做诊断。血液、代谢、肿瘤标志物、一般检查等“系统 / 风险”类发现不对应单一器官，放在右侧标签里。</p>
       </div>
       {/* 右：摘要 + 选中部位问题 */}
       <div className="hp-body-side">
@@ -266,6 +262,13 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
           <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
             {s.label}<b>{s.issues.length}</b>
           </button>)}</div>
+          {sysList.length > 0 && <div className="hp-sys-row">
+            <span className="hp-sys-label">系统 / 风险</span>
+            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
+              {s.label}<b>{s.issues.length}</b>
+            </button>)}
+            <span className="hp-sys-note">非单一器官</span>
+          </div>}
         </div>
         {active && <div className="hp-body-issues">
           <div className="hp-body-issues-head">

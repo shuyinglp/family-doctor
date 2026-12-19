@@ -531,3 +531,9 @@ label.full{flex-basis:100%}
 .hp-items-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 .hp-item-chip{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:1px 7px;font-size:11px;font-family:var(--mono,"IBM Plex Mono",monospace);color:var(--text-2);cursor:pointer}
 .hp-item-chip:hover{border-color:var(--accent);color:var(--accent)}
+
+/* 系统/风险 小标签行（人体图外，右侧） */
+.hp-sys-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.hp-sys-label{font-size:11px;color:#b05348;letter-spacing:.02em}
+.hp-pill.sys{border-style:dashed}
+.hp-sys-note{font-size:10.5px;color:var(--text-3,#9a948a)}
