@@ -537,3 +537,9 @@ label.full{flex-basis:100%}
 .hp-sys-label{font-size:11px;color:#b05348;letter-spacing:.02em}
 .hp-pill.sys{border-style:dashed}
 .hp-sys-note{font-size:10.5px;color:var(--text-3,#9a948a)}
+
+/* v4.4.3 问题行：标题不再截断（允许换行），完整显示；参考值/详情一行小字 */
+.hp-issue-row{flex-wrap:wrap;align-items:flex-start;row-gap:2px}
+.hp-issue-title{flex:1 1 200px;white-space:normal;word-break:break-word;line-height:1.45}
+.hp-issue-meta{flex:0 0 auto;font-size:11px;color:var(--text-3,#9a948a);font-family:var(--mono,"IBM Plex Mono",monospace);white-space:nowrap}
+.hp-issue-sub{flex:1 0 100%;font-size:11.5px;color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}

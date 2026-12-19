@@ -200,11 +200,22 @@ def build_health_profile(db: Session, member_id: int) -> dict[str, Any]:
 
 
 def _finding_rank(f: ReportFinding, report_by_id: dict) -> tuple:
-    """同一问题的多条发现去重排序：最近的报告优先；主检建议 > 检查结论 > 科室小结。"""
+    """同一问题的多条发现去重排序：标题完整优先（避免 OCR 截断的残句）；最近的报告优先；主检建议 > 检查结论 > 科室小结。"""
     rep = report_by_id.get(f.report_id)
     d = rep.report_date if (rep and rep.report_date) else date.min
     kind_rank = {"advisory": 0, "exam_result": 1, "department": 2, "questionnaire": 3}.get(f.kind, 9)
-    return (-d.toordinal(), kind_rank, f.id)
+    broken = _title_incomplete(f.title)
+    return (1 if broken else 0, -d.toordinal(), kind_rank, f.id)
+
+
+def _title_incomplete(title: str) -> bool:
+    """标题是否疑似被截断（括号未闭合 / 以半角括号或连字符结尾）。"""
+    t = (title or "").strip()
+    if not t:
+        return True
+    if t.count("（") != t.count("）") or t.count("(") != t.count(")"):
+        return True
+    return t.endswith(("-", "(", "（", "、", "，"))
 
 
 def _dedupe(findings: list, report_by_id: dict) -> list:

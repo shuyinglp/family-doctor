@@ -141,6 +141,17 @@ function slotForOrgan(organ: string): string[] {
   const hits = Object.keys(ORGAN_SLOT_KEYS).filter((k) => organ.includes(k) || k.includes(organ))
   return hits.length ? ORGAN_SLOT_KEYS[hits[0]] : []
 }
+// 发现详情清洗：去掉 PDF 抽文本带来的多余空格、审签/审核尾巴
+function cleanDetail(text: string): string {
+  let t = (text || '').replace(/[\u4e00-\u9fa5A-Za-z0-9%.,，。；;、：:（()）～~<>≤≥+\-\/*× ]+[\n\r]?[\u4e00-\u9fa5A-Za-z0-9%.,，。；;、：:（()）～~<>≤≥+\-\/*× ]*/g, m => m)
+  t = t.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1')
+  t = t.replace(/[\s\u3000]+/g, ' ').trim()
+  t = t.replace(/\s*(初审|终审|审核|复核)?(医师|医生|时间|日期)?\s*[:：]?\s*(\d{4}-\d{2}-\d{2})?\s*[，。]?\s*$/, '')
+  t = t.replace(/\s*(初审|终审)(医师|时间|日期)?\s*[:：]\s*\d{4}-\d{2}-\d{2}\s*[，。]?/g, '')
+  t = t.replace(/\s*(初审|终审)(医师|时间|日期)?\s*[:：]\s*/g, '')
+  return t.trim()
+}
+
 // 颜色：异常 / 待关注 / 正常
 const SLOT_STATUS = (issues: OrganIssue[] | undefined) => {
   if (!issues || !issues.length) return 'normal'
@@ -150,14 +161,14 @@ const SLOT_STATUS = (issues: OrganIssue[] | undefined) => {
 }
 
 // ── 人体图（正面示意图，非医学绘图；只表示部位相关性） ──────────────
-function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; active: string; onPick: (key: string) => void }) {
+function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProfile; active: string; selected: string; onPick: (key: string) => void }) {
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
   const st = (key: string) => SLOT_STATUS(issuesBySlot[key])
   const fill = (key: string) => st(key) === 'danger' ? '#e8a99c' : st(key) === 'warn' ? '#f4cf96' : '#dfeae4'
   const stroke = (key: string) => st(key) === 'normal' ? '#9dbba9' : '#b05348'
   const has = (key: string) => !!issuesBySlot[key] && issuesBySlot[key].length > 0
-  const on = (key: string) => active === key
+  const on = (key: string) => selected === key
   const Slot = ({ k, children }: { k: string; children: ReactNode }) => (
     <g className={`body-slot ${has(k) ? 'is-clickable' : ''} ${on(k) ? 'is-active' : ''}`} onClick={() => has(k) && onPick(k)}>
       {children}
@@ -219,6 +230,20 @@ const DOT: Record<string, [number, number]> = {
 
 function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void; onPick?: (code: string) => void }) {
   const [active, setActive] = useState('')
+  const [selected, setSelected] = useState('')
+  const pickSlot = (k: string) => {
+    if (selected === k) { setSelected(''); setActive(''); return }
+    setSelected(k); setActive(k)
+    // 选中后把「该部位发现」滚到视野内，避免胶囊在下方被截断看不到
+    window.setTimeout(() => {
+      const el = document.querySelector('.hp-body-issues')
+      if (el && !el.scrollIntoView) return
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      const card = document.querySelector('.hp-card')
+      const rect = el?.getBoundingClientRect()
+      if (card && rect && rect.bottom > window.innerHeight) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }, 60)
+  }
   const hasData = profile.report_count > 0
   const issuesBySlot: Record<string, OrganIssue[]> = {}
   for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
@@ -246,7 +271,7 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
     {hasData && <div className="hp-body-grid">
       {/* 左：人体图 */}
       <div className="hp-body-figure">
-        <BodyFigure profile={profile} active={active} onPick={(k) => setActive(k === active ? '' : k)} />
+        <BodyFigure profile={profile} active={active} selected={selected} onPick={pickSlot} />
         <div className="hp-legend">
           <span><i className="lg-dot" style={{ background: '#e8a99c' }} />需关注</span>
           <span><i className="lg-dot" style={{ background: '#f4cf96' }} />提示</span>
@@ -259,12 +284,12 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
       <div className="hp-body-side">
         <div className="hp-body-summary">
           <div><b className="hp-num">{abnormalCount}</b> 个部位有需要关注的发现 <span className="muted">· 共 {totalIssues} 条</span></div>
-          <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
+          <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)}>
             {s.label}<b>{s.issues.length}</b>
           </button>)}</div>
           {sysList.length > 0 && <div className="hp-sys-row">
             <span className="hp-sys-label">系统 / 风险</span>
-            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
+            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)}>
               {s.label}<b>{s.issues.length}</b>
             </button>)}
             <span className="hp-sys-note">非单一器官</span>
@@ -276,11 +301,12 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
             {activeOrgan && <span className="hp-sys-tag">{activeOrgan.system}</span>}
             <span className="muted"> · {activeIssues.length} 条发现</span>
           </div>
-          {activeIssues.map((issue, i) => <button key={i} className="hp-issue-row" onClick={() => onView(issue.report_id, issue.source_page)} title={issue.detail}>
+          {activeIssues.map((issue, i) => <button key={i} className="hp-issue-row" onClick={() => onView(issue.report_id, issue.source_page)} title={`${issue.title}${issue.detail ? '：' + issue.detail : ''}`}>
             <span className={`tag ${issue.severity === 'important' ? 'neg' : 'warn'}`}>{issue.severity === 'important' ? '需关注' : '提示'}</span>
             <span className="hp-issue-title">{issue.title}</span>
             <span className="hp-issue-date">{issue.date}</span>
             <span className="hp-issue-arrow">原件 →</span>
+            {issue.detail && issue.detail.trim() && issue.detail.trim() !== issue.title.trim() && <span className="hp-issue-sub">{cleanDetail(issue.detail)}</span>}
           </button>)}
           {activeItems.length > 0 && <div className="hp-items-row">
             <span className="muted" style={{ fontSize: 11.5 }}>该部位相关指标</span>
