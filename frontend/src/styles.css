@@ -754,8 +754,13 @@ label.full{flex-basis:100%}
 .tl-year{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 20px;padding:0 0 26px}
 .tl-year:last-child{padding-bottom:4px}
 .tl-year-side{position:relative;display:flex;flex-direction:column;align-items:flex-end;padding-top:2px}
-.tl-year-num{font-family:var(--mono);font-size:34px;line-height:1;font-weight:700;color:var(--text);letter-spacing:-.02em}
+.tl-year-num{font-family:var(--mono);font-size:30px;line-height:1;font-weight:700;color:var(--text);letter-spacing:-.02em}
 .tl-year-num small{display:block;font-family:inherit;font-size:11px;font-weight:400;color:var(--muted);margin-top:6px;letter-spacing:.05em}
+.tl-year-axis{position:absolute;right:-11px;top:6px;bottom:-26px;width:2px;border-radius:2px;
+  background:linear-gradient(180deg, rgba(47,107,90,.55), rgba(47,107,90,.18))}
+.tl-year:last-child .tl-year-axis{display:none}
+.tl-year-dot{position:absolute;right:-15px;top:8px;width:10px;height:10px;border-radius:50%;
+  background:var(--card);border:2px solid var(--accent);z-index:1}
 .tl-year-body{min-width:0;display:flex;flex-direction:column;gap:18px}
 .tl-month-block{min-width:0}
 .tl-month-label{display:flex;align-items:center;gap:10px;margin:2px 0 10px}
@@ -780,5 +785,7 @@ label.full{flex-basis:100%}
 .episode-inner .episode-report .tl-date{width:46px}
 @media (max-width:1100px){
   .tl-year{grid-template-columns:44px minmax(0,1fr);gap:0 14px}
-  .tl-year-num{font-size:26px}
+  .tl-year-num{font-size:24px}
+  .tl-year-axis{right:-9px}
+  .tl-year-dot{right:-13px}
 }

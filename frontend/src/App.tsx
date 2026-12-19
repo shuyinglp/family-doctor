@@ -2032,6 +2032,8 @@ export default function App() {
             return <div className="tl-year" key={year}>
               <div className="tl-year-side">
                 <div className="tl-year-num">{year === '日期待确认' ? '?' : year}<small>{total} 条记录</small></div>
+                <span className="tl-year-dot" />
+                <span className="tl-year-axis" />
               </div>
               <div className="tl-year-body">
                 {months.map((m) => <div className="tl-month-block" key={m.key}>
