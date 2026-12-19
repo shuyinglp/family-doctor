@@ -2250,7 +2250,7 @@ export default function App() {
               if (msg.role === 'user') return <div key={msg.id} className="question">
                 {msg.content}
                 {msg.attachment_file && msg.attachment_url && <div className="doc-attach-view"><a className="doc-attach-thumb" href={msg.attachment_url} target="_blank" rel="noreferrer" title="查看原图 / 原文件">
-                  {(msg.attachment_url || '').match(/\.(png|jpe?g|webp|bmp|gif)$/i) || (!msg.attachment_name && true) ? <img src={msg.attachment_url} alt={msg.attachment_name || '附件'} /> : <Icon name="file" />}
+                  {/\.(png|jpe?g|webp|bmp|gif)$/i.test(msg.attachment_name || '') ? <img src={msg.attachment_url} alt={msg.attachment_name || '附件'} /> : <Icon name="file" />}
                   <span>{msg.attachment_name || '附件'}</span>
                 </a></div>}
                 {msg.id > 0 && <div className="doc-msg-actions">
