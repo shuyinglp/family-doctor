@@ -400,3 +400,20 @@ label.full{flex-basis:100%}
 .empty-guide{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:4px 0}
 .empty-guide p{margin:0}
 .tl-empty .btn{margin-top:0}
+
+/* ── v4.2 人体健康画像（器官分布）────────────────────────── */
+.hp-organs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.hp-organ{border:1px solid var(--line);border-radius:10px;padding:10px 10px 8px;background:var(--card)}
+.hp-organ.has-issue{border-color:rgba(192,57,43,.35);background:rgba(192,57,43,.03)}
+.hp-organ-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.hp-organ-name{font-size:13px;font-weight:600;color:var(--text)}
+.hp-organ-count{font-size:11px;color:#c0392b;background:rgba(192,57,43,.12);border-radius:10px;padding:1px 6px}
+.hp-organ-issues{display:flex;flex-wrap:wrap;gap:4px}
+.hp-issue{border:0;background:none;padding:0;cursor:pointer}
+.hp-issue .tag{font-size:11px}
+.hp-diff{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.hp-diff-col{display:flex;flex-direction:column;gap:4px;font-size:12px;align-items:flex-start}
+.hp-diff-col .link-view{font-size:12px;text-align:left}
+.hp-num-row{display:flex;flex-wrap:wrap;gap:8px}
+.hp-num-chip{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--raised,#faf8f4)}
+.hp-num-chip .neg{color:#c0392b}.hp-num-chip .pos{color:#2f6b5a}

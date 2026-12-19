@@ -310,3 +310,69 @@ export interface ReferenceRange {
   text: string
   source: string
 }
+
+// ── v4.2 健康画像（人体器官分布）───────────────────────────────
+export interface OrganIssue {
+  title: string
+  detail: string
+  severity: string
+  kind: string
+  date: string
+  report_id: number
+  source_page: number | null
+  report_name: string
+}
+
+export interface OrganGroup {
+  organ: string
+  issues: OrganIssue[]
+  count: number
+}
+
+export interface FindingItem {
+  title: string
+  detail: string
+  value: string
+  severity: string
+  organ: string
+  report_id: number
+  source_page: number | null
+  report_date: string
+}
+
+export interface FindingGroup {
+  kind: string
+  label: string
+  items: FindingItem[]
+}
+
+export interface NumericChange {
+  item_code: string
+  item_name: string
+  unit: string
+  first_date: string
+  first: number
+  last_date: string
+  last: number
+  delta: number
+  direction: string
+}
+
+export interface HealthProfile {
+  member_id: number
+  member_name: string
+  relation: string
+  birth_date: string | null
+  gender: string
+  age_text: string
+  report_count: number
+  report_dates: string[]
+  organs: OrganGroup[]
+  findings: FindingGroup[]
+  diff: {
+    new: { title: string; organ: string; severity: string; date: string; report_id: number; source_page: number | null }[]
+    persisted: { title: string; organ: string; severity: string; date: string; report_id: number; source_page: number | null }[]
+    resolved: { title: string; organ: string; date: string }[]
+  }
+  numeric_changes: NumericChange[]
+}

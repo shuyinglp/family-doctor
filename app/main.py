@@ -9,6 +9,7 @@ from .api import (
     chat,
     data,
     growth,
+    health_profile,
     insights,
     members,
     models_config,
@@ -59,6 +60,7 @@ app.include_router(chat.router, prefix="/api")
 app.include_router(visit.router, prefix="/api")
 app.include_router(reminders.router, prefix="/api")
 app.include_router(reference_ranges.router, prefix="/api")
+app.include_router(health_profile.router, prefix="/api")
 app.include_router(growth.router, prefix="/api")
 app.include_router(wearable.router, prefix="/api")
 app.include_router(models_config.router, prefix="/api")

@@ -157,6 +157,14 @@ def process_report(report_id: int) -> None:
             summary_model = "local-fallback"
         save_report_summaries(db, report.id, summary_rows, summary_source, summary_model)
 
+        # v4.2 健康数据库：抽取非数值类体检数据（主检建议/影像结论/科室小结/问卷）
+        try:
+            from .profile_extract import extract_profile_findings, save_findings
+            findings = extract_profile_findings(text)
+            save_findings(db, report, findings)
+        except Exception:
+            pass  # 非数值抽取失败不阻断解析主流程
+
         job.stage = "awaiting_review"
         job.status = "awaiting_review"
         job.source = source

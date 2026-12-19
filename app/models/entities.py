@@ -418,3 +418,42 @@ class ModelConfig(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
+
+
+class ReportFinding(Base):
+    """体检报告里的非数值信息（v4.2 健康数据库）：主检建议 / 影像结论 / 科室小结 / 问卷答案。
+
+    与 Observation（数值指标）互补——体检报告除了指标，还有：
+      - 主检报告「医师建议」：肺结节影、脂肪肝、双肾结晶……
+      - 影像/彩超/DR 结论：颈动脉正常、胸部 CT、颈椎 DR……
+      - 健康体检问卷：吸烟/饮酒/睡眠/运动/饮食/家族史……
+      - 各科室小结：内科、外科、眼耳鼻喉……
+    每条都带来源页码，可点回原件（HR-1）。
+    """
+
+    __tablename__ = "report_findings"
+    __table_args__ = (
+        UniqueConstraint("report_id", "kind", "organ", "title", name="uq_report_finding"),
+        Index("ix_finding_member", "member_id"),
+        Index("ix_finding_report", "report_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), nullable=False)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
+    # finding 类型：advisory(主检建议) / exam_result(影像等检查结论) / department(科室小结) / questionnaire(问卷答案)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="advisory")
+    # 器官归类（头/眼/耳鼻喉/口腔/颈/胸腔/心脏/甲状腺/肝/胆/胰/脾/肾/胃肠/脊柱/泌尿生殖/其他）
+    organ: Mapped[str] = mapped_column(String(24), nullable=False, default="其他")
+    title: Mapped[str] = mapped_column(String(128), nullable=False)      # 问题名（肺结节影 / 脂肪肝 / 吸烟）
+    detail: Mapped[str] = mapped_column(Text, default="", nullable=False)  # 原文描述 / 建议
+    value: Mapped[str] = mapped_column(String(128), default="", nullable=False)  # 问卷的答案等
+    severity: Mapped[str] = mapped_column(String(16), default="info", nullable=False)  # info / attention / important
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_quote: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(16), default="rule", nullable=False)  # rule / llm
+    confidence: Mapped[float] = mapped_column(Float, default=0.8, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+
+    member: Mapped[Member] = relationship()
+    report: Mapped[Report] = relationship()

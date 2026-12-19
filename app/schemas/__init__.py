@@ -622,3 +622,41 @@ class ReferenceRangeOut(ORMModel):
     high: float | None
     text: str
     source: str
+
+
+# ── v4.2 健康数据库：体检报告非数值信息 + 人体健康画像 ────────────────
+class ReportFindingOut(ORMModel):
+    id: int
+    report_id: int
+    member_id: int
+    kind: str      # advisory / exam_result / department / questionnaire
+    organ: str     # 器官归类
+    title: str
+    detail: str
+    value: str
+    severity: str  # info / attention / important
+    source_page: int | None
+    source_quote: str
+    source: str
+    confidence: float
+
+
+class HealthProfileOut(BaseModel):
+    """成员健康画像：基础信息 + 器官分布 + 历史报告覆盖 + 非数值发现。"""
+
+    member_id: int
+    member_name: str
+    relation: str
+    birth_date: str | None
+    gender: str
+    age_text: str
+    report_count: int
+    report_dates: list[str]
+    # 器官 → 问题列表（只含异常/需注意的）
+    organs: list[dict]          # {organ, issues: [{title, detail, severity, date, report_id, source_page}], count}
+    # 全部非数值发现（按 kind 分组）
+    findings: list[dict]
+    # 跨期对比（两期都有的问题：新增/持续/消失）
+    diff: dict                  # {new: [], persisted: [], resolved: []}
+    # 数值指标跨期（单位归一后可比的）
+    numeric_changes: list[dict] = []

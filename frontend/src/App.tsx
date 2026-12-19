@@ -25,6 +25,7 @@ import {
   type ReportSummary,
   type TimelineNode,
   type Stats,
+  type HealthProfile,
   type SummaryContent,
   type TrendPoint,
   type VisitPlan,
@@ -105,6 +106,52 @@ const emptyObservation = {
 interface AttentionRow { member_id: number; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string }
 interface RecentNode { id: number; member_id: number; title: string; date: string; end_date: string; kind: string; eventType: string; report_id: number | null; hospital: string; reportCount: number }
 
+
+// ── v4.2 人体健康画像卡：器官分布（对应体检报告“健康警示灯”）───────────
+const ORGAN_ICON: Record<string, string> = {
+  '眼': '眼', '耳鼻喉': '耳鼻喉', '口腔': '口腔', '甲状腺': '甲状腺', '胸腔/肺': '肺',
+  '心脏': '心', '肝': '肝', '胆': '胆', '胰': '胰', '脾': '脾', '肾': '肾', '胃肠': '胃肠',
+  '脊柱/颈椎': '颈/腰', '泌尿/前列腺': '泌尿', '头颈/血管': '血管', '内分泌/代谢': '代谢',
+  '血液': '血', '肿瘤标志物': '肿标', '一般检查': '一般', '其他': '其他',
+}
+
+function HealthProfileCard({ profile, onView }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void }) {
+  const hasData = profile.report_count > 0
+  return <div className="card hp-card" style={{ marginBottom: 16 }}>
+    <div className="card-head">
+      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 由 {profile.report_count} 次体检报告汇总（{profile.report_dates.join('、') || '—'}）</span></h2>
+      <span className="spacer" />
+      <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
+    </div>
+    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检报告数据。</p>}
+    {hasData && <>
+      <div className="hp-organs">
+        {profile.organs.map((g) => <div key={g.organ} className="hp-organ has-issue">
+          <div className="hp-organ-head"><span className="hp-organ-name">{ORGAN_ICON[g.organ] || g.organ}</span><span className="hp-organ-count">{g.count}</span></div>
+          <div className="hp-organ-issues">
+            {g.issues.slice(0, 3).map((issue, i) => <button key={i} className="hp-issue" onClick={() => onView(issue.report_id, issue.source_page)} title={issue.detail}>
+              <span className={`tag ${issue.severity === 'important' ? 'neg' : 'warn'}`}>{issue.title.slice(0, 14)}{issue.title.length > 14 ? '…' : ''}</span>
+            </button>)}
+            {g.issues.length > 3 && <span className="muted" style={{ fontSize: 11 }}>+{g.issues.length - 3}</span>}
+          </div>
+        </div>)}
+      </div>
+      {profile.diff && (profile.diff.new.length > 0 || profile.diff.persisted.length > 0 || profile.diff.resolved.length > 0) && <div className="hp-diff" style={{ marginTop: 12 }}>
+        <div className="hp-diff-col"><span className="tag neg">新出现</span>{profile.diff.new.slice(0, 8).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
+        <div className="hp-diff-col"><span className="tag warn">持续存在</span>{profile.diff.persisted.slice(0, 8).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
+        <div className="hp-diff-col"><span className="tag">本次未见</span>{profile.diff.resolved.slice(0, 8).map((x, i) => <span key={i} className="muted">{x.title}</span>)}</div>
+      </div>}
+      {profile.numeric_changes.length > 0 && <div style={{ marginTop: 12 }}>
+        <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>数值变化（单位统一后可比 · {profile.numeric_changes.length} 项）</div>
+        <div className="hp-num-row">{profile.numeric_changes.map((c) => <span key={c.item_code} className="hp-num-chip" title={`${c.first_date} → ${c.last_date}`}>
+          {c.item_name} <b>{c.first} → {c.last}</b> {c.unit} <span className={c.direction === 'up' ? 'neg' : c.direction === 'down' ? 'pos' : 'muted'}>{c.direction === 'up' ? '↑' : c.direction === 'down' ? '↓' : '→'}</span>
+        </span>)}</div>
+      </div>}
+      <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>器官标签来自报告原文的「主检建议 / 影像结论 / 科室小结」，点击可回原件对应页；不诊断、不作为医疗意见。</p>
+    </>}
+  </div>
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard')
   const [members, setMembers] = useState<Member[]>([])
@@ -120,6 +167,9 @@ export default function App() {
   const [tlView, setTlView] = useState<'grouped' | 'flat'>('grouped')
   const [tlOpen, setTlOpen] = useState<number[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
+  // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
+  const [healthProfile, setHealthProfile] = useState<HealthProfile | null>(null)
+  const [hpLoading, setHpLoading] = useState(false)
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
   const [trendRange, setTrendRange] = useState(0)
@@ -221,6 +271,7 @@ export default function App() {
         setReminders(await api<Reminder[]>('/reminders'))
         const res = await listTimeline({ member_id: selectedMember, limit: 6 })
         setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0 })))
+        await loadHealthProfile()
       }
       if (target === 'timeline') await loadTimeline()
       if (target === 'trend' && selectedMember) {
@@ -232,6 +283,7 @@ export default function App() {
         setGrowth(growthRows)
         setObservations(obs)
         await loadTrend()
+        await loadHealthProfile()
       }
       if (target === 'import' || target === 'reports' || target === 'proof') {
         const [reportList, obsLists] = await Promise.all([
@@ -325,6 +377,15 @@ export default function App() {
   useEffect(() => { if (page === 'timeline') void loadTimeline() }, [page, selectedMember, tlEventType, tlNodeKind, tlView])
 
   useEffect(() => { if (page === 'visit' && selectedMember) void prepareVisit() }, [page, selectedMember])
+
+  async function loadHealthProfile() {
+    if (!selectedMember) { setHealthProfile(null); return }
+    setHpLoading(true)
+    try {
+      setHealthProfile(await api<HealthProfile>(`/health-profile/${selectedMember}`))
+    } catch { setHealthProfile(null) }
+    finally { setHpLoading(false) }
+  }
 
   async function loadTrend() {
     if (!selectedMember || !trendItem) return
@@ -1106,6 +1167,7 @@ export default function App() {
           <button className={trendRange === 0 ? 'active' : ''} onClick={() => setTrendRange(0)}>全部</button>
         </div>
       </div>
+      {healthProfile && <HealthProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
       <div className="two-col">
         <div className="stack">
           <div className="chart-wrap">
