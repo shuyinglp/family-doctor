@@ -504,6 +504,8 @@ export interface HealthProfile {
   age_text: string
   report_count: number
   report_dates: string[]
+  report_file_count?: number
+  manual_dates?: string[]
   organs: OrganGroup[]
   findings: FindingGroup[]
   diff: {

@@ -453,11 +453,11 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
   const totalIssues = profile.organs.reduce((n, g) => n + g.issues.length, 0)
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
-      <h2 className="card-title">人体健康画像 · 健康警示灯 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告汇总</span></h2>
+      <h2 className="card-title">人体健康画像 · 健康警示灯 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检汇总</span></h2>
       <span className="spacer" />
       <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
     </div>
-    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检报告数据，导入报告后这里会出现你的体检发现。</p>}
+    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检数据，导入报告或让智能医生录入体检数据后，这里会出现体检发现。</p>}
     {hasData && <div className="hp-body-grid">
       {/* 左：人体图 */}
       <div className="hp-body-figure">
@@ -1902,7 +1902,7 @@ export default function App() {
     const km = healthProfile?.key_metrics
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {healthProfile?.report_count ?? 0} 次体检报告自动汇总（{healthProfile?.report_dates?.join('、') || '—'}）</p></div>
+        <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {(healthProfile?.report_dates?.length ?? 0)} 次体检自动汇总（{healthProfile?.report_dates?.join('、') || '—'}）</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的综合报告里，哪些问题最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>

@@ -765,6 +765,9 @@ class HealthProfileOut(BaseModel):
     age_text: str
     report_count: int
     report_dates: list[str]
+    # v5.23：报告文件份数 / 仅手动录入的体检日期（儿童儿保测量没有报告文件也计入汇总）
+    report_file_count: int = 0
+    manual_dates: list[str] = []
     # 器官 → 问题列表（只含异常/需注意的）
     organs: list[dict]          # {organ, issues: [{title, detail, severity, date, report_id, source_page}], count}
     # 全部非数值发现（按 kind 分组）
