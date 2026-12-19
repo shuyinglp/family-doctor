@@ -1485,6 +1485,15 @@ export default function App() {
     return `${startYear} 年 ${startMonth} 月 – ${endYear} 年 ${endMonth} 月`
   }
 
+  // v5.7：成员关键信息行（性别 · 年龄 · 血型），用于家庭成员卡 / 成员主页头 / 设置页成员列表
+  function memberInfo(m: Member) {
+    const parts: string[] = []
+    parts.push(m.gender === 'male' ? '男' : m.gender === 'female' ? '女' : '性别未填')
+    parts.push(m.birth_date ? ageText(m.birth_date) : '年龄未填')
+    parts.push(m.blood_type ? `${m.blood_type} 型` : '血型未填')
+    return parts.join(' · ')
+  }
+
   // v5.6：复查提醒的到期状态（用于列表圆点颜色）与文案
   function reminderDueClass(due: string) {
     const days = Math.floor((new Date(`${due}T00:00:00`).getTime() - Date.now()) / 86400000)
@@ -1534,7 +1543,7 @@ export default function App() {
               const hasReport = reports.some((r) => r.member_id === m.id)
               return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
                 <span className="avatar">{avatarChar(m.name)}</span>
-                <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span>
+                <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{memberInfo(m)}</span><span className="member-line">{m.relation || '成员'}</span>
                   <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
                 </span>
               </button>
@@ -1585,7 +1594,11 @@ export default function App() {
     return <>
       <div className="page-head">
         <div><h1 className="page-title">{current?.name ?? '成员'}</h1><p className="page-sub">
-          {current ? <>{current.relation || '成员'}{current.birth_date ? ` · ${ageText(current.birth_date)}` : ''}{current.blood_type ? <> · <span className="num">{current.blood_type}</span> 型</> : ''}{current.allergies ? <> · <span className="tag">{current.allergies}</span></> : ''} <span className="tag">无慢性病</span></> : '请先在设置中添加成员'}
+          {current ? <>
+            {current.relation || '成员'} · {current.gender === 'male' ? '男' : current.gender === 'female' ? '女' : '性别未填'} · {current.birth_date ? ageText(current.birth_date) : '年龄未填'} · {current.blood_type ? <><span className="num">{current.blood_type}</span> 型</> : '血型未填'}
+            {current.allergies ? <> · <span className="tag">{current.allergies}</span></> : ''}
+            {current.chronic_conditions ? <span className="tag">{current.chronic_conditions}</span> : <span className="tag">无慢性病</span>}
+          </> : '请先在设置中添加成员'}
         </p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => { if (current) editMember(current); else setPage('settings') }}><Icon name="edit" />编辑档案</button>
@@ -2411,7 +2424,7 @@ export default function App() {
         <div className="stack">
           <div className="card">
             <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
-            <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
+            <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{memberInfo(m)} · {m.relation || '成员'}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
               {members.length === 0 && <li className="list-row muted">还没有成员</li>}
             </ul>
           </div>
