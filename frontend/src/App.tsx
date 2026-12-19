@@ -98,7 +98,7 @@ const PAGE_META: Record<Page, [string, string]> = {
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
   ai: ['问医生', '基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告'],
   visit: ['就诊准备', '携带报告与建议问题清单，可导出一页 A4'],
-  settings: ['设置', '成员、参考区间、数据与模型配置'],
+  settings: ['设置', '成员、复查提醒、参考区间、数据与模型配置'],
 }
 
 const SUMMARY_LABEL: Record<string, string> = { overall: '总体结论', abnormal: '异常项解读', followup: '复查/就诊建议' }
@@ -1550,11 +1550,9 @@ export default function App() {
         <button onClick={() => setPage('timeline')}>时间线</button>
         <button onClick={() => setPage('report')}>指标</button>
         <button onClick={() => setPage('reports')}>报告</button>
-        <button onClick={() => setPage('ai')}>AI 分析</button>
       </div>
       <div className="archive-strip">
         <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {reports.filter((r) => r.member_id === selectedMember).length} 份报告自动汇聚，无手动录入</span><span className="spacer" />
-        <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0 }}>查看完整时间线</button>
         <button className="link-view" onClick={() => { const r = reports.filter((x) => x.member_id === selectedMember)[0]; if (r) openViewer(r) }} style={{ border: 0, background: 'none', padding: 0 }}>调阅最新原件</button>
       </div>
       <div className="two-col">
@@ -1675,7 +1673,7 @@ export default function App() {
               })}
             </div>
           </div>)}
-          {timelineNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: '0 0 10px' }}>当前筛选下暂无事件；时间线由报告自动生成，导入报告后即可看到</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
+          {timelineNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无事件；时间线由报告自动生成，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>导入报告</button> 后即可看到</p></div>}
         </div>
         <div className="stack">
           <div className="card">
@@ -1881,7 +1879,7 @@ export default function App() {
             <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button></td>
           </tr>
         })}
-        {list.length === 0 && <tr><td colSpan={6} className="muted">还没有报告，到「报告导入」上传</td></tr>}
+        {list.length === 0 && <tr><td colSpan={6} className="muted">还没有报告，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>去「上传报告」</button></td></tr>}
       </tbody></table></div> : renderProof()}
     </>
   }
@@ -2348,7 +2346,7 @@ export default function App() {
 
   function renderSettings() {
     return <>
-      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、参考区间、数据与模型配置</p></div></div>
+      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、复查提醒、参考区间、数据与模型配置</p></div></div>
       <div className="two-col">
         <div className="stack">
           <div className="card">
@@ -2356,6 +2354,18 @@ export default function App() {
             <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
               {members.length === 0 && <li className="list-row muted">还没有成员</li>}
             </ul>
+          </div>
+          <div className="card">
+            <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />去问医生生成</button></div>
+            <ul className="ul-reset">{reminders.slice().sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date)).map((r) => <li className="list-row" key={r.id}>
+              <span className={`dot ${r.status === 'done' ? 'pos' : 'accent'}`} />
+              <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : null}</span><span className="row-sub">{r.type} · 到期 {r.due_date}{r.status === 'done' ? ' · 已完成' : ''}</span></span>
+              <button className="btn sm" onClick={() => void updateReminder(r, { status: r.status === 'done' ? 'open' : 'done' })}>{r.status === 'done' ? '重新打开' : '完成'}</button>
+              <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
+            </li>)}
+              {reminders.length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」里，医生给出复查建议后点「一键加入复查提醒」；或到「综合报告」里按异常指标自动生成。</li>}
+            </ul>
+            <div className="digest-actions"><span className="muted" style={{ fontSize: 11 }}>提醒只保存在本机；到期日来自医生建议的复查间隔，可自行调整</span><span className="spacer" /><button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前成员（顶部头像选中）的异常指标生成复查提醒">按异常指标生成</button></div>
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">参考区间</h2></div>
