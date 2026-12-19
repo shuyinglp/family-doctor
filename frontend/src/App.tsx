@@ -214,11 +214,11 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
     thyroid: [96, 86], liver: [118, 148], gallbladder: [110, 158], pancreas: [100, 162], spleen: [78, 154],
     kidney: [85, 172], stomach: [84, 144], urinary: [96, 196],
   }
-  return <svg className="body-svg" viewBox="0 0 480 340" role="img" aria-label="健康警示灯 · 人体示意图">
+  return <svg className="body-svg" viewBox="0 0 480 392" role="img" aria-label="健康警示灯 · 人体示意图">
     <defs>
       <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f2eee6" /></linearGradient>
     </defs>
-    <rect x="0" y="0" width="480" height="340" rx="14" fill="url(#bodyBg)" />
+    <rect x="0" y="0" width="480" height="392" rx="14" fill="url(#bodyBg)" />
     {/* 中间的人体剪影（列居中） */}
     <g transform="translate(126 0)">
       {/* 头 */}
@@ -279,7 +279,7 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
 
     {/* 左右两列标签 */}
     {BODY_WARN.map((row) => {
-      const y = 84 + (row.y - 92) * 1.16 + (row.y >= 260 ? 6 : 0)
+      const y = 80 + (row.y - 92) * 1.34 + (row.y >= 260 ? 8 : 0)
       const bump = hasIssue(row)
       const tx = row.side === 'L' ? 118 : 346
       const anchor = row.side === 'L' ? 'end' : 'start'
@@ -299,7 +299,7 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
     })}
     {/* 图注 */}
     <g fontSize="10" fill="#8a8275">
-      <text x="12" y="336">健康警示灯 · 参考体检报告版式 · 橙色★表示本次有异常发现</text>
+      <text x="12" y="386">健康警示灯 · 参考体检报告版式 · 橙色★表示本次有异常发现</text>
     </g>
   </svg>
 }
