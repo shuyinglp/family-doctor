@@ -673,3 +673,9 @@ label.full{flex-basis:100%}
 .gc-tag{white-space:nowrap}
 .gc-kinds{flex-wrap:nowrap;white-space:nowrap}
 .gc-kinds button{white-space:nowrap}
+.gc-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:var(--text-2);margin:2px 0 2px}
+.gc-legend span{display:inline-flex;align-items:center;gap:4px}
+.gc-sw{display:inline-block;width:14px;height:8px;border-radius:2px}
+.gc-sw-band{background:rgba(47,107,90,.10);border:1px solid rgba(47,107,90,.25)}
+.gc-sw-p50{height:0;border-top:2px solid rgba(47,107,90,.65);border-radius:0}
+.gc-sw-dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}

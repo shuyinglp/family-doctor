@@ -216,7 +216,7 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
   </div>
 
   // 图表坐标系
-  const W = 420, H = 250, L = 40, R = 12, T = 14, B = 30
+  const W = 430, H = 250, L = 40, R = 30, T = 14, B = 30
   const monthMax = bundle.month_max ?? 60
   const curve = bundle.curves[kind]
   const lines: [number, number][][] = curve ? Object.values(curve.lines) : []
@@ -228,7 +228,11 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
   const y = (v: number) => H - B - ((v - yMin) / (yMax - yMin || 1)) * (H - T - B)
   const pathOf = (pts: [number, number][]) => pts.map(([m, v], i) => `${i === 0 ? 'M' : 'L'}${x(m).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
   // 百分位带：取最大/最小的两条线合成一个填充带（P3–P97）
-  const sorted = [...lines].sort((a, b) => a[0][1] - b[0][1])
+  // 参考线按百分位标签排序：键是 "3" "15" "50" "85" "97"
+  const entries: { pct: number; pts: [number, number][] }[] = curve
+    ? Object.entries(curve.lines).map(([k, v]) => ({ pct: Number(k), pts: v as [number, number][] })).sort((a, b) => a.pct - b.pct)
+    : []
+  const sorted = entries.map((e) => e.pts)
   const band = sorted.length >= 2
     ? pathOf(sorted[0]) + ' ' + [...sorted[sorted.length - 1]].reverse().map(([m, v], i) => `${i === 0 ? 'L' : 'L'}${x(m).toFixed(1)},${y(v).toFixed(1)}`).join(' ') + ' Z'
     : ''
@@ -246,18 +250,24 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
         {KINDS.map((k) => <button key={k.key} className={kind === k.key ? 'active' : ''} onClick={() => onKind(k.key)}>{k.label}</button>)}
       </div>
     </div>
-    <p className="secondary" style={{ margin: '0 0 8px' }}>按<b>月龄</b>与<b>性别</b>对照 WHO 儿童生长标准（LMS），灰带为 P3–P97 正常范围，中间线为 P50。{bundle.age_months != null ? ` 当前 ${Math.floor(bundle.age_months / 12)} 岁 ${Math.round(bundle.age_months % 12)} 个月。` : ''}</p>
+    <p className="secondary" style={{ margin: '0 0 8px' }}>按<b>月龄</b>与<b>性别</b>对照 WHO 儿童生长标准（LMS），灰带为 P3–P97 正常范围，五条线自下而上为 P3 / P15 / P50 / P85 / P97。{bundle.age_months != null ? ` 当前 ${Math.floor(bundle.age_months / 12)} 岁 ${Math.round(bundle.age_months % 12)} 个月。` : ''}</p>
     {points.length === 0 && <div className="gc-empty">
-      <p style={{ margin: '0 0 6px' }}>还没有{meta.label}记录。</p>
-      <p className="muted" style={{ margin: 0, fontSize: 12 }}>导入孩子的体检/儿保报告（含身高、体重、头围）后，会按测量时的月龄自动落到图上；也可以在「成员主页」查看档案。下方是 WHO 标准参考带。</p>
+      <p style={{ margin: '0 0 4px' }}>下方显示的是 <b>WHO 标准参考曲线</b>（同性别儿童的平均水平与正常范围）。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 12 }}>还没有{meta.label}测量记录；导入孩子的体检/儿保报告（含身高、体重、头围）后，会按测量时的月龄自动把实际点位标到曲线上。</p>
     </div>}
+    <div className="gc-legend"><span><i className="gc-sw gc-sw-band" />P3–P97 正常范围</span><span><i className="gc-sw gc-sw-p50" />P50 中位数</span><span><i className="gc-sw gc-sw-dot" />孩子的测量点</span></div>
     <svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
       {/* 网格与坐标 */}
       {yTicks.map((t, i) => <g key={i}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth="1" /><text x={L - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="var(--text-3,#9a948a)">{t.toFixed(0)}</text></g>)}
       {xTicks.map((m) => <g key={m}><line x1={x(m)} x2={x(m)} y1={T} y2={H - B} stroke="var(--line)" strokeWidth="1" opacity="0.5" /><text x={x(m)} y={H - B + 13} textAnchor="middle" fontSize="9" fill="var(--text-3,#9a948a)">{m}月</text></g>)}
-      {/* P3–P97 参考带 */}
+      {/* P3–P97 参考带 + 五条百分位线（线尾标百分位） */}
       {band && <path d={band} fill="rgba(47,107,90,.07)" stroke="none" />}
-      {sorted.map((pts, i) => <path key={i} d={pathOf(pts)} fill="none" stroke={i === 0 || i === sorted.length - 1 ? 'rgba(47,107,90,.35)' : i === 1 ? 'rgba(47,107,90,.25)' : 'rgba(47,107,90,.6)'} strokeWidth={i === 2 ? 1.6 : 1} />)}
+      {entries.map((e, i) => <path key={e.pct} d={pathOf(e.pts)} fill="none" stroke={i === 0 || i === entries.length - 1 ? 'rgba(47,107,90,.35)' : i === 1 || i === entries.length - 2 ? 'rgba(47,107,90,.25)' : 'rgba(47,107,90,.65)'} strokeWidth={e.pct === 50 ? 1.8 : 1} />)}
+      {entries.map((e) => {
+        const last = e.pts[e.pts.length - 1]
+        if (!last) return null
+        return <text key={`lb-${e.pct}`} x={W - R + 2} y={y(last[1]) + 3} fontSize="8" fill="rgba(47,107,90,.75)">{e.pct}%</text>
+      })}
       {/* 测量点折线 + 点 */}
       {points.length > 1 && <path d={pathOf(points.map((p) => [p.month as number, p.value as number]))} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />}
       {points.map((p, i) => <g key={i}>
