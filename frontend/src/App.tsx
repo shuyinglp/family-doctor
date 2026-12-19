@@ -639,30 +639,27 @@ function AbnormalMetricsCard({ km, dates, onPick }: { km: KeyMetrics; dates: str
 }
 
 // ── 关键指标变化一览（图表化：每项指标一条迷你折线，异常项高亮） ──
-function MetricChangeGrid({ km, dates, onPick, collapsible }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void; collapsible?: boolean }) {
+function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void }) {
   const [onlyAbn, setOnlyAbn] = useState(false)
   const [dim, setDim] = useState('')
-  const [collapsed, setCollapsed] = useState(false)
   const all = km.rows
   if (!all.length) return null
   const dims = km.grouped.map((g) => g.dim)
   const filtered = all.filter((r) => (!onlyAbn || r.abnormal) && (!dim || r.dim === dim))
-  const showGrid = !(collapsible && collapsed)
   const fmtShort = (v: number) => Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? String(+v.toFixed(2)) : String(+v.toFixed(3))
   return <div className="card km-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
       <h2 className="card-title">关键指标变化 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 每项指标一条迷你曲线，按 {dates.length} 次体检报告自动汇总，不用手选</span></h2>
       <span className="spacer" />
       <span className="tag accent">异常 {km.summary.attention} 项</span>
-      {collapsible && <button className="btn sm" onClick={() => setCollapsed((v) => !v)}>{collapsed ? '展开全部' : '收起'}</button>}
     </div>
-    {showGrid && <div className="km-filter">
+    <div className="km-filter">
       <button className={`chip ${!onlyAbn ? 'on' : ''}`} onClick={() => setOnlyAbn(false)}>全部 {all.length}</button>
       <button className={`chip ${onlyAbn ? 'on' : ''} abn`} onClick={() => setOnlyAbn(true)}>只看异常 {km.summary.attention}</button>
       <span className="km-sep" />
       {dims.map((d) => <button key={d} className={`chip ${dim === d ? 'on' : ''}`} onClick={() => setDim(dim === d ? '' : d)}>{d}</button>)}
-    </div>}
-    {showGrid && <div className="km-grid">
+    </div>
+    <div className="km-grid">
       {filtered.map((r) => {
         const vals = r.cells.map((c) => (c.value === null ? null : c.value))
         const got = vals.filter((v): v is number => v !== null)
@@ -699,10 +696,9 @@ function MetricChangeGrid({ km, dates, onPick, collapsible }: { km: KeyMetrics; 
           </div>
         </button>
       })}
-    </div>}
-    {showGrid && filtered.length === 0 && <p className="muted" style={{ margin: 0 }}>当前筛选下没有指标。</p>}
-    {collapsible && collapsed && <p className="muted" style={{ margin: 0, fontSize: 13 }}>共 {all.length} 项指标，其中异常 {km.summary.attention} 项；已折叠，点右上角「展开全部」查看每项迷你曲线。</p>}
-    {showGrid && <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；背景色带 = 参考区间；绿框 = 正常项、红框 = 有异常项。点任意卡片看该指标完整趋势。</p>}
+    </div>
+    {filtered.length === 0 && <p className="muted" style={{ margin: 0 }}>当前筛选下没有指标。</p>}
+    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；背景色带 = 参考区间；绿框 = 正常项、红框 = 有异常项。点任意卡片看该指标完整趋势。</p>
   </div>
 }
 
@@ -1996,16 +1992,12 @@ export default function App() {
       })()}
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
       {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}
-      {/* v5.28 综合报告重排：异常提醒置顶 → 左右两栏（关键指标变化可折叠 / 人体健康画像） */}
-      {km && km.rows.length > 0 && <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />}
-      {(healthProfile && healthProfile.report_count > 0) && <>
-        <div className="report-grid">
-          <div className="stack">
-            {km && km.rows.length > 0 && <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} collapsible />}
-          </div>
-          <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />
-        </div>
+      {/* v5.28b 回退两栏：恢复上一版整宽纵向布局（异常提醒 → 关键指标变化 → 人体健康画像） */}
+      {km && km.rows.length > 0 && <>
+        <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
+        <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
       </>}
+      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
     </>
   }
 
