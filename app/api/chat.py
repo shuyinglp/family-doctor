@@ -1,4 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+import re
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -6,6 +10,7 @@ from ..db import get_db
 from ..models import ChatMessage, Member
 from ..schemas import ChatMessageOut, ChatRequest, ChatSessionOut
 from ..services.ai import chat_answer
+from ..services.text_extract import extract_text
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -16,18 +21,114 @@ def _next_session_id(db: Session) -> int:
 
 
 @router.post("", response_model=ChatMessageOut, status_code=201)
-def chat(payload: ChatRequest, db: Session = Depends(get_db)):
-    existing = db.query(Member.id).filter(Member.id.in_(payload.member_ids)).all()
-    if len(existing) != len(set(payload.member_ids)):
+async def chat(
+    question: str = Form(""),
+    member_ids: str = Form("[]"),
+    session_id: str = Form(""),
+    explicit: str = Form("false"),
+    file: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    """发送一条问题（multipart/form-data）。
+
+    v4.9：支持随消息附带图片 / 文件（截图问医生、上传报告让他解读或导入）。
+    - 不带 file：等同以前的 JSON 调用；
+    - 带 file：先用 OCR/文本提取拿到附件文字，作为 attachment 交给模型，再给回答。
+    """
+    import json as _json
+    try:
+        ids = [int(x) for x in _json.loads(member_ids or "[]")]
+    except Exception:
+        ids = []
+    if not ids:
+        raise HTTPException(status_code=422, detail="member_ids 不能为空")
+    existing = db.query(Member.id).filter(Member.id.in_(ids)).all()
+    if len(existing) != len(set(ids)):
         raise HTTPException(status_code=404, detail="成员不存在")
-    # v4.8：一次会话；不传 session_id 则新建
-    session_id = payload.session_id or _next_session_id(db)
-    db.add(ChatMessage(role="user", content=payload.question, evidence_json="[]",
-                       member_labels_json="{}", session_id=session_id))
+    q = (question or "").strip()
+    attachment_text = ""
+    attachment_name = ""
+    if file is not None and file.filename:
+        attachment_name = file.filename
+        data = await file.read()
+        attachment_text = _extract_attachment_text(file.filename, data)
+        if not q:
+            q = f"[发来一份文件：{file.filename}] 请帮我看看这份报告，解释一下主要结论和我需要注意的地方。"
+    if not q:
+        raise HTTPException(status_code=422, detail="请输入问题或附上文件")
+
+    sid = int(session_id) if (session_id or "").strip() else 0
+    sid = sid or _next_session_id(db)
+    db.add(ChatMessage(role="user", content=q, evidence_json="[]", member_labels_json="{}", session_id=sid))
     db.commit()
-    # v4.7：上下文默认包含全家所有成员（不再按前端所选成员过滤）
-    return chat_answer(db, payload.question, payload.member_ids, explicit=payload.explicit,
-                       session_id=session_id)
+    return chat_answer(db, q, ids, explicit=(explicit == "true"), session_id=sid,
+                       attachment_text=attachment_text, attachment_name=attachment_name)
+
+
+def _extract_attachment_text(filename: str, data: bytes) -> str:
+    """把上传的附件转成文本：图片走 OCR、PDF 走文本+OCR、txt/md 直读。"""
+    suffix = Path(filename).suffix.lower()
+    if suffix in (".txt", ".md", ".csv", ".json"):
+        try:
+            return data.decode("utf-8", errors="ignore")[:20000]
+        except Exception:
+            return ""
+    # 图片 / PDF：走统一文本抽取（内部自动 OCR）
+    tmp_dir = Path(tempfile.mkdtemp(prefix="fd_chat_"))
+    tmp_path = tmp_dir / ("upload" + suffix if suffix else "upload.png")
+    tmp_path.write_bytes(data)
+    try:
+        # extract_text 接收相对 UPLOAD_DIR 的路径；这里用绝对路径构造相对它的路径不可行 → 直接调底层
+        from ..config import UPLOAD_DIR
+        rel = str(tmp_path)
+        try:
+            text, _pages = extract_text(rel)
+            return (text or "")[:20000]
+        except Exception:
+            # 退路：如果是 PDF 用 pymupdf 直接取文本
+            if suffix == ".pdf":
+                import pymupdf
+                doc = pymupdf.open(str(tmp_path))
+                try:
+                    return "\n".join((p.get_text() or "") for p in doc)[:20000]
+                finally:
+                    doc.close()
+            return ""
+    finally:
+        try:
+            tmp_path.unlink()
+            tmp_dir.rmdir()
+        except Exception:
+            pass
+
+
+@router.post("/ingest", status_code=201)
+async def ingest_from_chat(
+    background_tasks: BackgroundTasks,
+    member_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """在对话里直接「把这份报告导入档案」：复用报告导入管线（建报告 + 后台解析）。"""
+    from ..models import Report
+    from ..services.parser import process_report
+    from ..services.storage import save_upload
+
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    rel, file_hash = save_upload(file)
+    if db.query(Report).filter(Report.file_hash == file_hash).first():
+        raise HTTPException(status_code=409, detail="该文件已导入过")
+    report = Report(
+        member_id=member_id, report_type="其他", report_type_source="default",
+        original_name=file.filename or rel, source_file=rel, file_hash=file_hash,
+        parse_status="queued",
+    )
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    background_tasks.add_task(process_report, report.id)
+    return {"report_id": report.id, "status": report.parse_status, "original_name": report.original_name}
 
 
 @router.get("/messages", response_model=list[ChatMessageOut])

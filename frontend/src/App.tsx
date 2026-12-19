@@ -620,6 +620,7 @@ export default function App() {
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
   const [chatSessionId, setChatSessionId] = useState<number>(0)
+  const [chatFile, setChatFile] = useState<File | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
@@ -1087,8 +1088,8 @@ export default function App() {
     // v4.7：AI 医生默认掌握全家所有成员的健康情况，不再按下拉筛选传单个成员
     const ids = analysisAll ? members.map((m) => m.id) : [selectedMember].filter(Boolean)
     const allIds = members.map((m) => m.id)
-    if (!chatInput.trim()) { setError('请输入问题'); return }
-    const question = chatInput
+    if (!chatInput.trim() && !chatFile) { setError('请输入问题'); return }
+    const question = chatInput.trim()
     setChatInput('')
     const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
     if (taEl) taEl.style.height = '38px'
@@ -1098,8 +1099,17 @@ export default function App() {
     const tempId = -Date.now()
     setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
     window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
+    const fileToSend = chatFile
+    setChatFile(null)
     try {
-      const created = await api<ChatMessage>('/chat', jsonInit('POST', { question, member_ids: allIds, session_id: chatSessionId || null }))
+      const fd = new FormData()
+      fd.append('question', question)
+      fd.append('member_ids', JSON.stringify(allIds))
+      fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
+      if (fileToSend) fd.append('file', fileToSend)
+      const resp = await fetch('/api/chat', { method: 'POST', body: fd })
+      if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
+      const created = (await resp.json()) as ChatMessage
       if (created.session_id && created.session_id !== chatSessionId) {
         setChatSessionId(created.session_id)
         setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${created.session_id}`))
@@ -1954,11 +1964,31 @@ export default function App() {
             {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
           </div>}
           <div className="doc-composer">
+            {chatFile && <div className="doc-attach">
+              <span className="doc-attach-name"><Icon name="file" />{chatFile.name}<span className="muted">（{Math.round(chatFile.size / 1024)} KB）</span></span>
+              <button type="button" className="btn sm" title="不解读，直接存进健康档案（报告导入管线，需在报告与校对确认）" onClick={async () => {
+                if (!selectedMember) { setError('请先选择要归属的成员'); return }
+                const fd = new FormData(); fd.append('member_id', String(selectedMember)); fd.append('file', chatFile)
+                try {
+                  const r = await fetch('/api/chat/ingest', { method: 'POST', body: fd })
+                  if (!r.ok) throw new Error((await r.text()).slice(0, 200))
+                  const data = await r.json() as { report_id: number }
+                  setChatFile(null); setNotice(`已提交导入（报告 #${data.report_id}），请到「报告与校对」确认`)
+                } catch (e) { setError((e as Error).message) }
+              }}>导入档案</button>
+              <button type="button" className="doc-attach-x" onClick={() => setChatFile(null)} title="移除附件">×</button>
+            </div>}
             <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
-              <textarea className="field doc-textarea" rows={1} value={chatInput} onChange={(e) => { setChatInput(e.target.value); (e.target as HTMLTextAreaElement).style.height = 'auto'; (e.target as HTMLTextAreaElement).style.height = Math.min(160, Math.max(38, (e.target as HTMLTextAreaElement).scrollHeight)) + 'px' }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy && chatInput.trim()) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
-                placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行）" aria-label="提问" disabled={chatBusy} />
-              <button className="btn accent" type="submit" disabled={chatBusy || !chatInput.trim()}>{chatBusy ? '思考中…' : '发送'}</button>
+              <label className="doc-clip" title="上传图片 / 报告文件，让医生解读或帮你导入">
+                <input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) setChatFile(f); e.currentTarget.value = '' }} disabled={chatBusy} />
+                <Icon name="file" />
+              </label>
+              <textarea className="field doc-textarea" rows={1} value={chatInput}
+                onChange={(e) => { setChatInput(e.target.value); (e.target as HTMLTextAreaElement).style.height = 'auto'; (e.target as HTMLTextAreaElement).style.height = Math.min(160, Math.max(38, (e.target as HTMLTextAreaElement).scrollHeight)) + 'px' }}
+                onPaste={(e) => { const f = e.clipboardData?.files?.[0]; if (f) { e.preventDefault(); setChatFile(f) } }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy && (chatInput.trim() || chatFile)) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
+                placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行；可粘贴截图或上传报告）" aria-label="提问" disabled={chatBusy} />
+              <button className="btn accent" type="submit" disabled={chatBusy || (!chatInput.trim() && !chatFile)}>{chatBusy ? '思考中…' : '发送'}</button>
             </form>
             <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
           </div>

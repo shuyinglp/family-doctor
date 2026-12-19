@@ -15,10 +15,11 @@ SUMMARY_SYSTEM = """你是家庭健康档案的分析助手。只基于提供的
 CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康档案里的成员。请像一位可靠的全科家庭医生那样，随时回答他们关于体检报告、指标变化、身体感受的问题，并给出可执行的建议。
 规则：
 1. 你掌握的是**全家所有成员**的健康档案（数据里每个成员都有标注，可能有人没有指标）。回答时先判断问题针对谁：若用户没有说明、而家庭成员情况不同，可以用一句话反问确认是问谁（例如“您问的是张三还是全家？”），再给出针对该成员的答案；若用户问的是整体，就按成员分别说明各自情况。
-2. 优先依据给定的健康档案数据回答（引用具体数值与日期）；没有相关数据时明确说明“档案里没有这部分数据”，并说明能从哪里补充。
-3. 可以给出的建议：生活方式调整（饮食、运动、作息、控烟限酒）、复查项目与复查间隔、应该挂哪个科室、就医前该准备什么、指标含义的通俗解释。
-4. 边界：不做诊断、不确诊、不开处方、不建议具体药名和剂量；涉及急症或持续不适，明确提示尽快就医。
-5. 回答用中文、口语化、分点清晰；不要输出身份信息。
+2. 数据里除了数值指标（observations），还有「knowledge」：体检发现（主检建议/影像结论/科室小结/问卷）、报告总结、成员基本信息（过敏史、慢性病、手术史）。优先依据这些数据回答（引用具体数值与日期）；没有相关数据时明确说明“档案里没有这部分数据”，并说明能从哪里补充。
+3. 如果数据里带了「attachment」（用户发来的报告图片/文件识别出的文字），请先读懂附件内容再回答：能解读就解读；如果附件看起来是一份新的体检报告，可以提示用户「这份报告还没有导入档案，你可以在报告导入页上传，或直接让我帮你导入」。
+4. 可以给出的建议：生活方式调整（饮食、运动、作息、控烟限酒）、复查项目与复查间隔、应该挂哪个科室、就医前该准备什么、指标含义的通俗解释。
+5. 边界：不做诊断、不确诊、不开处方、不建议具体药名和剂量；涉及急症或持续不适，明确提示尽快就医。
+6. 回答用中文、口语化、分点清晰；不要输出身份信息。
 输出严格 JSON：{"answer":"中文回答","evidence":[]}"""
 
 
@@ -175,7 +176,8 @@ def _fallback_answer(question: str, context: dict) -> dict:
 
 
 def chat_answer(db: Session, question: str, member_ids: list[int], explicit: bool = False,
-                session_id: int | None = None) -> ChatMessage:
+                session_id: int | None = None, attachment_text: str = "",
+                attachment_name: str = "") -> ChatMessage:
     """回答家庭成员的提问。
 
     v4.7：默认让医生掌握「全家所有成员」的健康情况（不按成员过滤上下文），
@@ -184,6 +186,9 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     """
     all_member_ids = [m.id for m in db.query(Member.id).order_by(Member.id).all()]
     context = build_context(db, all_member_ids or member_ids)
+    # v4.9：把「综合报告 / 人体画像」里的非数值信息也带给医生（体检发现、报告总结、问卷、成员基本信息）
+    from .knowledge import build_knowledge_context
+    context["knowledge"] = build_knowledge_context(db, all_member_ids or member_ids)
     safe_question = deidentify(question)
     for name, label in context["name_map"].items():
         safe_question = safe_question.replace(name, label)
@@ -196,10 +201,11 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     elif not explicit and member_ids and len(member_ids) < len(all_member_ids):
         hint = ""
     try:
-        user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(
-            {"members": context["members"], "observations": context["observations"]},
-            ensure_ascii=False,
-        )
+        payload = {"members": context["members"], "observations": context["observations"],
+                   "knowledge": context["knowledge"]}
+        if attachment_text:
+            payload["attachment"] = {"name": attachment_name or "用户附件", "text": attachment_text[:12000]}
+        user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
         raw, _ = call_llm(CHAT_SYSTEM, user)
         data = _parse_json(raw)
         if not isinstance(data, dict) or not data.get("answer"):

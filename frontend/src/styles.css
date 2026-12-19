@@ -611,3 +611,11 @@ label.full{flex-basis:100%}
 .doc-textarea{flex:1;min-width:0;resize:none;font:inherit;line-height:1.5;padding:8px 10px;max-height:160px;overflow-y:auto;field-sizing:content;min-height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
 .doc-textarea:focus{outline:none;border-color:var(--accent)}
 .doc-composer .doc-input{align-items:flex-end}
+
+/* v4.9 对话附件：回形针按钮 + 待发送文件条 */
+.doc-clip{flex:none;display:flex;align-items:center;justify-content:center;width:34px;height:34px;border:1px solid var(--line);border-radius:9px;cursor:pointer;color:var(--text-2);background:var(--card)}
+.doc-clip:hover{border-color:var(--accent);color:var(--accent)}
+.doc-attach{display:flex;align-items:center;gap:6px;margin-bottom:6px;padding:4px 8px;border:1px dashed var(--line);border-radius:8px;font-size:12px;color:var(--text-2);background:rgba(47,107,90,.03)}
+.doc-attach-name{display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-attach-x{border:0;background:none;font-size:16px;line-height:1;cursor:pointer;color:var(--text-2)}
+.doc-attach-x:hover{color:#c0392b}
