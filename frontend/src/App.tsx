@@ -1434,7 +1434,9 @@ export default function App() {
     try {
       const result = c
         ? await api<ModelTestResult>(`/models/${c.id}/test`, { method: 'POST' })
-        : await api<ModelTestResult>('/models/test', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key, model: modelForm.model, provider: modelForm.provider }))
+        : (modelForm.id && !modelForm.api_key
+            ? await api<ModelTestResult>(`/models/${modelForm.id}/test`, { method: 'POST' })
+            : await api<ModelTestResult>('/models/test', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key, model: modelForm.model, provider: modelForm.provider })))
       setModelTest(result)
     } catch (err) { setModelTest({ ok: false, message: (err as Error).message, latency_ms: null }) }
     finally { setBusy('') }
@@ -2488,8 +2490,10 @@ export default function App() {
               <div style={{ paddingTop: 12 }}>
                 {modelConfigs.map((c) => <div key={c.id} className="list-row"><span className="grow"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 推理{(c.reasoning_effort || '') === '' ? '默认' : ({ none: '关闭', low: '低', medium: '中', high: '高' } as Record<string, string>)[c.reasoning_effort || 'none'] || c.reasoning_effort} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></span><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div>)}
                 {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时自动使用本地规则摘要与问答。</p>}
+                {modelTest && !modelEditing && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
                 <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
                 {modelEditing && <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
+                  {modelTest && modelEditing && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginBottom: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
                   <form className="form-row" onSubmit={saveModel}>
                     <label>预设<select value={modelForm.provider} onChange={(e) => { setModelForm({ ...modelForm, provider: e.target.value }); applyPreset(e.target.value) }}>{modelPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
                     <label>名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} required /></label>
@@ -2506,7 +2510,7 @@ export default function App() {
                     <label className="check-line"><input type="checkbox" checked={modelForm.enabled} onChange={(e) => setModelForm({ ...modelForm, enabled: e.target.checked })} /> 启用</label>
                     <div className="form-actions"><button type="button" className="btn sm" onClick={() => testModel()} disabled={busy === 'model-test'}>测试连接</button><button type="submit" className="btn sm accent" disabled={busy === 'model-save'}>保存</button><button type="button" className="btn sm" onClick={() => setModelEditing(false)}>收起</button></div>
                   </form>
-                  {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
+
                 </div>}
               </div>
             </details>
