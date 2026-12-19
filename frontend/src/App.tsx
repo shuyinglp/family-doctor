@@ -170,8 +170,8 @@ function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; activ
     </defs>
     <rect x="0" y="0" width="240" height="340" rx="14" fill="url(#bodyBg)" />
     {/* 背景分区：内容=解剖器官，附注=系统/风险类 */}
-    <rect x="132" y="24" width="92" height="86" rx="12" fill="none" stroke="rgba(192,57,43,.28)" strokeDasharray="3 3" />
-    <text x="222" y="38" textAnchor="end" fontSize="8.5" fill="#b05348">系统 / 风险</text>
+    <rect x="134" y="20" width="94" height="92" rx="12" fill="rgba(192,57,43,.03)" stroke="rgba(192,57,43,.30)" strokeDasharray="3 3" />
+    <text x="140" y="32" fontSize="8.5" fill="#b05348">系统 / 风险（非单一器官）</text>
     {/* 身体轮廓 */}
     <g fill="#fffdfa" stroke="#c3d1ca" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
       {/* 头部：颅顶椭圆 + 下颌轮廓 + 耳 */}
@@ -205,10 +205,10 @@ function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; activ
     <Slot k="kidney"><ellipse cx="85" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /><ellipse cx="113" cy="172" rx="5.5" ry="8.5" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1.1" /></Slot>
     <Slot k="urinary"><path d="M96 180 v12" fill="none" stroke={stroke('urinary')} strokeWidth="2.2" /><circle cx="96" cy="196" r="4.6" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1.1" /></Slot>
     {/* 系统 / 风险类（附注，非单一器官） */}
-    <Slot k="blood"><path d="M190 70 q7 10 0 16 q-7 -6 0 -16 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1.1" /></Slot>
-    <Slot k="metabolic"><circle cx="190" cy="98" r="8" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M186 98 h8 M190 94 v8" stroke={stroke('metabolic')} strokeWidth="1.5" /></Slot>
-    <Slot k="tumor"><circle cx="190" cy="42" r="8" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /></Slot>
-    <Slot k="general"><rect x="140" y="112" width="14" height="14" rx="4" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.1" /></Slot>
+    <Slot k="tumor"><circle cx="152" cy="58" r="7.5" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /><text x="165" y="61" fontSize="8" fill="#6d655a">肿瘤标志物</text></Slot>
+    <Slot k="blood"><path d="M152 70 q6 9 0 14 q-6 -5 0 -14 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1.1" /><text x="165" y="81" fontSize="8" fill="#6d655a">血液</text></Slot>
+    <Slot k="metabolic"><circle cx="152" cy="90" r="7" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M148.5 90 h7 M152 86.5 v7" stroke={stroke('metabolic')} strokeWidth="1.5" /><text x="165" y="93" fontSize="8" fill="#6d655a">代谢</text></Slot>
+    <Slot k="general"><rect x="145" y="100" width="13" height="13" rx="4" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.1" /><text x="165" y="110" fontSize="8" fill="#6d655a">一般检查</text></Slot>
     {/* 底部图注 */}
     <g fontSize="8.5" fill="#8a8275">
       <text x="12" y="330">正面示意 · 器官按解剖关系排布</text>
@@ -222,7 +222,7 @@ const DOT: Record<string, [number, number]> = {
   vessels: [68, 110], spine: [96, 104], lung: [85, 112], heart: [109, 132],
   liver: [120, 149], stomach: [80, 152], gallbladder: [116, 158], pancreas: [100, 165],
   spleen: [83, 152], kidney: [99, 172], urinary: [96, 196],
-  blood: [190, 78], metabolic: [190, 98], tumor: [190, 42], general: [147, 119],
+  blood: [152, 76], metabolic: [152, 88], tumor: [152, 58], general: [151, 106],
 }
 
 function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void; onPick?: (code: string) => void }) {
