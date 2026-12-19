@@ -27,9 +27,10 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
 7. 如果用户在对话里**口述了一组测量数据**（如体检/儿保的某天体重 4.1kg、身高 53cm、头围 34cm，或「血压 130/85」「空腹血糖 6.5」），并且用户要求「录入/记录下来/存到系统/以后要用」之类，请把这些数据整理进 `measurements` 数组：
    - 每条 {member:"成员姓名或代称", date:"YYYY-MM-DD", name:"指标名（用常用名：体重/身高/头围/空腹血糖/收缩压/舒张压/脉搏/血氧…）", value:数值, unit:"单位，如 kg / cm / mmol/L / mmHg / 次/分"}；
    - 只有用户明确说「录入/记录/保存/存起来」时，才置 `save_measurements: true`；只是让你分析数据时，`measurements` 可以照给，但 `save_measurements` 必须为 false；
+   - **日期缺失时禁止自己编造或默认「今天/上次日期」**：若用户没说测量日期，`measurements`/`actions` 里的 date 必须留空/不给，并在回答开头直接反问确认（如「请问这次体重是哪天量的？告诉我日期我再帮你录入」），此时不要置 `save_measurements: true`；
    - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
 8. 你还能在用户明确要求时**直接替用户操作系统**（通过 actions 数组）。只有当用户表达了相应意图才给 actions，没提就给空数组：
-   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；
+   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；
    - 新建复查提醒：{"type":"add_reminder","member":"成员A","due_date":"YYYY-MM-DD","content":"复查事项"}；
    - 完成/重新打开提醒：{"type":"reminder_status","id":提醒id 或 member:"成员A"+"content"包含","status":"done|open"}；
    - 改成员信息（性别/生日/血型/过敏史/慢性病/手术史/关系/备注）：{"type":"update_member","member":"成员A","fields":{"blood_type":"O","allergies":"青霉素"}}；
@@ -309,11 +310,19 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
         try:
             value = float(item.get("value"))
         except (TypeError, ValueError):
+            # v5.16：缺数值也记一条失败项，让前端/模型看到「哪条没录上、为什么」
+            out.append({"member": member.name, "member_id": member.id, "date": str(item.get("date") or "")[:10],
+                        "name": _MEAS_NAME.get(code, raw_name), "item_code": code, "value": None,
+                        "unit": str(item.get("unit") or ""), "saved": False, "reason": "缺少数值或不是数字"})
             continue
         raw_date = str(item.get("date") or "")[:10].replace("/", "-").replace(".", "-")
         try:
             measured = _date.fromisoformat(raw_date)
         except ValueError:
+            out.append({"member": member.name, "member_id": member.id, "date": raw_date,
+                        "name": _MEAS_NAME.get(code, raw_name), "item_code": code, "value": value,
+                        "unit": str(item.get("unit") or "") or _MEAS_UNIT.get(code, ""),
+                        "saved": False, "reason": "缺少日期（无法确定是哪天测的）"})
             continue
         unit = str(item.get("unit") or "").strip() or _MEAS_UNIT.get(code, "")
         key = (member.id, measured.isoformat(), code, round(value, 4))

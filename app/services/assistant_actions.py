@@ -109,9 +109,19 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         saved = _save_measurements(db, items, name_map, member_names, default_member, auto_save=True, out=out)
         ok = bool(saved) or any(o.get("already") for o in out)
         names = sorted({o.get("member") for o in out if o.get("member")})
-        msg = (f"已录入 {len(saved)} 条测量数据（{'、'.join(names)}）" if saved
-               else ("这些数据之前已经录入过了" if ok else "没有可录入的有效数据（检查成员/日期/指标名/数值）"))
-        return {"type": typ, "ok": ok, "message": msg, "items": out}
+        missing = [o for o in out if not o.get("saved") and o.get("reason")]
+        if saved:
+            msg = f"已录入 {len(saved)} 条测量数据（{'、'.join(names)}）"
+        elif ok:
+            msg = "这些数据之前已经录入过了"
+        elif missing:
+            # 关键：缺日期/缺数值时不瞎填，用「失败原因」提示医生向用户确认
+            msg = "缺少必要信息，未录入：" + "；".join(f"{o.get('name')}（{o.get('reason')}）" for o in missing[:3])
+        else:
+            msg = "没有可录入的有效数据（检查成员/日期/指标名/数值）"
+        if saved and missing:
+            msg += f"；另有 {len(missing)} 条未录入（" + "；".join(f"{o.get('name')}：{o.get('reason')}" for o in missing[:2]) + "）"
+        return {"type": typ, "ok": ok, "message": msg, "items": out, "missing": missing}
 
     if typ == "add_reminder":
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
