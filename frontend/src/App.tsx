@@ -93,7 +93,7 @@ const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: strin
 const PAGE_META: Record<Page, [string, string]> = {
   dashboard: ['家庭总览', '一屏看清全家健康状况'],
   member: ['成员主页', '个人健康档案 · 由报告自动汇聚，无手动录入'],
-  timeline: ['健康时间线', '按事件类型与日期筛选 · 全部来自报告'],
+  timeline: ['健康时间线', '全量节点 · 按事件类型与日期筛选'],
   trend: ['指标趋势', '同一指标的历次结果变化 · 儿科使用独立区间'],
   report: ['综合健康报告', '异常提醒 + 关键指标变化 + 人体健康画像 · 由历史报告自动汇总'],
   import: ['上传报告', 'PDF 与照片导入后自动识别，结果需人工确认才入库'],
@@ -116,7 +116,12 @@ const emptyObservation = {
 }
 
 interface AttentionRow { member_id: number; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string }
-interface RecentNode { id: number; member_id: number; title: string; date: string; end_date: string; kind: string; eventType: string; report_id: number | null; hospital: string; reportCount: number }
+interface RecentNode {
+  id: number; member_id: number; title: string; date: string; end_date: string; kind: string; eventType: string
+  report_id: number | null; hospital: string; reportCount: number
+  // v5.25：与时间线卡片结构对齐（摘要/机构/指标数/异常数），手动录入的体检也有
+  summary: string; location: string; observation_count: number; abnormal_count: number
+}
 
 
 // ── v4.2 人体健康画像卡：器官分布（对应体检报告“健康警示灯”）───────────
@@ -676,6 +681,7 @@ export default function App() {
   const [observations, setObservations] = useState<Observation[]>([])
   const [attentionRows, setAttentionRows] = useState<AttentionRow[]>([])
   const [recentNodes, setRecentNodes] = useState<RecentNode[]>([])
+  const [recentTotal, setRecentTotal] = useState(0)
   const [timelineNodes, setTimelineNodes] = useState<TimelineNode[]>([])
   const [tlEventType, setTlEventType] = useState('')
   const [tlNodeKind, setTlNodeKind] = useState('')
@@ -809,7 +815,8 @@ export default function App() {
       if (target === 'dashboard') {
         // v5.3：家庭总览不再放对话界面（对话在「问医生」页），这里不再拉会话列表
         const res = await listTimeline({ limit: 8 })
-        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0 })))
+        setRecentTotal(res.total ?? res.nodes.length)
+        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0 })))
         setReports(await api<Report[]>('/reports'))
         setReminders(await api<Reminder[]>('/reminders'))
         const lists = await Promise.all(m.map((x) => api<Observation[]>(`/observations?member_id=${x.id}`).catch(() => [] as Observation[])))
@@ -823,8 +830,9 @@ export default function App() {
         setObservations(await api<Observation[]>(`/observations?member_id=${selectedMember}`))
         setInsights(await api<Insight[]>(`/insights?member_id=${selectedMember}`))
         setReminders(await api<Reminder[]>('/reminders'))
-        const res = await listTimeline({ member_id: selectedMember, limit: 6 })
-        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0 })))
+        const res = await listTimeline({ member_id: selectedMember, limit: 200 })
+        setRecentTotal(res.total ?? res.nodes.length)
+        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0 })))
         await loadHealthProfile()
       }
       if (target === 'timeline') await loadTimeline()
@@ -1772,20 +1780,26 @@ export default function App() {
         <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </div>
       <div className="archive-strip">
-        <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {reports.filter((r) => r.member_id === selectedMember).length} 份报告自动汇聚，无手动录入</span><span className="spacer" />
+        <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {recentTotal || recentNodes.length} 次体检汇聚（报告 {reports.filter((r) => r.member_id === selectedMember).length} 份{(() => { const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at)); return manualDates.size ? ` + 手动录入 ${manualDates.size} 次` : '' })()}）</span><span className="spacer" />
         <button className="link-view" onClick={() => { const r = reports.filter((x) => x.member_id === selectedMember)[0]; if (r) openViewer(r) }} style={{ border: 0, background: 'none', padding: 0 }}>调阅最新原件</button>
       </div>
       <div className="two-col">
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">健康历程</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 4 次 · 全部来自报告</span></div>
+            <div className="card-head"><h2 className="card-title">健康历程 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 概览，只列最近的关键节点</span></h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 {Math.min(4, recentNodes.length)} 条 · 共 {recentTotal || recentNodes.length} 条 · <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0, font: 'inherit' }}>查看全部时间线 →</button></span></div>
             <div className="archive-tl">
-              {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有健康事件，导入报告后自动生成。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
+              {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有体检/健康事件，导入报告或用智能医生录入体检数据后自动生成。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
               {recentNodes.slice(0, 4).map((n, i) => {
                 const heading = monthHeading(n)
                 const previous = i > 0 ? monthHeading(recentNodes[i - 1]) : ''
+                const place = n.kind === 'episode' ? '' : (n.hospital || n.location)
+                const sub = n.kind === 'episode'
+                  ? `段内 ${n.reportCount} 份报告`
+                  : (n.report_id == null && n.summary)
+                    ? `${EVENT_LABEL[n.eventType] || '体检'} · ${n.summary}`
+                    : `${EVENT_LABEL[n.eventType] || '事件'} · ${n.observation_count} 项指标${n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}`
                 return <div key={n.id}>{(i === 0 || heading !== previous) && <div className="ar-year">{heading}</div>}
-                  <div className="ar-row"><span className="ar-date">{n.date.slice(5) || '—'}{n.kind === 'episode' && n.end_date ? <><br />{n.end_date.slice(5)}</> : ''}</span><span className="ar-main"><span className="row-title">{n.title}</span><span className="row-sub">{n.kind === 'episode' ? `${n.hospital ? `${n.hospital} · ` : ''}段内 ${n.reportCount} 份报告` : `时间点 · 来自报告${n.hospital ? ` · ${n.hospital}` : ''}`}</span></span><span className="tag">{EVENT_LABEL[n.eventType] || (n.kind === 'episode' ? '时间段' : '体检')}</span>
+                  <div className="ar-row"><span className="ar-date">{n.date.slice(5) || '—'}{n.kind === 'episode' && n.end_date ? <><br />{n.end_date.slice(5)}</> : ''}</span><span className="ar-main"><span className="row-title">{n.title}{place ? ` · ${place}` : ''}</span><span className="row-sub">{sub}</span></span>{n.abnormal_count > 0 && n.kind !== 'episode' && <span className="tag neg">需关注</span>}<span className="tag">{EVENT_LABEL[n.eventType] || (n.kind === 'episode' ? '时间段' : '体检')}</span>
                     {n.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === n.report_id); if (r) openViewer(r) }}>原件</a> : <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0 }}>看过程</button>}
                   </div>
                 </div>
@@ -1798,7 +1812,7 @@ export default function App() {
               <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ') || content.summary}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('trend')}>1</a>}</div>
               <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ') || '暂无异常标记'}</p>{content.attention.length > 0 && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={() => setPage('reports')}>2</a>}</div>
               <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.length ? content.questions.join('；') : '建议下次就诊时告知医生近期变化。'}</p></div>
-            </> : <div className="empty-guide"><p className="muted">还没有摘要——当前成员还没有可用的历史报告指标。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
+            </> : <div className="empty-guide"><p className="muted">{(() => { const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at)); return manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。' })()}</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">关键指标</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('trend')}>查看全部</button></div>
@@ -1857,7 +1871,7 @@ export default function App() {
         <div className="segmented" role="group" aria-label="展示方式"><button className={tlView === 'grouped' ? 'active' : ''} onClick={() => setTlView('grouped')}>聚合</button><button className={tlView === 'flat' ? 'active' : ''} onClick={() => setTlView('flat')}>平铺</button></div>
         <span className="muted" style={{ fontSize: 12 }}>时间段内的报告默认收起；平铺视图下报告会独立出现在主轴</span>
         <span className="spacer" style={{ flex: 1 }} />
-        <span className="soft-entry">时间线由报告自动生成，不提供手动新建 · <button className="link-view" onClick={() => setPage('import')}>导入报告</button></span>
+        <span className="soft-entry">时间线由体检报告与手动体检数据自动生成，不提供手动新建 · <button className="link-view" onClick={() => setPage('import')}>导入报告</button></span>
       </div>
       <div className="two-col">
         <div>
