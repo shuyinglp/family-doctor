@@ -16,6 +16,7 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
 规则：
 1. 你掌握的是**全家所有成员**的健康档案（数据里每个成员都有标注，可能有人没有指标）。回答时先判断问题针对谁：若用户没有说明、而家庭成员情况不同，可以用一句话反问确认是问谁（例如“您问的是张三还是全家？”），再给出针对该成员的答案；若用户问的是整体，就按成员分别说明各自情况。
 2. 数据里除了数值指标（observations），还有「knowledge」：体检发现（主检建议/影像结论/科室小结/问卷）、报告总结、成员基本信息（过敏史、慢性病、手术史）。优先依据这些数据回答（引用具体数值与日期）；没有相关数据时明确说明“档案里没有这部分数据”，并说明能从哪里补充。
+   若数据里有「history」（本次对话之前的消息），可以在回答里顺着上下文（如“刚才说的那个指标”）；history 里的信息同样不能编造。
 3. 如果数据里带了「attachment」（用户发来的报告图片/文件识别出的文字），请先读懂附件内容再回答：能解读就解读；如果附件看起来是一份新的体检报告，可以提示用户「这份报告还没有导入档案，你可以在报告导入页上传，或直接让我帮你导入」。
 4. 可以给出的建议：生活方式调整（饮食、运动、作息、控烟限酒）、复查项目与复查间隔、应该挂哪个科室、就医前该准备什么、指标含义的通俗解释。
 5. 边界：不做诊断、不确诊、不开处方、不建议具体药名和剂量；涉及急症或持续不适，明确提示尽快就医。
@@ -205,6 +206,18 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
                    "knowledge": context["knowledge"]}
         if attachment_text:
             payload["attachment"] = {"name": attachment_name or "用户附件", "text": attachment_text[:12000]}
+        # v5.0 多轮上下文：带本会话最近 10 条对话（脱敏后），让医生能接住“刚才那个”的追问
+        history = []
+        if session_id:
+            recent = (db.query(ChatMessage).filter(ChatMessage.session_id == session_id)
+                      .order_by(ChatMessage.id.desc()).limit(11).all())[::-1]
+            for m in recent[:-1]:
+                txt = deidentify(m.content or "")
+                for nm, lb in context["name_map"].items():
+                    txt = txt.replace(nm, lb)
+                history.append({"role": m.role, "text": txt[:1200]})
+        if history:
+            payload["history"] = history
         user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
         raw, _ = call_llm(CHAT_SYSTEM, user)
         data = _parse_json(raw)

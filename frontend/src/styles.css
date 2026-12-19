@@ -619,3 +619,10 @@ label.full{flex-basis:100%}
 .doc-attach-name{display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doc-attach-x{border:0;background:none;font-size:16px;line-height:1;cursor:pointer;color:var(--text-2)}
 .doc-attach-x:hover{color:#c0392b}
+
+/* v5.0 首页 = 家庭智能医生 + 全站呼出入口 */
+.doc-home .doc-home-head{margin-bottom:12px}
+.doc-home-head .page-title{margin:0 0 4px}
+.doc-home-input{margin-top:14px;width:min(640px,90vw);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.doc-ingest-row{display:flex;justify-content:flex-end;margin-top:6px}
+.topbar-doctor{display:inline-flex;align-items:center;gap:5px}

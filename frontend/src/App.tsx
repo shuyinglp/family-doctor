@@ -67,18 +67,18 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
 }
 
 const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: string }[] }[] = [
-  { label: '档案', items: [
+  { label: '医生', items: [
+    { id: 'ai', label: '问医生', icon: 'message' },
+  ] },
+  { label: '健康档案', items: [
     { id: 'dashboard', label: '家庭总览', icon: 'home' },
-    { id: 'member', label: '成员主页', icon: 'users' },
-    { id: 'timeline', label: '健康时间线', icon: 'clock' },
     { id: 'report', label: '综合报告', icon: 'chart' },
+    { id: 'timeline', label: '健康时间线', icon: 'clock' },
+    { id: 'member', label: '成员主页', icon: 'users' },
   ] },
-  { label: '报告与分析', items: [
-    { id: 'import', label: '报告导入', icon: 'upload' },
+  { label: '报告与工具', items: [
+    { id: 'import', label: '上传报告', icon: 'upload' },
     { id: 'reports', label: '报告与校对', icon: 'file' },
-    { id: 'ai', label: 'AI 分析', icon: 'message' },
-  ] },
-  { label: '工具', items: [
     { id: 'visit', label: '就诊准备', icon: 'calendar' },
     { id: 'settings', label: '设置', icon: 'settings' },
   ] },
@@ -90,10 +90,10 @@ const PAGE_META: Record<Page, [string, string]> = {
   timeline: ['健康时间线', '按事件类型与日期筛选 · 全部来自报告'],
   trend: ['指标趋势', '同一指标的历次结果变化 · 儿科使用独立区间'],
   report: ['综合健康报告', '异常提醒 + 关键指标变化 + 人体健康画像 · 由历史报告自动汇总'],
-  import: ['报告导入', 'PDF 与照片导入后自动识别，结果需人工确认才入库'],
+  import: ['上传报告', 'PDF 与照片导入后自动识别，结果需人工确认才入库'],
   reports: ['报告与校对', '核对识别结果，未确认的字段不会进入时间线'],
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
-  ai: ['AI 分析', '基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告'],
+  ai: ['问医生', '基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告'],
   visit: ['就诊准备', '携带报告与建议问题清单，可导出一页 A4'],
   settings: ['设置', '成员、参考区间、数据与模型配置'],
 }
@@ -129,6 +129,12 @@ const ORGAN_SLOT_KEYS: Record<string, string[]> = {
   '泌尿/前列腺': ['urinary'], '头颈/血管': ['vessels'], '内分泌/代谢': ['metabolic'],
   '血液': ['blood'], '肿瘤标志物': ['tumor'], '一般检查': ['general'], '其他': [],
 }
+const QUICK_QUESTIONS = [
+  '最近一次体检有什么异常？',
+  '我的尿酸变化怎么样？',
+  '体重超了该怎么减？',
+  '复查该挂什么科？',
+]
 const SLOT_LABEL: Record<string, string> = {
   brain: '脑 / 头颈', eye: '眼', ent: '耳鼻喉', mouth: '口腔', thyroid: '甲状腺',
   lung: '胸腔 / 肺', heart: '心脏', liver: '肝', stomach: '胃肠', pancreas: '胰',
@@ -621,6 +627,8 @@ export default function App() {
   const [chatBusy, setChatBusy] = useState(false)
   const [chatSessionId, setChatSessionId] = useState<number>(0)
   const [chatFile, setChatFile] = useState<File | null>(null)
+  const [lastAttachment, setLastAttachment] = useState<File | null>(null)
+  const [pendingQuestion, setPendingQuestion] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
@@ -661,6 +669,8 @@ export default function App() {
       if (m.length && (!selectedMember || !m.some((x) => x.id === selectedMember))) setSelectedMember(m[0].id)
 
       if (target === 'dashboard') {
+        // v5.0：首页 = 问医生 → 也要载入历史会话列表（左侧栏）
+        setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
         const res = await listTimeline({ limit: 8 })
         setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0 })))
         setReports(await api<Report[]>('/reports'))
@@ -719,7 +729,7 @@ export default function App() {
       if (target === 'ai') {
         const sessions = await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[])
         setChatSessions(sessions)
-        if (!chatSessionId && sessions.length > 0) {
+        if (!chatSessionId && sessions.length > 0 && !pendingQuestion) {
           // 默认进入最近一次会话（类 ChatGPT 的“继续上次对话”），没有则空态新对话
           const latest = sessions[0]
           setChatSessionId(latest.session_id || 0)
@@ -729,6 +739,13 @@ export default function App() {
           setChatMessages(cur ? (cur.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })) : [])
         } else {
           setChatMessages([])
+        }
+        // v5.0：从其它页面「问医生」带来的预设问题 —— 进到 ai 页后填入输入框，等用户确认发送
+        if (pendingQuestion) {
+          setChatInput(pendingQuestion)
+          setChatSessionId(0)
+          setChatMessages([])
+          setPendingQuestion('')
         }
       }
       if (target === 'visit' && selectedMember) {
@@ -1101,6 +1118,7 @@ export default function App() {
     window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
     const fileToSend = chatFile
     setChatFile(null)
+    if (fileToSend) setLastAttachment(fileToSend)
     try {
       const fd = new FormData()
       fd.append('question', question)
@@ -1332,8 +1350,98 @@ export default function App() {
   // ── 1. 家庭总览 ──────────────────────────────────────────────
   // ── 1. 家庭总览（严格对齐原型 §411-461）────────────────────────
   function renderDashboard() {
-    // 待校对 = 尚未完成入库、也未失败的报告（uploaded / queued / awaiting_review）
-    // indexed 表示已入库完成，failed 需单独处理，均不进"待校对"
+    // v5.0：首页 = 家庭智能医生（对话）；原家庭总览内容变成下方缩略卡片
+    return <>
+      {renderDoctorHome()}
+    </>
+  }
+
+  // v5.0 首页：对话 + 下方「全家速览」缩略卡（点卡片进详情页）
+  function renderDoctorHome() {
+    const pending = reports.filter((r) => r.parse_status !== 'indexed' && r.parse_status !== 'failed')
+    const latestUpdate = reports.filter((r) => !!r.report_date).sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))[0]?.report_date
+    return <>
+      <div className="doc-home">
+        <div className="doc-home-head">
+          <h1 className="page-title">家庭智能医生</h1>
+          <p className="page-sub">{members.length} 位成员 · 最近更新 {latestUpdate || '暂无报告'} · 我能看到全家的健康档案</p>
+        </div>
+        <div className="doc-shell" style={{ height: 'auto', minHeight: 360 }}>
+          <aside className="doc-side">
+            <button className="doc-new-chat" onClick={() => newChatFromHome()}><Icon name="plus" />开启新对话</button>
+            <div className="doc-side-list">
+              {chatSessions.length === 0 && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
+              {chatSessions.map((sess) => <div key={`${sess.session_id}-${sess.started_at}`} className="doc-hist">
+                <button className="doc-hist-main" onClick={() => { void openSessionFromHome(sess); setPage('ai') }}>
+                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}</span>
+                  <span className="doc-hist-title">{sess.title || '新对话'}</span>
+                </button>
+              </div>)}
+            </div>
+          </aside>
+          <section className="doc-main">
+            <div className="doc-hero">
+              <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
+              <div className="doc-hero-sub">可以问我体检报告、指标变化、生活方式或复查安排；也可以直接发截图或报告让我解读、帮你导入档案</div>
+              <form id="home-chat-form" className="doc-input doc-home-input" onSubmit={(e) => void submitFromHome(e)}>
+                <textarea className="field doc-textarea" rows={1} value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
+                  placeholder="问点什么，例如：最近一次体检有什么异常？（Enter 发送，Shift+Enter 换行）" aria-label="提问" />
+                <label className="doc-clip" title="上传图片 / 报告文件"><input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setChatFile(f); (document.getElementById('home-chat-form') as HTMLFormElement | null)?.requestSubmit() } e.currentTarget.value = '' }} /><Icon name="file" /></label>
+                <button className="btn accent" type="submit" disabled={!chatInput.trim() && !chatFile}>发送</button>
+              </form>
+              <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => { setChatInput(q); const ta = document.querySelector('#home-chat-form textarea') as HTMLTextAreaElement | null; ta?.focus() }}>{q}</button>)}</div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div className="stat-row" style={{ marginTop: 16 }}>
+        <div className="stat"><span className="stat-label">家庭成员</span><span className="stat-value num">{stats.members}</span><span className="stat-note">成人与儿童</span></div>
+        <div className="stat"><span className="stat-label">已归档报告</span><span className="stat-value num">{stats.reports}</span><span className="stat-note">最近更新 {latestUpdate || '—'}</span></div>
+        <div className="stat"><span className="stat-label">待校对报告</span><span className="stat-value num">{pending.length}</span><span className="stat-note">确认后进入时间线</span></div>
+        <div className="stat"><span className="stat-label">需关注指标</span><span className="stat-value num">{stats.attention}</span><span className="stat-note">偏高或偏低</span></div>
+      </div>
+      <div className="card focus-card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>来自最近一次检查 · 点击直达指标</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('visit')}>生成就诊清单</button></div>
+        <ul className="ul-reset">
+          {attentionRows.slice(0, 5).map((o, i) => <li className="list-row" key={i}>
+            <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
+            <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
+          </li>)}
+          {attentionRows.length === 0 && <li className="list-row muted">暂无需关注指标</li>}
+        </ul>
+      </div>
+      <div className="two-col" style={{ marginBottom: 16 }}>
+        <div>
+          <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
+          <div className="grid-members">
+            {members.map((m) => {
+              const hasReport = reports.some((r) => r.member_id === m.id)
+              return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
+                <span className="avatar">{avatarChar(m.name)}</span>
+                <span className="member-meta"><span className="member-name">{m.name}</span><span className="member-line">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span>
+                  <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
+                </span>
+              </button>
+            })}
+            {members.length === 0 && <p className="muted">还没有成员，先到「设置」添加一位</p>}
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-head"><h2 className="card-title">全家健康时间线</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('timeline')}>进入时间线</button></div>
+          <ul className="ul-reset">
+            {recentNodes.length === 0 && <li className="list-row muted">还没有健康事件，导入报告后自动生成</li>}
+            {recentNodes.slice(0, 5).map((n) => <li className="list-row" key={n.id}><span className="dot accent" /><span className="grow"><span className="row-title">{memberName(n.member_id)} · {n.title}</span><span className="row-sub">{n.date || '日期待确认'} · {n.kind === 'episode' ? '时间段' : '时间点'}{n.hospital ? ` · ${n.hospital}` : ''}</span></span>
+              {n.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === n.report_id); if (r) openViewer(r) }}>原件</a> : null}
+            </li>)}
+          </ul>
+        </div>
+      </div>
+    </>
+  }
+
+  function renderDashboardOld() {
     const pending = reports.filter((r) => r.parse_status !== 'indexed' && r.parse_status !== 'failed')
     const latestUpdate = reports.filter((r) => !!r.report_date).sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))[0]?.report_date
     return <>
@@ -1395,6 +1503,19 @@ export default function App() {
         </ul>
       </div>
     </>
+  }
+
+  // v5.0 首页对话入口：与「问医生」页共用同一套状态，发消息后跳到问医生页
+  function newChatFromHome() { setChatSessionId(0); setChatMessages([]); setChatInput(''); setChatFile(null); setPage('ai') }
+  async function openSessionFromHome(sess: ChatSession) {
+    if (sess.session_id) { setChatSessionId(sess.session_id); setChatMessages(await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[])) }
+    else { setChatSessionId(0); setChatMessages((sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' }))) }
+  }
+  async function submitFromHome(e: FormEvent) {
+    e.preventDefault()
+    if (!chatInput.trim() && !chatFile) return
+    setPage('ai')  // 先切到问医生页（同样的状态/气泡），再发送
+    window.setTimeout(() => { const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.requestSubmit() }, 30)
   }
 
   // ── 2. 成员主页（严格对齐原型 §464-547）────────────────────────
@@ -1573,6 +1694,7 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {healthProfile?.report_count ?? 0} 次体检报告自动汇总（{healthProfile?.report_dates?.join('、') || '—'}）</p></div>
         <span className="spacer" />
+        <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的综合报告里，哪些问题最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>
       </div>
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
@@ -1628,6 +1750,7 @@ export default function App() {
         <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => setPage('report')} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回综合报告</button>
+        <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的${ITEM_LABEL[trendItem] || trendItem}最近有什么变化？需要注意什么？`); setPage('ai') }} style={{ marginRight: 8 }}><Icon name="message" />问医生</button>
         <div className="segmented">
           <button className={trendRange === 3 ? 'active' : ''} onClick={() => setTrendRange(3)}>3 月</button>
           <button className={trendRange === 6 ? 'active' : ''} onClick={() => setTrendRange(6)}>6 月</button>
@@ -1897,12 +2020,6 @@ export default function App() {
 
   // ── 7. AI 分析 · 家庭智能医生（类 ChatGPT：左侧会话列表 + 右侧对话）──
   function renderAI() {
-    const QUICK_QUESTIONS = [
-      '最近一次体检有什么异常？',
-      '我的尿酸变化怎么样？',
-      '体重超了该怎么减？',
-      '复查该挂什么科？',
-    ]
     // 点推荐问题只把文字填进输入框（并可编辑），不自动发送；用户点「发送」或按 Enter 后才发出
     const fillQuestion = (text: string) => {
       setChatInput(text)
@@ -1959,7 +2076,18 @@ export default function App() {
           </div>}
           {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
             {chatMessages.map((msg) => msg.role === 'user'
-              ? <div key={msg.id} className="question">{msg.content}</div>
+              ? <div key={msg.id} className="question">{msg.content}
+                {msg.content.includes('[发来一份文件：') && lastAttachment && <div className="doc-ingest-row"><button className="btn sm" onClick={async () => {
+                  if (!selectedMember) { setError('请先选择要归属的成员'); return }
+                  const fd = new FormData(); fd.append('member_id', String(selectedMember)); fd.append('file', lastAttachment)
+                  try {
+                    const r = await fetch('/api/chat/ingest', { method: 'POST', body: fd })
+                    if (!r.ok) throw new Error((await r.text()).slice(0, 200))
+                    const data = await r.json() as { report_id: number }
+                    setNotice(`已提交导入（报告 #${data.report_id}），请到「报告与校对」确认`)
+                  } catch (e) { setError((e as Error).message) }
+                }}>导入这份报告到档案</button></div>}
+              </div>
               : <div key={msg.id} className="answer"><div className="doc-answer-text">{msg.content.replace(/\[\d+\]/g, '').replace(/[ \t]+\n/g, '\n').trim()}</div></div>)}
             {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
           </div>}
@@ -2208,6 +2336,8 @@ export default function App() {
       <header className="topbar">
         <span className="family-name">{familyName}</span>
         <div className="member-switch">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={m.name} onClick={() => { setSelectedMember(m.id); setPage('member') }}>{avatarChar(m.name)}</button>)}</div>
+        <span className="spacer" />
+        <button className="btn sm accent topbar-doctor" onClick={() => setPage('ai')}><Icon name="message" />问医生</button>
       </header>
       <main className="page active">
         {error && <div className="error">{error}</div>}
