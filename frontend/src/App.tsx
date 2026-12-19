@@ -256,7 +256,7 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
       <p className="muted" style={{ margin: 0, fontSize: 12 }}>还没有{meta.label}测量记录；导入孩子的体检/儿保报告（含身高、体重、头围）后，会按测量时的月龄自动把实际点位标到曲线上。</p>
     </div>}
     <div className="gc-legend"><span><i className="gc-sw gc-sw-band" />P3–P97 正常范围</span><span><i className="gc-sw gc-sw-p50" />P50 中位数</span><span><i className="gc-sw gc-sw-dot" />孩子的测量点</span></div>
-    <svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
+    <div className="gc-svg-wrap"><svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
       {/* 网格与坐标 */}
       {yTicks.map((t, i) => <g key={i}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth="1" /><text x={L - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="var(--text-3,#9a948a)">{t.toFixed(0)}</text></g>)}
       {xTicks.map((m) => <g key={m}><line x1={x(m)} x2={x(m)} y1={T} y2={H - B} stroke="var(--line)" strokeWidth="1" opacity="0.5" /><text x={x(m)} y={H - B + 13} textAnchor="middle" fontSize="9" fill="var(--text-3,#9a948a)">{m}月</text></g>)}
@@ -274,7 +274,7 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
         <circle cx={x(p.month as number)} cy={y(p.value as number)} r="3.2" fill={p.level === 'high' || p.level === 'low' ? '#c0392b' : 'var(--accent)'} stroke="#fff" strokeWidth="1.2" />
         <title>{`${p.date} · ${p.month} 月龄 · ${meta.label} ${p.value} ${meta.unit} · ${meta.label}百分位 ${pctText(p.kind === 'height' ? p.height_percentile : p.kind === 'weight' ? p.weight_percentile : p.head_percentile)}`}</title>
       </g>)}
-    </svg>
+    </svg></div>
     {latest && <div className="gc-latest">
       <span>最近一次：<b>{latest.date}</b> · {latest.month} 月龄 · {meta.label} <span className="num">{latest.value}</span> {meta.unit} · 百分位 <b>{pctText(latest.kind === 'height' ? latest.height_percentile : latest.kind === 'weight' ? latest.weight_percentile : latest.head_percentile)}</b>{latest.reference_note ? ` · ${latest.reference_note}` : ''}</span>
     </div>}
@@ -1936,7 +1936,7 @@ export default function App() {
     const child = members.find((m) => m.birth_date && ageMonths(m.birth_date) < 144)
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}{child && selectedMember === child.id ? ' · 儿童生长曲线见「综合报告」首页' : ''}</p></div>
+        <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => setPage('report')} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回综合报告</button>
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的${ITEM_LABEL[trendItem] || trendItem}最近有什么变化？需要注意什么？`); setPage('ai') }} style={{ marginRight: 8 }}><Icon name="message" />问医生</button>
