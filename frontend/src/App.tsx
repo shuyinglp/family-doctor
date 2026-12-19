@@ -627,11 +627,11 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [chatInput, setChatInput] = useState('')
-  // v5.5 多任务：按会话记录「正在思考」的请求（key: 0 = 尚未拿到 session_id 的新对话；正值 = 会话 id）。
-  // 同一会话同一时间只允许一个请求；不同会话可并发，思考中的会话切换到别的会话时不阻塞任何操作。
+  // v5.9：按会话记录「服务端正在生成回答」（true = 轮到医生回答了还没落库）。
+  // 这是轮询/会话列表里得到的客观状态，不是某个挂起的 HTTP 请求——切换会话/新建对话完全不受它影响。
   const [chatPending, setChatPending] = useState<Record<number, boolean>>({})
   const [chatSessionId, setChatSessionId] = useState<number>(0)
-  // v5.5：当前会话的输入禁用条件 = 当前会话有挂起请求（历史会话）；新对话（id=0）永远可输入
+  // 当前会话在等医生回答（禁用输入，避免同会话重复发问）
   const chatBusy = chatSessionId !== 0 && !!chatPending[chatSessionId]
   // 异步回调里判断「用户当前是否还停在这个会话」——用 ref 避免闭包拿到旧值
   const chatSessionIdRef = useRef(0)
@@ -1118,74 +1118,72 @@ export default function App() {
     catch { return [] }
   }
 
-  // v5.5：一个会话的内部耗时任务（发送消息 / 追问附件共用）。按会话登记 pending，支持多会话并发。
-  // v5.8：用「视图 token」防迟到覆盖——请求返回时，若用户已切走（token 变了），只刷新会话列表/提示，不动当前消息区。
-  async function runChatTask(opts: {
-    sessionId: number                       // 0 = 新对话（尚无 session_id）
-    fd: FormData                            // 已带 question / member_ids / session_id / 可选 file
-    question: string                        // 失败时回填输入框
-    tempId: number                          // 乐观消息 id
-    pendingKey?: number                     // 乐观登记的 key（新对话用负值临时 key）
-  }) {
-    const sid = opts.sessionId
-    const tempKey = opts.pendingKey ?? sid
-    const targetSid = sid
-    const tokenAtStart = chatViewTokenRef.current
-    let finalNewSid = 0
-    setChatPending((p) => ({ ...p, [tempKey]: true }))
+  // v5.9：发送一条消息并「等回答」——HTTP 立刻返回（带 session_id），模型思考在服务端后台，
+  // 前端按 session_id 轮询该会话消息直到出现医生回答。轮询只关心「这个会话的数据」，
+  // 所以任何时候切到别的会话（包括历史会话）都是读服务端真实数据，不会被这里影响。
+  async function sendAndWait(opts: { sessionId: number; fd: FormData; question: string; tempId: number; tempSessionKey?: number }) {
+    const targetSid = opts.sessionId
+    const viewToken = chatViewTokenRef.current
+    const onThisView = () => chatViewTokenRef.current === viewToken && (chatSessionIdRef.current === targetSid || chatSessionIdRef.current === 0)
     try {
       const resp = await fetch('/api/chat', { method: 'POST', body: opts.fd })
       if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
       const created = (await resp.json()) as ChatMessage
-      const newSid = created.session_id || targetSid
-      // 新对话第一次拿到 session_id：把临时 pending 迁到真实 id 上
-      if (newSid && newSid !== tempKey) {
-        setChatPending((p) => { const q = { ...p }; delete q[tempKey]; q[newSid] = true; return q })
+      const sid = created.session_id || targetSid
+      // 新对话第一次拿到 session_id：把它挂到 pending 上，并立刻刷新左侧列表（出现「思考中…」）
+      if (sid) setChatPending((p) => ({ ...p, [sid]: true }))
+      setChatPending((p) => { const q = { ...p }; if (sid) delete q[0]; delete q[targetSid]; return q })
+      if (sid) setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+      // 仍在当前视图（用户没切走）→ 切到这个 session id 并继续等回答；若已切走则不碰当前会话
+      if (onThisView() && sid) {
+        chatSessionIdRef.current = sid
+        setChatSessionId(sid)
       }
-      finalNewSid = newSid
-      // 只有「当前正在看的会话」且期间没有切走（token 未变）才刷新消息与附件；其它情况只更新列表
-      const stillOnThisView = chatViewTokenRef.current === tokenAtStart
-        && (chatSessionIdRef.current === newSid || chatSessionIdRef.current === targetSid || newSid === 0)
-      if (stillOnThisView) {
-        if (newSid && newSid !== chatSessionIdRef.current) {
-          chatSessionIdRef.current = newSid
-          setChatSessionId(newSid)
+      // 轮询该会话消息，直到出现新增的 assistant 回答（或超时）
+      let list: ChatMessage[] = []
+      const deadline = Date.now() + 240000
+      while (Date.now() < deadline) {
+        list = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
+        const last = list[list.length - 1]
+        if (!last || last.role === 'assistant') break
+        if (chatViewTokenRef.current === viewToken) setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+        // 仍在当前视图（用户没切走）→ 实时把用户消息/思考状态同步到页面
+        if (chatViewTokenRef.current === viewToken && chatSessionIdRef.current === sid && list.length) {
+          setChatMessages(list)
         }
-        const list = await api<ChatMessage[]>(newSid ? `/chat/messages?session_id=${newSid}` : '/chat/messages').catch(() => [] as ChatMessage[])
-        // 接口返回期间用户又切走了 → 不覆盖
-        if (chatViewTokenRef.current === tokenAtStart) {
-          if (list.length) { setChatMessages(list); syncAttachmentMeta(list) }
-          else setChatMessages((prev) => [...prev.filter((m) => m.id !== opts.tempId), created])
-        }
+        await new Promise((r) => setTimeout(r, 900))
       }
-      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-      if (stillOnThisView && chatViewTokenRef.current === tokenAtStart && newSid === chatSessionIdRef.current) {
-        const meta = created.meta || {}
+      list = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
+      // 若用户一直在本会话 → 更新消息区并提示；若已切走 → 只影响会话列表与 pending
+      if (chatViewTokenRef.current === viewToken && chatSessionIdRef.current === sid) {
+        if (list.length) { setChatMessages(list); syncAttachmentMeta(list) }
+        window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
+        const last = list[list.length - 1]
+        const meta = last?.meta || {}
         if ((meta.reminders || []).length) setNotice(`医生给出 ${meta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
         else if (meta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
       }
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     } catch (err) {
-      // 失败：只撤掉「当前会话里」的乐观消息；已切走时不打断当前视图，原文放回输入框仅在还在该会话时
       setChatMessages((prev) => prev.filter((m) => m.id !== opts.tempId))
       setError((err as Error).message)
       if (chatSessionIdRef.current === targetSid) setChatInput(opts.question)
     } finally {
-      setChatPending((p) => { const q = { ...p }; delete q[tempKey]; delete q[targetSid]; delete q[finalNewSid]; if (opts.pendingKey) delete q[opts.pendingKey]; return q })
+      setChatPending((p) => { const q = { ...p }; delete q[targetSid]; if (opts.tempSessionKey) delete q[opts.tempSessionKey]; delete q[0]; return q })
     }
   }
 
-  // v5.5：会话切换/新建时，不必等任何思考中的请求完成（原实现在 chatBusy 时禁用切换按钮）
   async function sendChat(e?: FormEvent) {
     e?.preventDefault()
     const allIds = members.map((m) => m.id)
     if (!chatInput.trim() && !chatFile) { setError('请输入问题'); return }
-    if (chatBusy) { setNotice('当前会话还在思考中，可以等它结束，或开启新对话并发提问'); return }
+    if (chatBusy) { setNotice('当前会话还在等待医生回答，可以等它结束，或开启新对话并发提问'); return }
+    if (chatSessionId === 0) setChatPending((p) => ({ ...p, 0: true }))
     const question = chatInput.trim()
     setChatInput('')
     const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
     if (taEl) taEl.style.height = '38px'
     setError('')
-    // 乐观更新：先把用户消息显示出来
     const tempId = -Date.now()
     setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
     window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
@@ -1201,13 +1199,14 @@ export default function App() {
       fd.append('attachment_file', lastAttachmentMeta.file)
       fd.append('attachment_name', lastAttachmentMeta.name)
     }
-    await runChatTask({ sessionId: chatSessionId, fd, question, tempId })
+    await sendAndWait({ sessionId: chatSessionId, fd, question, tempId, tempSessionKey: 0 })
   }
 
   // v5.1：同会话继续追问已发的附件（不重新上传文件，只带文件哈希）
   async function askAboutLastAttachment(question: string) {
     if (!selectedMember || !lastAttachmentMeta) return
-    if (chatBusy) { setNotice('当前会话还在思考中，可稍候或开启新对话'); return }
+    if (chatBusy) { setNotice('当前会话还在等待医生回答，可稍候或开启新对话'); return }
+    if (chatSessionId === 0) setChatPending((p) => ({ ...p, 0: true }))
     const allIds = members.map((m) => m.id)
     setError('')
     const tempId = -Date.now()
@@ -1218,7 +1217,7 @@ export default function App() {
     fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
     fd.append('attachment_file', lastAttachmentMeta.file)
     fd.append('attachment_name', lastAttachmentMeta.name)
-    await runChatTask({ sessionId: chatSessionId, fd, question, tempId })
+    await sendAndWait({ sessionId: chatSessionId, fd, question, tempId, tempSessionKey: 0 })
   }
 
   // v5.1：把医生回答里的复查建议一键转成「复查提醒」
@@ -2157,6 +2156,8 @@ export default function App() {
       if (chatViewTokenRef.current !== myToken) return
       setChatMessages(list)
       syncAttachmentMeta(list)
+      // 顺带刷新会话列表（拿到「思考中/待回答」状态）
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     }
     // v5.5：点「开启新对话」= 开一个新对话窗口，不受任何正在思考的会话影响
     const newChat = () => { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); setLastAttachmentMeta(null); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }

@@ -217,6 +217,9 @@ export interface ChatMessage {
   attachment_file?: string | null
   attachment_url?: string | null
   meta?: ChatMeta
+  /** v5.9：POST /chat 立刻返回用户消息时附带的后台任务标识（随后轮询该会话消息） */
+  job_id?: string | null
+  pending?: boolean
 }
 
 export interface ChatSession {

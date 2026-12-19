@@ -2,6 +2,8 @@ import hashlib
 import json
 import re
 import tempfile
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -18,6 +20,26 @@ from ..services.storage import save_upload
 from ..services.text_extract import extract_text
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+# v5.9：会话级「正在生成回答」的任务登记（进程内；单进程本机部署足够）。
+# 关键：POST /chat 只负责把用户消息落库并立刻返回，模型回答交给后台任务生成；
+# 这样切换会话/新建对话都不再依赖那个挂起多秒的 HTTP 请求，历史会话永远从服务端读真实状态。
+@dataclass
+class _ChatJob:
+    session_id: int
+    question: str
+    member_ids: list[int]
+    explicit: bool
+    attachment_text: str
+    attachment_name: str
+    attachment_file: str | None
+    attachment_kind: str
+    started_at: float = 0.0
+    error: str = ""
+
+
+_JOBS: dict[str, _ChatJob] = {}          # job_id -> 任务
+_ACTIVE_BY_SESSION: dict[int, str] = {}   # session_id -> job_id（同一会话同一时刻只允许一个）
 
 _ATTACH_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".pdf", ".txt", ".md", ".csv", ".json"}
 _MAX_ATTACH_BYTES = 20 * 1024 * 1024
@@ -93,12 +115,14 @@ def _msg_out(m: ChatMessage) -> ChatMessageOut:
 
 @router.post("", response_model=ChatMessageOut, status_code=201)
 async def chat(
+    background_tasks: BackgroundTasks,
     question: str = Form(""),
     member_ids: str = Form("[]"),
     session_id: str = Form(""),
     explicit: str = Form("false"),
     attachment_file: str = Form(""),
     attachment_name: str = Form(""),
+    stream: str = Form(""),          # v5.9："1" = 立刻返回用户消息，回答后台生成（默认走这个）
     file: UploadFile | None = File(None),
     db: Session = Depends(get_db),
 ):
@@ -155,26 +179,77 @@ async def chat(
 
     sid = int(session_id) if (session_id or "").strip() else 0
     sid = sid or _next_session_id(db)
+    if sid in _ACTIVE_BY_SESSION:
+        raise HTTPException(status_code=409, detail="该对话还在生成回答，请稍候或换个对话")
     user_msg = ChatMessage(
-        role="user", content=q, evidence_json="[]", member_labels_json="{}",         session_id=sid,
+        role="user", content=q, evidence_json="[]", member_labels_json="{}", session_id=sid,
         attachment_name=att_name or None,
         attachment_file=attachment_file or None,
         attachment_path=attachment_path or None,
     )
     db.add(user_msg)
     db.commit()
-    answer = chat_answer(db, q, ids, explicit=(explicit == "true"), session_id=sid,
-                         attachment_text=attachment_text, attachment_name=att_name,
-                         attachment_file=attachment_file or None, attachment_kind=attachment_kind)
-    # v5.1：回答上记录本轮对应的附件（医生识别到「新报告」时，前端给「导入到档案」按钮）
-    if attachment_file and att_name:
+    db.refresh(user_msg)
+
+    # v5.9：默认「先返回、后台生成」——HTTP 立刻返回用户消息（带 session_id），
+    # 模型思考放到后台任务里，前端按 session_id 轮询消息；切换会话/新建对话完全不受影响。
+    if (stream or "1").strip() != "0":
+        job = _ChatJob(
+            session_id=sid, question=q, member_ids=list(ids), explicit=(explicit == "true"),
+            attachment_text=attachment_text, attachment_name=att_name,
+            attachment_file=attachment_file or None, attachment_kind=attachment_kind,
+            started_at=__import__("time").time(),
+        )
+        job_id = uuid.uuid4().hex
+        _JOBS[job_id] = job
+        _ACTIVE_BY_SESSION[sid] = job_id
+        background_tasks.add_task(_run_chat_job, job_id)
+        out = _msg_out(user_msg).model_dump(mode="json")
+        out["job_id"] = job_id
+        out["pending"] = True
+        return out
+
+    # 兼容旧行为（stream=0）：同步等回答
+    answer = _finish_chat(db, q, ids, explicit=(explicit == "true"), session_id=sid,
+                          attachment_text=attachment_text, attachment_name=att_name,
+                          attachment_file=attachment_file or None, attachment_kind=attachment_kind)
+    return _msg_out(answer)
+
+
+def _finish_chat(db: Session, q: str, ids: list[int], explicit: bool, session_id: int,
+                 attachment_text: str, attachment_name: str, attachment_file: str | None,
+                 attachment_kind: str) -> ChatMessage:
+    answer = chat_answer(db, q, ids, explicit=explicit, session_id=session_id,
+                         attachment_text=attachment_text, attachment_name=attachment_name,
+                         attachment_file=attachment_file, attachment_kind=attachment_kind)
+    if attachment_file and attachment_name:
         meta = _load_meta(answer)
         meta["attachment_file"] = attachment_file
-        meta["attachment_name"] = att_name
+        meta["attachment_name"] = attachment_name
         answer.meta_json = json.dumps(meta, ensure_ascii=False)
         db.commit()
         db.refresh(answer)
-    return _msg_out(answer)
+    return answer
+
+
+def _run_chat_job(job_id: str) -> None:
+    """后台任务：生成回答并落库。注意用独立的 DB session（请求的 session 已关闭）。"""
+    job = _JOBS.get(job_id)
+    if job is None:
+        return
+    from ..db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        _finish_chat(db, job.question, job.member_ids, explicit=job.explicit, session_id=job.session_id,
+                     attachment_text=job.attachment_text, attachment_name=job.attachment_name,
+                     attachment_file=job.attachment_file, attachment_kind=job.attachment_kind)
+    except Exception as exc:  # 失败也要释放占位，前端能看到错误
+        job.error = str(exc)[:300]
+    finally:
+        db.close()
+        _ACTIVE_BY_SESSION.pop(job.session_id, None)
+        _JOBS.pop(job_id, None)
 
 
 def _load_meta(m: ChatMessage) -> dict:
@@ -225,7 +300,7 @@ def add_voice_message(payload: VoiceChatRequest, db: Session = Depends(get_db)):
     """v5.1：记一条语音提问（用户已听写确认的文字），与随后 /chat 的回答组成一轮；不调用模型。"""
     sid = payload.session_id
     if not sid:
-        running = _running_sessions(db)
+        running = list(_ACTIVE_BY_SESSION.keys())
         if running:
             sid = running[0]
         else:
@@ -255,7 +330,9 @@ def _running_sessions(db: Session) -> list[int]:
     if not last_ids:
         return []
     rows = db.query(ChatMessage).filter(ChatMessage.id.in_([r.mid for r in last_ids])).order_by(ChatMessage.id.desc()).all()
-    return [m.session_id for m in rows if m.role == "user" and m.session_id is not None]
+    active = [m.session_id for m in rows if m.role == "user" and m.session_id is not None]
+    # v5.9：后台任务在跑（还没落库回答）的会话也算「生成中」；历史遗留的单条 user 会话（无后台任务）不算
+    return [s for s in active if s in _ACTIVE_BY_SESSION]
 
 
 @router.post("/ingest", status_code=201)

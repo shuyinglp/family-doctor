@@ -489,6 +489,9 @@ class ChatMessageOut(ORMModel):
     # 附件回看地址（/api/chat/attachments/{id}/file）与结构化 meta（复查建议/新报告/来源）
     attachment_url: str | None = None
     meta: dict[str, Any] = Field(default_factory=dict)
+    # v5.9：POST /chat 立刻返回用户消息时，附带后台生成任务的标识（随后轮询该会话消息）
+    job_id: str | None = None
+    pending: bool = False
     created_at: datetime
 
 
