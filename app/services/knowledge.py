@@ -65,9 +65,16 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
                     "date": r.report_date.isoformat() if r.report_date else "",
                 })
     dates: dict[int, list[str]] = {}
+    reports_by_member: dict[int, list[dict]] = {}
     for r in (db.query(Report).filter(Report.member_id.in_(member_ids)).all() if member_ids else []):
         if r.report_date:
             dates.setdefault(r.member_id, []).append(r.report_date.isoformat())
+        # v5.19：把每份报告的日期/类型/机构带给智能医生，用户问「11-14 体检是哪家医院/把机构改成 XX」时才能对上
+        reports_by_member.setdefault(r.member_id, []).append({
+            "date": r.report_date.isoformat() if r.report_date else "",
+            "type": r.report_type or "",
+            "hospital": r.hospital or "",
+        })
 
     # 报告日期回填到 findings
     for mid, items in findings.items():
@@ -90,6 +97,7 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
             "past_surgeries": m.past_surgeries or "",
             "note": m.note or "",
             "report_dates": sorted(dates.get(m.id, [])),
+            "reports": sorted(reports_by_member.get(m.id, []), key=lambda x: x["date"]),
             "findings": findings.get(m.id, []),
             "summaries": summaries.get(m.id, []),
         })

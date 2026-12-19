@@ -112,6 +112,9 @@ def patch_report(report_id: int, payload: ReportPatch, db: Session = Depends(get
             from ..services.timeline import _event_type_for_report
             node.event_type = _event_type_for_report(normalized_type)
             node.title = f"{normalized_type}记录"
+    # v5.19：体检机构/地点（时间线节点「报告 · 机构」读取 Report.hospital）
+    if payload.hospital is not None and payload.hospital.strip():
+        report.hospital = payload.hospital.strip()[:128]
     db.query(TimelineNode).filter(TimelineNode.report_id == report_id).update({TimelineNode.member_id: payload.member_id})
     db.commit()
     db.refresh(report)

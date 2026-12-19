@@ -45,3 +45,31 @@ def test_location_is_set_on_growth_node():
     db.commit()
     assert n.location == "示例社区医院"
     db.close()
+
+
+def test_set_location_updates_report_hospital_node():
+    """v5.19：截图红框「体检报告记录 · 机构」＝Report.hospital；智能医生改机构要同步到报告节点与时间线。"""
+    from app.models import Report
+    from app.services.assistant_actions import execute_actions
+
+    db, mid = _fresh()
+    r = Report(member_id=mid, report_type="体检", hospital="旧机构", report_date=date(2026, 11, 14),
+               original_name="a.pdf", source_file="a.pdf", file_hash="h1")
+    db.add(r)
+    db.commit()
+
+    out = execute_actions(db, [{"type": "set_location", "member": "小明",
+                                 "location": "示例体检中心",
+                                 "dates": ["2026-11-14"]}],
+                          name_map={}, member_names=[], default_member="")
+    assert out[0]["ok"], out
+    db.refresh(r)
+    assert r.hospital == "示例体检中心"
+
+    # 不带日期的「所有报告」也生效
+    out2 = execute_actions(db, [{"type": "set_location", "member": "小明", "location": "示例医院"}],
+                           name_map={}, member_names=[], default_member="")
+    assert out2[0]["ok"]
+    db.refresh(r)
+    assert r.hospital == "示例医院"
+    db.close()

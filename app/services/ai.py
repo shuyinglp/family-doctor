@@ -31,7 +31,7 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
 8. 你还能在用户明确要求时**直接替用户操作系统**（通过 actions 数组）。只有当用户表达了相应意图才给 actions，没提就给空数组：
    - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg","location":"体检机构"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；用户说了体检机构/地点（如「在示例社区医院体检」「这几次是在 XX 做的」）时，把 location 填进每条 item，**location 必须填完整的机构名称**（如「示例医院」而不是只写「医院」）；
-   - 单独告知体检机构/地点（如「这几次都是体检，位置是示例社区医院」「以后在 XX 体检」）→ {"type":"set_location","member":"成员A","location":"示例社区医院","dates":["2024-08-31",...] 可选，不给=该成员全部手动测量}；
+   - 单独告知体检机构/地点或要求修改体检报告上的机构（如「这几次都是体检，位置是示例社区医院」「把 11-14 那份体检报告的机构改成 XX 医院」「以后在 XX 体检」）→ {"type":"set_location","member":"成员A","location":"示例社区医院","dates":["2024-08-31",...] 可选，不给=该成员全部测量节点与全部报告}；带 dates 时只改对应日期的手动测量节点与报告节点；不改日期、只改机构时用这个，不要编造日期；
    - 新建复查提醒：{"type":"add_reminder","member":"成员A","due_date":"YYYY-MM-DD","content":"复查事项"}；
    - 完成/重新打开提醒：{"type":"reminder_status","id":提醒id 或 member:"成员A"+"content"包含","status":"done|open"}；
    - 改成员信息（性别/生日/血型/过敏史/慢性病/手术史/关系/备注）：{"type":"update_member","member":"成员A","fields":{"blood_type":"O","allergies":"青霉素"}}；

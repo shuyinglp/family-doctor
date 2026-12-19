@@ -125,6 +125,8 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
 
     if typ == "set_location":
         # v5.18：「这几次体检是在 XX 医院做的」→ 把该成员手动测量对应日期的生长节点写上 location
+        # v5.19：同时兼容「体检报告记录 · 机构」（报告节点的 report.hospital）——用户改了报告机构/体检地点时，
+        #   有日期/报告ID → 只改对应报告；没给日期/ID → 该成员全部报告节点都改。
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
         location = str(raw.get("location") or "").strip()
         if member is None or not location:
@@ -136,18 +138,39 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
                 parsed = _parse_date(str(d))
                 if parsed:
                     dates.append(parsed)
-        from ..models import Observation, PointEvent
+        from ..models import Observation, PointEvent, Report
         from .timeline import sync_growth_nodes
+        from sqlalchemy import or_
+
+        # ① 生长测量节点（手动录入的测量，report_id 为空）
         locs = {d: location for d in dates} if dates else {}
-        # 无日期则给该成员所有手动生长测量节点
         sync_growth_nodes(db, member.id, locations=locs)
+        growth_changed = 0
         if not dates:
             nodes = db.query(PointEvent).filter(PointEvent.member_id == member.id,
                                                 PointEvent.event_type == "growth", PointEvent.report_id.is_(None)).all()
             for n in nodes:
-                n.location = location
+                if n.location != location:
+                    n.location = location
+                    growth_changed += 1
+        else:
+            growth_changed = 0
+
+        # ② 报告节点（体检报告记录 · 机构）：改 Report.hospital，时间线列表直接读 report.hospital
+        rq = db.query(Report).filter(Report.member_id == member.id)
+        if dates:
+            rq = rq.filter(or_(*[Report.report_date == d for d in dates]))
+        reports = rq.all()
+        report_changed = 0
+        for r in reports:
+            if r.hospital != location:
+                r.hospital = location
+                report_changed += 1
         db.commit()
-        return {"type": typ, "ok": True, "message": f"已把 {member.name} 的体检机构记为「{location}」"}
+        if not reports and not dates:
+            return {"type": typ, "ok": True, "message": f"已把 {member.name} 的体检机构记为「{location}」"}
+        return {"type": typ, "ok": True,
+                "message": f"已把 {member.name} 的体检机构记为「{location}」（报告 {report_changed} 份、测量节点 {max(growth_changed, 0)} 个）"}
 
     if typ == "add_reminder":
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)

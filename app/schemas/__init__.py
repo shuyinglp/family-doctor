@@ -70,6 +70,8 @@ class ReportOut(ORMModel):
 class ReportPatch(BaseModel):
     member_id: int
     report_type: str | None = None
+    # v5.19：体检机构/地点（时间线「体检报告记录 · 机构」红框位置）
+    hospital: str | None = None
 
 
 class ObservationCreate(BaseModel):
