@@ -142,13 +142,13 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         from .timeline import sync_growth_nodes
         from sqlalchemy import or_
 
-        # ① 生长测量节点（手动录入的测量，report_id 为空）
+        # ① 手动录入的测量节点（report_id 为空，类型归为体检）
         locs = {d: location for d in dates} if dates else {}
         sync_growth_nodes(db, member.id, locations=locs)
         growth_changed = 0
         if not dates:
             nodes = db.query(PointEvent).filter(PointEvent.member_id == member.id,
-                                                PointEvent.event_type == "growth", PointEvent.report_id.is_(None)).all()
+                                                PointEvent.event_type == "checkup", PointEvent.report_id.is_(None)).all()
             for n in nodes:
                 if n.location != location:
                     n.location = location

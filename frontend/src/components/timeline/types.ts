@@ -5,7 +5,6 @@ export type NodeKind = (typeof NODE_KIND)[keyof typeof NODE_KIND]
 
 export const EVENT_TYPE = {
   checkup: '体检',
-  growth: '生长测量',
   visit: '门诊',
   lab: '检验',
   imaging: '影像',

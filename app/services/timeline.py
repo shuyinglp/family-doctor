@@ -25,7 +25,8 @@ from ..schemas import TimelineNodeOut
 
 # ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
 NODE_KINDS = ("point", "episode")
-EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery", "growth")
+EVENT_TYPES = ("checkup", "visit", "lab", "imaging", "medication", "vaccine", "surgery")
+# v5.20：历史遗留 event_type「growth」不再生成；查询时仍兼容按 checkup 返回（见 sync_growth_nodes）
 EPISODE_TYPES = ("hospitalization", "illness", "rehab", "other")
 END_STATUSES = ("ongoing", "ended_unknown", "ended_dated")
 PRECISIONS = ("day", "month", "year")
@@ -206,20 +207,27 @@ def ensure_report_node(db: Session, report: Report) -> PointEvent:
     return node
 
 
-# v5.17：手动录入的生长测量（report_id 为空、指标为身高/体重/头围等）也应在时间线上有记录。
-# 按「成员 + 测量日期」聚合为一个「生长测量」节点（幂等：节点由 _sync_growth_nodes 派生，随数据变化更新/清理）。
+# v5.17：手动录入的测量（report_id 为空、指标为身高/体重/头围等）也应在时间线上有记录。
+# 按「成员 + 测量日期」聚合为一个节点（幂等：节点由 _sync_growth_nodes 派生，随数据变化更新/清理）。
+# v5.20：用户反馈「这不是生长测量，就是体检」——类型不能自己编造：
+#   手动录入的测量（体重/身高/头围等）归到「体检」(event_type=checkup)，标题也不用「生长测量」，
+#   改为「体检记录 · 身高体重头围」；location 仍显示在副标题（体检机构）。
 _GROWTH_CODES = ("WEIGHT", "HEIGHT", "HEAD_CIRC")
-_GROWTH_TITLE = "生长测量"
-_GROWTH_TYPE = "growth"
+_GROWTH_TITLE = "体检记录"
+_GROWTH_TYPE = "checkup"
+# 历史遗留的「生长测量」类型（v5.17 生成），统一迁移为体检
+_LEGACY_GROWTH_TYPE = "growth"
 
 
 def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict[date, str] | None = None) -> None:
-    """把「手动录入的测量数据」（report_id 为空）同步为时间线上的「生长测量」节点（幂等）。
+    """把「手动录入的测量数据」（report_id 为空）同步为时间线上的「体检」节点（幂等）。
 
     - 每个（成员, 测量日期）一个节点；summary 如「身高 53 cm · 体重 4.1 kg · 头围 34 cm」；
     - location：体检机构/地点（用户口述「在 XX 医院体检」时写入；按日期或全量）；
     - 已存在则更新摘要；数据被删/改后对应节点也同步移除；
     - 只处理 report_id IS NULL 的观测（报告导入的由 ensure_report_node 负责）。
+    - 类型固定为「体检」(checkup)——不自行编造「生长测量」等其他类型；用户若明确说是别的类型，
+      通过对话更改节点类型（已有 timeline 编辑接口）。
     """
     q = db.query(Observation).filter(
         Observation.report_id.is_(None),
@@ -238,11 +246,23 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
 
     existing = (
         db.query(PointEvent)
-        .filter(PointEvent.event_type == _GROWTH_TYPE, PointEvent.report_id.is_(None))
+        .filter(PointEvent.event_type.in_((_GROWTH_TYPE, _LEGACY_GROWTH_TYPE)), PointEvent.report_id.is_(None))
     )
     if member_id is not None:
         existing = existing.filter(PointEvent.member_id == member_id)
-    by_key = {(n.member_id, n.event_date): n for n in existing.all()}
+    by_key: dict[tuple[int, date], PointEvent] = {}
+    for n in existing.all():
+        # 历史「生长测量」节点：同一 (成员, 日期) 只保留一条（优先已迁移为 checkup 的）
+        k = (n.member_id, n.event_date)
+        prev = by_key.get(k)
+        if prev is not None:
+            if prev.event_type == _LEGACY_GROWTH_TYPE and n.event_type == _GROWTH_TYPE:
+                db.delete(prev)
+                by_key[k] = n
+            else:
+                db.delete(n)
+            continue
+        by_key[k] = n
 
     def _summary(vals: dict[str, float]) -> str:
         parts = []
@@ -267,8 +287,13 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
             validate_node(node)
             db.add(node)
         else:
-            if node.summary != summary or node.title != _GROWTH_TITLE:
+            if node.summary != summary:
                 node.summary = summary
+            # v5.20：标题/类型不保留历史「生长测量」——统一为体检（不自行编造类型）
+            if node.title != _GROWTH_TITLE:
+                node.title = _GROWTH_TITLE
+            if node.event_type != _GROWTH_TYPE:
+                node.event_type = _GROWTH_TYPE
             if loc and node.location != loc:
                 node.location = loc
     # 数据已删的节点清理掉
@@ -420,7 +445,8 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
         .order_by(sort_key.desc(), TimelineNode.id.desc())
         .limit(limit)
     )
-    # v5.17：查询前同步「手动录入测量 → 生长测量节点」（幂等；覆盖历史数据与直接改库的情况）
+    # v5.17：查询前同步「手动录入测量 → 体检节点」（幂等；覆盖历史数据与直接改库的情况）
+    # v5.20：同时把历史「生长测量」(growth) 迁移为「体检」(checkup)
     try:
         sync_growth_nodes(db, filters.get("member_id"))
         db.commit()

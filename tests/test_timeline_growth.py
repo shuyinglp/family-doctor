@@ -1,4 +1,4 @@
-"""v5.17 手动录入测量 → 时间线「生长测量」节点同步测试。"""
+"""v5.17 手动录入测量 → 时间线节点同步测试（v5.20 类型归为「体检」）。"""
 import sys
 from datetime import date
 from pathlib import Path
@@ -49,7 +49,7 @@ def test_manual_measurements_create_growth_nodes():
     nodes = db.query(PointEvent).filter(PointEvent.member_id == mid).all()
     assert len(nodes) == 1
     n = nodes[0]
-    assert n.event_type == "growth" and n.title == "生长测量"
+    assert n.event_type == "checkup" and n.title == "体检记录"
     assert "身高 53 cm" in n.summary and "体重 4.1 kg" in n.summary
     # 幂等：再同步一次不新增
     sync_growth_nodes(db, mid)
@@ -85,4 +85,26 @@ def test_report_observations_not_turned_into_growth_nodes():
     sync_growth_nodes(db, mid); db.commit()
     from app.models import PointEvent
     assert db.query(PointEvent).filter(PointEvent.member_id == mid).count() == 0
+    db.close()
+
+
+def test_legacy_growth_node_is_migrated_to_checkup():
+    """v5.20：历史遗留「生长测量」(growth) 节点在同步时迁移为「体检」(checkup)，不自行编造类型。"""
+    db, mid = _fresh()
+    from app.models import PointEvent
+
+    db.add(PointEvent(member_id=mid, event_date=date(2025, 2, 2), date_precision="day", event_type="growth",
+                      title="生长测量", summary="身高 68.4 cm · 体重 8.65 kg", location="示例社区医院",
+                      source="auto", report_id=None))
+    _add(db, mid, "HEIGHT", 68.4, "2025-02-02")
+    _add(db, mid, "WEIGHT", 8.65, "2025-02-02")
+    db.commit()
+
+    sync_growth_nodes(db, mid); db.commit()
+    nodes = db.query(PointEvent).filter(PointEvent.member_id == mid).all()
+    assert len(nodes) == 1
+    n = nodes[0]
+    assert n.event_type == "checkup"
+    assert n.title == "体检记录"
+    assert n.location == "示例社区医院"
     db.close()

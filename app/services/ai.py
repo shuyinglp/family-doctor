@@ -38,7 +38,7 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - 新增成员：{"type":"add_member","name":"...","relation":"子女","gender":"female","birth_date":"YYYY-MM-DD"}；
    - 调整参考区间（用户说某指标参考范围应该改成多少）：{"type":"set_reference_range","item_code 或 item_name":"...","low":数值,"high":数值,"text":"..."}；
    - 生成就诊摘要：{"type":"visit_digest","member":"成员A"}。
-   规则：能对得上就用代称（成员A/B/C）；不确定成员是哪一个、或缺少必要字段（日期/数值）时，不要瞎填，改为在回答里反问确认。系统会执行并回执，你不需要在回答里说“已执行”。
+   规则：能对得上就用代称（成员A/B/C）；不确定成员是哪一个、或缺少必要字段（日期/数值）时，不要瞎填，改为在回答里反问确认。**事件/数据类型只能按用户明确说的来，不要自己推断编造**（用户只说「体检」就归体检，不要说成「生长测量」；不确定属于体检/复查/检验/就诊中的哪一类时，在回答里反问用户确认，不要替用户定类型）。系统会执行并回执，你不需要在回答里说“已执行”。
 输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false,"actions":[]}"""
 
 
@@ -382,7 +382,7 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
             norm["observation_id"] = obs.id
         out.append(norm)
     if saved:
-        # v5.17：手动录入的生长测量即时同步到健康时间线（生长测量节点）
+        # v5.17：手动录入的测量即时同步到健康时间线（体检节点）
         # v5.18：item 带 location（体检机构）时写入节点
         try:
             from .timeline import sync_growth_nodes
