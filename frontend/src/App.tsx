@@ -915,7 +915,7 @@ export default function App() {
     setMemberEditing(false)
     setMemberEditId(0)
     setMemberForm(emptyMember)
-    if (page !== 'settings') setPage('member')
+    // 关闭后停留在当前页（家庭总览/设置等），不再强制跳到成员页
   }
 
   async function saveMember(e: FormEvent) {
