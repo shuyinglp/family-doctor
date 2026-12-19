@@ -265,6 +265,34 @@ _DIM_ORDER = ["一般检查", "血糖血脂", "肝功能", "肾功能", "甲状�
 _CODE_NAME_HINT = {"HGB": "血红蛋白", "UREA": "尿素"}
 
 
+def _to_ref(v: float | None, o: Observation, analysis_unit: str | None) -> float | None:
+    """把参考区间换算到归一单位（仅当原文单位被换算过时按同系数换算）。"""
+    if v is None:
+        return None
+    # 原值与归一值同单位（same/equivalent）→ 直接返回
+    if analysis_unit and o.analysis_unit and o.analysis_unit == analysis_unit:
+        nv = o.analysis_value
+        if nv is not None and o.value_num not in (None, 0) and analysis_unit == o.analysis_unit:
+            return round(v, 4)
+    # 原值被换算过：用归一前后的比例推参考区间
+    if o.value_num and o.value_num != 0 and o.analysis_value is not None:
+        k = o.analysis_value / o.value_num
+        if abs(k - 1) > 1e-9:
+            return round(v * k, 4)
+    return round(v, 4)
+
+
+def _resolve_flag_from_ref(o: Observation) -> str | None:
+    """value + 参考区间 → high/low/normal/unknown（只在原始 flag 为 unknown 时用于回填）。"""
+    if o.value_num is None or (o.ref_low is None and o.ref_high is None):
+        return None
+    if o.ref_high is not None and o.value_num > o.ref_high:
+        return "high"
+    if o.ref_low is not None and o.value_num < o.ref_low:
+        return "low"
+    return "normal"
+
+
 def _approx_equal(a: float | None, b: float | None) -> bool:
     if a is None or b is None:
         return a is b
@@ -334,14 +362,14 @@ def build_key_metrics_changes(db: Session, member_id: int) -> dict[str, Any]:
         for d in dates:
             day_items = per_date.get(d, [])
             if not day_items:
-                cells.append({"date": d.isoformat(), "value": None, "unit": "", "flag": "", "multiple": False})
+                cells.append({"date": d.isoformat(), "value": None, "unit": "", "flag": "", "multiple": False, "raw_flag": ""})
                 continue
             if len(day_items) > 1:
                 # 同日多次测量（如血流变各切变速率）→ 不可比
                 incomparable_reason = incomparable_reason or "同一次报告多次测量，不可比"
                 cells.append({
                     "date": d.isoformat(), "value": None,
-                    "unit": day_items[0].unit, "flag": "", "multiple": True,
+                    "unit": day_items[0].unit, "flag": "", "multiple": True, "raw_flag": "",
                     "raw": day_items[0].value_raw or "",
                     "extra": len(day_items) - 1,
                 })
@@ -351,10 +379,16 @@ def build_key_metrics_changes(db: Session, member_id: int) -> dict[str, Any]:
             # 归一优先（FR-14）：analysis_value / analysis_unit；否则原文
             value = it.analysis_value if it.analysis_value is not None else it.value_num
             u = it.analysis_unit if it.analysis_unit else unit
+            raw_flag = it.flag or "unknown"
+            if raw_flag in ("", "unknown"):
+                backfilled = _resolve_flag_from_ref(it)
+                if backfilled:
+                    raw_flag = backfilled
             cells.append({
                 "date": d.isoformat(),
                 "value": round(value, 4) if value is not None else None,
-                "unit": u, "flag": it.flag or "", "multiple": False,
+                "unit": u, "flag": raw_flag, "multiple": False,
+                "raw_flag": it.flag or "unknown",
             })
             values_by_date[d] = [(value, u, it.flag or "")]
             # 名称混入检测：如 HGB 的「平均血红蛋白含量」不是血红蛋白
@@ -398,6 +432,8 @@ def build_key_metrics_changes(db: Session, member_id: int) -> dict[str, Any]:
             "kind": "incomparable" if incomparable_reason else "comparable",
             "reason": incomparable_reason,
             "reference": latest_item.ref_text or "",
+            "ref_low": _to_ref(latest_item.ref_low, latest_item, latest_item.analysis_unit),
+            "ref_high": _to_ref(latest_item.ref_high, latest_item, latest_item.analysis_unit),
         })
 
     # 分组：按 _DIM_ORDER，组内异常优先、有变化优先
@@ -414,9 +450,12 @@ def build_key_metrics_changes(db: Session, member_id: int) -> dict[str, Any]:
         ))
 
     rows.sort(key=lambda r: r["code"])
+    # 异常指标（任一期 flag 为 high/low）——每项都带完整历史 cell，供前端「异常指标历史」提醒
+    abnormal_rows = [r for r in rows if r["abnormal"]]
     return {
         "dates": [d.isoformat() for d in dates],
         "rows": rows,
+        "abnormal_rows": abnormal_rows,
         "grouped": [{"dim": d, "items": grouped[d]} for d in dims],
         "summary": {
             "total": len(rows),

@@ -28,6 +28,7 @@ import {
   type HealthProfile,
   type KeyMetrics,
   type KeyRow,
+  type OrganIssue,
   type SummaryContent,
   type TrendPoint,
   type VisitPlan,
@@ -110,115 +111,306 @@ interface RecentNode { id: number; member_id: number; title: string; date: strin
 
 
 // ── v4.2 人体健康画像卡：器官分布（对应体检报告“健康警示灯”）───────────
-const ORGAN_ICON: Record<string, string> = {
-  '眼': '眼', '耳鼻喉': '耳鼻喉', '口腔': '口腔', '甲状腺': '甲状腺', '胸腔/肺': '肺',
-  '心脏': '心', '肝': '肝', '胆': '胆', '胰': '胰', '脾': '脾', '肾': '肾', '胃肠': '胃肠',
-  '脊柱/颈椎': '颈/腰', '泌尿/前列腺': '泌尿', '头颈/血管': '血管', '内分泌/代谢': '代谢',
-  '血液': '血', '肿瘤标志物': '肿标', '一般检查': '一般', '其他': '其他',
+
+// ══════════════════════════════════════════════════════════════════
+// v4.4 图文结合：人体健康画像（SVG 人体图）+ 异常指标历史提醒（时间轴图）
+// 取代原「关键指标综合对比表」的表格视图（表格 → 图形 + 卡片，少数据堆砌）
+// ══════════════════════════════════════════════════════════════════
+
+// 前端兜底映射：如果报告器官归类和人体器官槽位名称不完全一致
+const ORGAN_SLOT_KEYS: Record<string, string[]> = {
+  '眼': ['eye'], '耳鼻喉': ['ent'], '口腔': ['mouth'], '甲状腺': ['thyroid'],
+  '胸腔/肺': ['lung'], '心脏': ['heart'],
+  '肝': ['liver'], '胆': ['gallbladder'], '胰': ['pancreas'], '脾': ['spleen'],
+  '肾': ['kidney'], '胃肠': ['stomach'], '脊柱/颈椎': ['spine'],
+  '泌尿/前列腺': ['urinary'], '头颈/血管': ['vessels'], '内分泌/代谢': ['metabolic'],
+  '血液': ['blood'], '肿瘤标志物': ['tumor'], '一般检查': ['general'], '其他': [],
+}
+const SLOT_LABEL: Record<string, string> = {
+  brain: '脑 / 头颈', eye: '眼', ent: '耳鼻喉', mouth: '口腔', thyroid: '甲状腺',
+  lung: '胸腔 / 肺', heart: '心脏', liver: '肝', stomach: '胃肠', pancreas: '胰',
+  spleen: '脾', kidney: '肾', gallbladder: '胆', spine: '脊柱 / 颈椎', urinary: '泌尿 / 前列腺',
+  vessels: '血管 / 血脂', metabolic: '代谢', blood: '血液', tumor: '肿瘤标志物', general: '一般检查',
+}
+// 器官数据（来自 healthProfile.organs 的 organ 字段，如「胸腔/肺」「肝」「胆」…）→ 人体 svg 槽位
+function slotForOrgan(organ: string): string[] {
+  const direct = ORGAN_SLOT_KEYS[organ]
+  if (direct) return direct
+  const hits = Object.keys(ORGAN_SLOT_KEYS).filter((k) => organ.includes(k) || k.includes(organ))
+  return hits.length ? ORGAN_SLOT_KEYS[hits[0]] : []
+}
+// 颜色：异常 / 待关注 / 正常
+const SLOT_STATUS = (issues: OrganIssue[] | undefined) => {
+  if (!issues || !issues.length) return 'normal'
+  if (issues.some((i) => i.severity === 'important')) return 'danger'
+  if (issues.some((i) => i.severity === 'attention')) return 'warn'
+  return 'info'
 }
 
-
-// ── v4.3 关键指标综合对比表：各次体检报告的关键指标一览（默认视图，不用手选）──
-function KeyMetricsCard({ km, dates, onPick, onView }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void; onView: (reportId: number, page?: number | null) => void }) {
-  const [showAll, setShowAll] = useState(false)
-  const totalRows = km.rows.length
-  if (!totalRows) return null
-  const shortDate = (d: string) => d ? d.slice(0, 4).slice(2) + '/' + d.slice(5, 7) + '/' + d.slice(8, 10) : ''
-  const fs = (v: number | null, unit: string) => {
-    if (v === null) return '—'
-    const s = Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 100 ? v.toFixed(1) : String(+v.toFixed(3))
-    return s + (unit ? ` ${unit}` : '')
-  }
-  const arrow = (dir: string, delta: number | null) => {
-    if (dir === 'up') return `↑ ${delta !== null ? (Math.abs(delta) >= 10 ? Math.abs(delta).toFixed(1) : Math.abs(delta).toFixed(2)) : ''}`
-    if (dir === 'down') return `↓ ${delta !== null ? (Math.abs(delta) >= 10 ? Math.abs(delta).toFixed(1) : Math.abs(delta).toFixed(2)) : ''}`
-    if (dir === 'flat') return '→ 持平'
-    return '—'
-  }
-  // 每行最多看前 3 个日期（超过 3 次报告的只显示最早、中间、最近）
-  const pickIdx = dates.length <= 3 ? dates.map((_, i) => i) : [0, Math.floor((dates.length - 1) / 2), dates.length - 1]
-  return <div className="card km-card">
-    <div className="card-head">
-      <h2 className="card-title">关键指标综合对比 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {dates.length} 次体检报告自动汇总，不用手选</span></h2>
-      <span className="spacer" />
-      <span className="tag accent">{showAll ? '全部 ' + totalRows + ' 项' : '关键 ' + Math.min(totalRows, 30) + ' 项'}</span>
-    </div>
-    <div className="km-stats">
-      <span className="km-stat alert">异常 <b>{km.summary.attention}</b> 项</span>
-      <span className="km-stat up">上升 <b>{km.rows.filter((r) => r.direction === 'up').length}</b></span>
-      <span className="km-stat down">下降 <b>{km.rows.filter((r) => r.direction === 'down').length}</b></span>
-      <span className="km-stat">持平 <b>{km.rows.filter((r) => r.direction === 'flat').length}</b></span>
-      <span className="km-stat">可比 <b>{km.summary.comparable}</b>/{totalRows}</span>
-    </div>
-    <table className="table km-table">
-      <thead>
-        <tr>
-          <th className="km-name">指标</th>
-          {pickIdx.map((i) => <th key={i} className="km-cell">{shortDate(dates[i])}</th>)}
-          <th className="km-ref">参考区间</th>
-          <th className="km-chg">变化</th>
-        </tr>
-      </thead>
-      <tbody>
-        {(showAll ? km.grouped : km.grouped.slice(0, 5)).map((g) => <Fragment key={g.dim}>
-          <tr className="km-dim"><td colSpan={pickIdx.length + 3}>{g.dim}<span>{g.items.length} 项</span></td></tr>
-          {(showAll ? g.items : g.items.slice(0, 30)).map((r) => <tr key={r.code} className="km-row-link" title="点击看该指标趋势" onClick={() => onPick(r.code)}>
-            <td className="km-name"><div className="km-name-in">{r.abnormal && <i className="km-flag-abn" />}<span className="km-name-txt">{r.label}</span><span className="km-code">{r.code}</span></div></td>
-            {pickIdx.map((i) => {
-              const c = r.cells[i]
-              if (!c || (!c.multiple && c.value === null)) return <td key={i} className="km-cell"><span className="km-tag none">—</span></td>
-              if (c.multiple) return <td key={i} className="km-cell"><span className="km-val">{c.raw || '—'}</span><span className="km-unit">{c.unit}</span><span className="km-tag multi">{c.extra ? `+${c.extra}` : '多次'}</span></td>
-              return <td key={i} className={`km-cell ${c.flag === 'high' || c.flag === 'low' ? 'alert' : ''}`}>
-                <span className="km-val">{fs(c.value, '')}</span><span className="km-unit">{c.unit}</span>
-                {c.flag === 'high' && <span className="km-tag high">偏高</span>}
-                {c.flag === 'low' && <span className="km-tag low">偏低</span>}
-              </td>
-            })}
-            <td className="km-ref">{r.reference || '—'}</td>
-            <td className={`km-chg ${r.kind === 'incomparable' ? 'pending' : r.direction}`} title={r.reason || ''}>{r.kind === 'incomparable' ? '不可比' : arrow(r.direction, r.delta)}</td>
-          </tr>)}
-        </Fragment>)}
-      </tbody>
-    </table>
-    {totalRows > 30 && <button className="btn sm km-more" onClick={() => setShowAll((v) => !v)}>{showAll ? '只看关键项' : `展开全部 ${totalRows} 项`}</button>}
-    <p className="km-note muted">颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；异常按报告原文 reference 判定，单位统一后比较；点任意一行可查看该指标趋势。{km.summary.incomparable > 0 && ` 另有 ${km.summary.incomparable} 项单位不可比或多次测量，未纳入。`}</p>
-  </div>
+// ── 人体图（正面示意图，非医学绘图；只表示部位相关性） ──────────────
+function BodyFigure({ profile, active, onPick }: { profile: HealthProfile; active: string; onPick: (key: string) => void }) {
+  const issuesBySlot: Record<string, OrganIssue[]> = {}
+  for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
+  const fill = (key: string) => SLOT_STATUS(issuesBySlot[key]) === 'danger' ? '#e8b4aa' : SLOT_STATUS(issuesBySlot[key]) === 'warn' ? '#f2cf9a' : '#d8e5df'
+  const stroke = (key: string) => SLOT_STATUS(issuesBySlot[key]) === 'normal' ? '#8fb3a6' : '#b05348'
+  const has = (key: string) => !!issuesBySlot[key] && issuesBySlot[key].length > 0
+  const on = (key: string) => active === key
+  const Slot = ({ k, cx, cy, children }: { k: string; cx: number; cy: number; children: ReactNode }) => (
+    <g className={`body-slot ${has(k) ? 'is-clickable' : ''} ${on(k) ? 'is-active' : ''}`} onClick={() => has(k) && onPick(k)}>
+      {children}
+      {has(k) && <circle cx={cx} cy={cy} r="4.5" fill="#c0392b" stroke="#fff" strokeWidth="1.5" pointerEvents="none" />}
+    </g>
+  )
+  return <svg className="body-svg" viewBox="0 0 240 340" role="img" aria-label="人体健康画像示意图">
+    <defs>
+      <linearGradient id="bodyBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fbfaf7" /><stop offset="1" stopColor="#f3efe8" /></linearGradient>
+    </defs>
+    <rect x="0" y="0" width="240" height="340" rx="14" fill="url(#bodyBg)" />
+    {/* 躯干/四肢轮廓（圆角块更易读） */}
+    <g fill="#fdfbf7" stroke="#b9c9c2" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+      <rect x="110" y="10" width="70" height="82" rx="34" opacity="0" />
+      <ellipse cx="120" cy="52" rx="25" ry="29" fill="#fdfbf7" />
+      <rect x="107" y="78" width="26" height="14" rx="6" />
+      <path d="M96 92 Q120 84 144 92 L152 150 Q152 168 140 176 L100 176 Q88 168 88 150 Z" fill="#fdfbf7" />
+      {/* 手臂 */}
+      <path d="M92 100 Q64 116 58 156 Q54 188 50 214" strokeWidth="13" fill="none" />
+      <path d="M148 100 Q176 116 182 156 Q186 188 190 214" strokeWidth="13" fill="none" />
+      {/* 腿 */}
+      <path d="M106 196 Q100 252 98 300 Q97 314 95 322" strokeWidth="15" fill="none" />
+      <path d="M134 196 Q140 252 142 300 Q143 314 145 322" strokeWidth="15" fill="none" />
+    </g>
+    {/* 器官槽位（圆角、颜色区分状态） */}
+    <Slot k="brain" cx={120} cy={42}><rect x="104" y="30" width="32" height="22" rx="9" fill={fill('brain')} stroke={stroke('brain')} strokeWidth="1.2" /></Slot>
+    <Slot k="eye" cx={108} cy={60}><circle cx="108" cy="59" r="4.2" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.2" /><circle cx="132" cy="59" r="4.2" fill={fill('eye')} stroke={stroke('eye')} strokeWidth="1.2" /></Slot>
+    <Slot k="ent" cx={120} cy={67}><path d="M114 64 q-6 4 -1 9" fill="none" stroke={stroke('ent')} strokeWidth="2.4" /><path d="M126 64 q6 4 1 9" fill="none" stroke={stroke('ent')} strokeWidth="2.4" /></Slot>
+    <Slot k="mouth" cx={120} cy={73}><path d="M114 73 h12" fill="none" stroke={stroke('mouth')} strokeWidth="2.6" strokeLinecap="round" /></Slot>
+    <Slot k="thyroid" cx={120} cy={94}><path d="M112 94 q8 -7 16 0 q-8 9 -16 0 z" fill={fill('thyroid')} stroke={stroke('thyroid')} strokeWidth="1.2" /></Slot>
+    <Slot k="lung" cx={108} cy={126}><rect x="98" y="112" width="18" height="30" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /><rect x="124" y="112" width="18" height="30" rx="8" fill={fill('lung')} stroke={stroke('lung')} strokeWidth="1.2" /></Slot>
+    <Slot k="heart" cx={132} cy={140}><path d="M131 132 q9 -7 14 0 q4 7 -7 16 q-3 3 -7 0 q-11 -9 -7 -16 q5 -7 7 0 z" fill={fill('heart')} stroke={stroke('heart')} strokeWidth="1.2" /></Slot>
+    <Slot k="liver" cx={140} cy={156}><path d="M128 148 q24 -5 26 10 q0 12 -20 12 q-10 -2 -10 -10 z" fill={fill('liver')} stroke={stroke('liver')} strokeWidth="1.2" /></Slot>
+    <Slot k="stomach" cx={104} cy={160}><path d="M96 148 q-14 8 -8 20 q6 9 14 4 q4 -6 0 -13 z" fill={fill('stomach')} stroke={stroke('stomach')} strokeWidth="1.2" /></Slot>
+    <Slot k="gallbladder" cx={152} cy={166}><ellipse cx="152" cy="166" rx="4.5" ry="7" fill={fill('gallbladder')} stroke={stroke('gallbladder')} strokeWidth="1" /></Slot>
+    <Slot k="pancreas" cx={118} cy={172}><path d="M108 172 q12 -6 26 2 q-4 8 -14 6 q-8 0 -12 -8 z" fill={fill('pancreas')} stroke={stroke('pancreas')} strokeWidth="1" /></Slot>
+    <Slot k="spleen" cx={100} cy={172}><ellipse cx="100" cy="172" rx="6" ry="9" fill={fill('spleen')} stroke={stroke('spleen')} strokeWidth="1" /></Slot>
+    <Slot k="kidney" cx={106} cy={188}><ellipse cx="104" cy="188" rx="6" ry="9" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1" /><ellipse cx="137" cy="188" rx="6" ry="9" fill={fill('kidney')} stroke={stroke('kidney')} strokeWidth="1" /></Slot>
+    <Slot k="urinary" cx={120} cy={198}><path d="M120 180 v18" stroke={stroke('urinary')} strokeWidth="2.4" /><circle cx="120" cy="203" r="5" fill={fill('urinary')} stroke={stroke('urinary')} strokeWidth="1" /></Slot>
+    <Slot k="spine" cx={120} cy={98}><path d="M120 82 v44 M120 92 h-6 M120 102 h6 M120 112 h-6 M120 122 h6" stroke={stroke('spine')} strokeWidth="2.4" strokeLinecap="round" fill="none" /></Slot>
+    <Slot k="vessels" cx={188} cy={150}><path d="M188 126 q6 12 2 24 q-4 10 2 20" fill="none" stroke={stroke('vessels')} strokeWidth="2.6" /></Slot>
+    <Slot k="metabolic" cx={204} cy={214}><circle cx="204" cy="214" r="9" fill={fill('metabolic')} stroke={stroke('metabolic')} strokeWidth="1.2" /><path d="M199 214 H209 M204 209 V219" stroke={stroke('metabolic')} strokeWidth="1.6" /></Slot>
+    <Slot k="blood" cx={206} cy={94}><path d="M206 86 q7 10 0 16 q-7 -6 0 -16 z" fill={fill('blood')} stroke={stroke('blood')} strokeWidth="1" /></Slot>
+    <Slot k="general" cx={32} cy={296}><circle cx="32" cy="296" r="9" fill={fill('general')} stroke={stroke('general')} strokeWidth="1.2" /></Slot>
+    <Slot k="tumor" cx={206} cy={296}><circle cx="206" cy="296" r="9" fill={fill('tumor')} stroke={stroke('tumor')} strokeWidth="1.2" /></Slot>
+  </svg>
 }
 
-function HealthProfileCard({ profile, onView }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void }) {
+function BodyProfileCard({ profile, onView }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void }) {
+  const [active, setActive] = useState('')
   const hasData = profile.report_count > 0
+  const issuesBySlot: Record<string, OrganIssue[]> = {}
+  for (const g of profile.organs) for (const slot of slotForOrgan(g.organ)) issuesBySlot[slot] = [...(issuesBySlot[slot] || []), ...g.issues]
+  const activeIssues = active ? (issuesBySlot[active] || []) : []
+  const activeLabel = active ? (SLOT_LABEL[active] || active) : ''
+  // 器官问题统计（按 slot 去重）
+  const slotList = Object.entries(issuesBySlot).map(([k, v]) => ({ key: k, label: SLOT_LABEL[k] || k, issues: v, status: SLOT_STATUS(v) }))
+    .sort((a, b) => (a.status === 'normal' ? 1 : 0) - (b.status === 'normal' ? 1 : 0))
+  const abnormalCount = slotList.filter((s) => s.status !== 'normal').length
   return <div className="card hp-card" style={{ marginBottom: 16 }}>
     <div className="card-head">
-      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 由 {profile.report_count} 次体检报告汇总（{profile.report_dates.join('、') || '—'}）</span></h2>
+      <h2 className="card-title">人体健康画像 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {profile.report_count} 次体检报告的「主检建议 / 影像结论 / 科室小结」汇总</span></h2>
       <span className="spacer" />
       <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
     </div>
-    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检报告数据。</p>}
-    {hasData && <>
-      <div className="hp-organs">
-        {profile.organs.map((g) => <div key={g.organ} className="hp-organ has-issue">
-          <div className="hp-organ-head"><span className="hp-organ-name">{ORGAN_ICON[g.organ] || g.organ}</span><span className="hp-organ-count">{g.count}</span></div>
-          <div className="hp-organ-issues">
-            {g.issues.slice(0, 3).map((issue, i) => <button key={i} className="hp-issue" onClick={() => onView(issue.report_id, issue.source_page)} title={issue.detail}>
-              <span className={`tag ${issue.severity === 'important' ? 'neg' : 'warn'}`}>{issue.title.slice(0, 14)}{issue.title.length > 14 ? '…' : ''}</span>
-            </button>)}
-            {g.issues.length > 3 && <span className="muted" style={{ fontSize: 11 }}>+{g.issues.length - 3}</span>}
-          </div>
-        </div>)}
+    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检报告数据，导入报告后这里会出现你的体检发现。</p>}
+    {hasData && <div className="hp-body-grid">
+      {/* 左：人体图 */}
+      <div className="hp-body-figure">
+        <BodyFigure profile={profile} active={active} onPick={(k) => setActive(k === active ? '' : k)} />
+        <div className="hp-legend">
+          <span><i className="lg-dot" style={{ background: '#e8b4aa' }} />需关注</span>
+          <span><i className="lg-dot" style={{ background: '#f2cf9a' }} />提示</span>
+          <span><i className="lg-dot" style={{ background: '#d8e5df' }} />暂无异常</span>
+          <span><i className="lg-dot ring" />点击圆点看问题</span>
+        </div>
+        <p className="hp-note">示意图只表示“报告问题与哪一部位相关”，不是医学定位，也不做诊断。</p>
       </div>
-      {profile.diff && (profile.diff.new.length > 0 || profile.diff.persisted.length > 0 || profile.diff.resolved.length > 0) && <div className="hp-diff" style={{ marginTop: 12 }}>
-        <div className="hp-diff-col"><span className="tag neg">新出现</span>{profile.diff.new.slice(0, 8).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
-        <div className="hp-diff-col"><span className="tag warn">持续存在</span>{profile.diff.persisted.slice(0, 8).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
-        <div className="hp-diff-col"><span className="tag">本次未见</span>{profile.diff.resolved.slice(0, 8).map((x, i) => <span key={i} className="muted">{x.title}</span>)}</div>
-      </div>}
-      {profile.numeric_changes.length > 0 && <div style={{ marginTop: 12 }}>
-        <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>数值变化（单位统一后可比 · {profile.numeric_changes.length} 项）</div>
-        <div className="hp-num-row">{profile.numeric_changes.map((c) => <span key={c.item_code} className="hp-num-chip" title={`${c.first_date} → ${c.last_date}`}>
-          {c.item_name} <b>{c.first} → {c.last}</b> {c.unit} <span className={c.direction === 'up' ? 'neg' : c.direction === 'down' ? 'pos' : 'muted'}>{c.direction === 'up' ? '↑' : c.direction === 'down' ? '↓' : '→'}</span>
-        </span>)}</div>
-      </div>}
-      <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>器官标签来自报告原文的「主检建议 / 影像结论 / 科室小结」，点击可回原件对应页；不诊断、不作为医疗意见。</p>
-    </>}
+      {/* 右：摘要 + 选中部位问题 */}
+      <div className="hp-body-side">
+        <div className="hp-body-summary">
+          <div><b className="hp-num">{abnormalCount}</b> 个部位有需要关注的发现 <span className="muted">· 共 {profile.organs.reduce((n, g) => n + g.issues.length, 0)} 条</span></div>
+          <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => setActive(s.key === active ? '' : s.key)}>
+            {s.label}<b>{s.issues.length}</b>
+          </button>)}</div>
+        </div>
+        {active && <div className="hp-body-issues">
+          <div className="hp-body-issues-head"><b>{activeLabel}</b> <span className="muted">{activeIssues.length} 条发现</span></div>
+          {activeIssues.map((issue, i) => <button key={i} className="hp-issue-row" onClick={() => onView(issue.report_id, issue.source_page)} title={issue.detail}>
+            <span className={`tag ${issue.severity === 'important' ? 'neg' : 'warn'}`}>{issue.severity === 'important' ? '需关注' : '提示'}</span>
+            <span className="hp-issue-title">{issue.title}</span>
+            <span className="hp-issue-date">{issue.date}</span>
+            <span className="hp-issue-arrow">原件 →</span>
+          </button>)}
+        </div>}
+        {!active && <div className="hp-body-hint"><Icon name="body" /><span>点击人体图上的圆点，或在右侧选择部位，查看该部位的体检发现，并可定位到报告原件对应页。</span></div>}
+        {profile.diff && (profile.diff.new.length > 0 || profile.diff.persisted.length > 0 || profile.diff.resolved.length > 0) && <div className="hp-diff" style={{ marginTop: 12 }}>
+          <div className="hp-diff-col"><span className="tag neg">新出现 {profile.diff.new.length}</span>{profile.diff.new.slice(0, 4).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
+          <div className="hp-diff-col"><span className="tag warn">持续存在 {profile.diff.persisted.length}</span>{profile.diff.persisted.slice(0, 4).map((x, i) => <button key={i} className="link-view" onClick={() => onView(x.report_id, x.source_page)}>{x.title}</button>)}</div>
+          <div className="hp-diff-col"><span className="tag">本次未见 {profile.diff.resolved.length}</span>{profile.diff.resolved.slice(0, 4).map((x, i) => <span key={i} className="muted">{x.title}</span>)}</div>
+        </div>}
+      </div>
+    </div>}
+  </div>
+}
+
+// 单个指标的小型时间轴图（异常指标历史提醒用）
+function MetricHistoryChart({ row, dates, onPick, onView }: { row: KeyRow; dates: string[]; onPick: () => void; onView: (reportId: number, page?: number | null) => void }) {
+  const W = 620, H = 132, padL = 46, padR = 20, padT = 22, padB = 26
+  const vals = row.cells.map((c) => (c.value === null ? null : c.value))
+  const lo = row.ref_low ?? null, hi = row.ref_high ?? null
+  const cand = [...vals.filter((v): v is number => v !== null), ...(lo !== null ? [lo] : []), ...(hi !== null ? [hi] : [])]
+  const mn = Math.min(...cand), mx = Math.max(...cand)
+  const span = mx - mn || 1
+  const yMin = mn - span * 0.18, yMax = mx + span * 0.18
+  const y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * (H - padT - padB)
+  const x = (i: number) => dates.length <= 1 ? padL + 20 : padL + i * ((W - padL - padR) / (dates.length - 1))
+  const band = lo !== null && hi !== null && hi > lo ? { top: y(hi), height: Math.max(0, y(lo) - y(hi)) } : null
+  const pts = row.cells.map((c, i) => (c.value === null ? null : `${x(i)},${y(c.value)}`)).filter(Boolean).join(' ')
+  return <div className="mh-chart">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${row.label}历史数据`} style={{ width: '100%', height: 'auto' }}>
+      <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke="rgba(31,27,22,.10)" />
+      <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="rgba(31,27,22,.10)" />
+      {band && <rect x={padL} y={band.top} width={W - padL - padR} height={band.height} fill="rgba(47,107,90,.10)" rx="3" />}
+      {band && <text x={W - padR + -4} y={band.top + band.height / 2 + 4} textAnchor="end" fontSize="9" fill="#7b7266">{row.reference}</text>}
+      <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#8a8275">
+        <text x="6" y={padT + 4}>{Number.isInteger(mx) ? mx : mx.toFixed(1)}</text>
+        <text x="6" y={H - padB + 4}>{Number.isInteger(mn) ? mn : mn.toFixed(2)}</text>
+        {dates.map((d, i) => <text key={i} x={x(i)} y={H - 8} textAnchor={i === 0 ? 'start' : i === dates.length - 1 ? 'end' : 'middle'}>{d.slice(2).replace(/-/g, '/')}</text>)}
+      </g>
+      <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />
+      {row.cells.map((c, i) => {
+        if (c.value === null) return <g key={i}><text x={x(i)} y={H - padB - 6} textAnchor="middle" fontSize="10" fill="#b3ada2">—</text></g>
+        const abn = c.flag === 'high' || c.flag === 'low'
+        return <g key={i}>
+          <circle cx={x(i)} cy={y(c.value)} r="5" fill={abn ? '#c0392b' : '#fdfbf7'} stroke={abn ? '#c0392b' : 'var(--accent)'} strokeWidth="2" />
+          <text x={x(i)} y={y(c.value) - 9} textAnchor="middle" fontSize="11" fontWeight={abn ? 700 : 400} fill={abn ? '#c0392b' : 'var(--text)'}>
+            {c.value}{abn ? (c.flag === 'high' ? '↑' : '↓') : ''}
+          </text>
+        </g>
+      })}
+    </svg>
+    <button className="btn sm mh-go" onClick={onPick}>看完整趋势 →</button>
+  </div>
+}
+
+// ── 异常指标历史提醒（图表化）：所有有异常的指标，连同它的全部历史数据 ──
+function AbnormalMetricsCard({ km, dates, onPick }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void }) {
+  const rows = (km as any).abnormal_rows as KeyRow[] | undefined
+  const abn = rows || km.rows.filter((r) => r.abnormal)
+  if (!abn.length) return <div className="card" style={{ marginBottom: 16 }}>
+    <div className="card-head"><h2 className="card-title">异常指标提醒</h2></div>
+    <p className="muted" style={{ margin: 0 }}>目前没有异常指标，继续保持。</p>
+  </div>
+  const stateOf = (r: KeyRow, i: number) => {
+    const c = r.cells[i]; if (!c) return 'none'
+    if (c.value === null) return 'none'
+    if (c.flag === 'high') return 'high'
+    if (c.flag === 'low') return 'low'
+    if (c.flag === 'normal') return 'normal'
+    return 'unknown'
+  }
+  return <div className="card mh-card" style={{ marginBottom: 16 }}>
+    <div className="card-head">
+      <h2 className="card-title">异常指标提醒 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 共 {abn.length} 项指标有异常，以下列出它们的全部历史数据</span></h2>
+      <span className="spacer" />
+      <span className="tag neg">{abn.length} 项</span>
+    </div>
+    <div className="mh-grid">
+      {abn.map((r) => {
+        const last = r.cells.length - 1
+        const cur = stateOf(r, last)
+        const prev = last > 0 ? stateOf(r, last - 1) : 'none'
+        let tag = '当前异常'
+        if (cur === 'high' && prev === 'normal') tag = '本次升高'
+        if (cur === 'high' && (prev === 'high' || prev === 'unknown' || prev === 'none')) tag = '本次偏高'
+        if (cur === 'low' && prev === 'normal') tag = '本次降低'
+        if (cur === 'low' && (prev === 'low' || prev === 'unknown' || prev === 'none')) tag = '本次偏低'
+        const histText = r.cells.map((c, i) => c.value === null ? `${dates[i].slice(2)} —` : `${dates[i].slice(2)} ${c.value}${c.flag === 'high' ? '↑' : c.flag === 'low' ? '↓' : ''}`).join(' · ')
+        return <div key={r.code} className={`mh-item ${cur === 'high' || cur === 'low' ? 'cur-abn' : ''}`}>
+          <div className="mh-head">
+            <span className="mh-name">{r.label} <span className="mh-code">{r.code}</span></span>
+            <span className="spacer" />
+            <span className={`mh-tag ${cur === 'low' ? 'low' : cur === 'high' ? 'high' : ''}`}>{tag}</span>
+          </div>
+          <div className="mh-sub">参考区间 {r.reference || '—'}{r.unit ? ` · ${r.unit}` : ''}</div>
+          <MetricHistoryChart row={r} dates={dates} onPick={() => onPick(r.code)} onView={() => {}} />
+          <div className="mh-hist">{histText}</div>
+        </div>
+      })}
+    </div>
+    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>红点 = 该次报告判为偏高或偏低（按报告原文参考区间判定，不重新计算）；背景色带 = 参考区间。不诊断、不作为医疗意见。</p>
+  </div>
+}
+
+// ── 关键指标变化一览（图表化：每项指标一条迷你折线，异常项高亮） ──
+function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void }) {
+  const [onlyAbn, setOnlyAbn] = useState(false)
+  const [dim, setDim] = useState('')
+  const all = km.rows
+  if (!all.length) return null
+  const dims = km.grouped.map((g) => g.dim)
+  const filtered = all.filter((r) => (!onlyAbn || r.abnormal) && (!dim || r.dim === dim))
+  const fmtShort = (v: number) => Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? String(+v.toFixed(2)) : String(+v.toFixed(3))
+  return <div className="card km-card" style={{ marginBottom: 16 }}>
+    <div className="card-head">
+      <h2 className="card-title">关键指标变化 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 每项指标一条迷你曲线，按 {dates.length} 次体检报告自动汇总，不用手选</span></h2>
+      <span className="spacer" />
+      <span className="tag accent">异常 {km.summary.attention} 项</span>
+    </div>
+    <div className="km-filter">
+      <button className={`chip ${!onlyAbn ? 'on' : ''}`} onClick={() => setOnlyAbn(false)}>全部 {all.length}</button>
+      <button className={`chip ${onlyAbn ? 'on' : ''} abn`} onClick={() => setOnlyAbn(true)}>只看异常 {km.summary.attention}</button>
+      <span className="km-sep" />
+      {dims.map((d) => <button key={d} className={`chip ${dim === d ? 'on' : ''}`} onClick={() => setDim(dim === d ? '' : d)}>{d}</button>)}
+    </div>
+    <div className="km-grid">
+      {filtered.map((r) => {
+        const vals = r.cells.map((c) => (c.value === null ? null : c.value))
+        const got = vals.filter((v): v is number => v !== null)
+        const mn = Math.min(...got), mx = Math.max(...got)
+        const span = mx - mn || 1
+        const W = 150, H = 44, pad = 8
+        const d = dates.length <= 1 ? 0 : (W - pad * 2) / (dates.length - 1)
+        const px = (i: number) => pad + i * d
+        const py = (v: number) => H - pad - ((v - mn) / span) * (H - pad * 2)
+        const pts = r.cells.map((c, i) => (c.value === null ? null : `${px(i)},${py(c.value)}`)).filter(Boolean).join(' ')
+        const rlo = r.ref_low ?? null, rhi = r.ref_high ?? null
+        const refBand = rlo !== null && rhi !== null && rhi > rlo
+          ? { top: py(rhi), bottom: py(rlo) } : null
+        const lastCell = r.cells[r.cells.length - 1]
+        const isAbn = r.abnormal
+        return <button key={r.code} className={`km-tile ${isAbn ? 'abn' : ''}`} onClick={() => onPick(r.code)} title={`${r.label}：${r.cells.map((c, i) => `${dates[i]} ${c.value ?? '—'}${c.flag === 'high' ? ' 偏高' : c.flag === 'low' ? ' 偏低' : ''}`).join(' → ')}`}>
+          <div className="km-tile-head">
+            <span className="km-tile-name">{r.label}</span>
+            {isAbn && <i className="km-tile-dot" />}
+          </div>
+          <div className="km-tile-val">
+            {lastCell && lastCell.value !== null
+              ? <>{fmtShort(lastCell.value)}<span className="unit">{lastCell.unit}</span>{lastCell.flag === 'high' && <span className="km-tile-tag high">偏高</span>}{lastCell.flag === 'low' && <span className="km-tile-tag low">偏低</span>}</>
+              : <span className="muted">—</span>}
+          </div>
+          <svg viewBox={`0 0 ${W} ${H}`} className="km-tile-svg" aria-label={`${r.label}变化`}>
+            {refBand && <rect x={pad} y={refBand.top} width={W - pad * 2} height={Math.max(2, refBand.bottom - refBand.top)} fill="rgba(47,107,90,.10)" rx="2" />}
+            <polyline points={pts} fill="none" stroke={isAbn ? '#c0392b' : 'var(--accent)'} strokeWidth="2" strokeLinejoin="round" strokeOpacity={isAbn ? 1 : 0.8} />
+            {r.cells.map((c, i) => c.value === null ? null : <circle key={i} cx={px(i)} cy={py(c.value)} r={c.flag === 'high' || c.flag === 'low' ? 3.3 : 2.6} fill={(c.flag === 'high' || c.flag === 'low') ? '#c0392b' : '#fdfbf7'} stroke={(c.flag === 'high' || c.flag === 'low') ? '#c0392b' : (isAbn ? '#c0392b' : 'var(--accent)')} strokeWidth="1.6" />)}
+          </svg>
+          <div className="km-tile-foot">
+            <span>{dates.map((dt) => dt.slice(5).replace('-', '/')).join(' → ')}</span>
+            <span className={`km-tile-dir ${r.direction}`}>{r.direction === 'up' ? '↑' : r.direction === 'down' ? '↓' : r.direction === 'flat' ? '→' : ''}</span>
+          </div>
+        </button>
+      })}
+    </div>
+    {filtered.length === 0 && <p className="muted" style={{ margin: 0 }}>当前筛选下没有指标。</p>}
+    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；背景色带 = 参考区间；绿框 = 正常项、红框 = 有异常项。点任意卡片看该指标完整趋势。</p>
   </div>
 }
 
@@ -352,7 +544,9 @@ export default function App() {
         ])
         setGrowth(growthRows)
         setObservations(obs)
-        await loadTrend()
+        // 该成员没有该指标数据时不请求趋势（避免 404 噪音）
+        if (obs.some((o) => o.item_code === trendItem)) await loadTrend()
+        else setTrend([])
         await loadHealthProfile()
       }
       if (target === 'import' || target === 'reports' || target === 'proof') {
@@ -1237,8 +1431,11 @@ export default function App() {
           <button className={trendRange === 0 ? 'active' : ''} onClick={() => setTrendRange(0)}>全部</button>
         </div>
       </div>
-      {healthProfile?.key_metrics && healthProfile.key_metrics.rows.length > 0 && <KeyMetricsCard km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} onView={(rid, page) => { const r = reports.find((x) => x.id === rid); if (r) openViewer(r, page) }} />}
-      {healthProfile && <HealthProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
+      {healthProfile?.key_metrics && healthProfile.key_metrics.rows.length > 0 && <>
+        <AbnormalMetricsCard km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} />
+        <MetricChangeGrid km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} />
+      </>}
+      {healthProfile && <BodyProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
       <div className="two-col">
         <div className="stack">
           <div className="chart-wrap">

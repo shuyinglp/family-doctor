@@ -387,6 +387,7 @@ export interface KeyCell {
   multiple: boolean
   raw?: string
   extra?: number
+  raw_flag?: string
 }
 
 export interface KeyRow {
@@ -403,11 +404,14 @@ export interface KeyRow {
   kind: string
   reason: string
   reference: string
+  ref_low?: number | null
+  ref_high?: number | null
 }
 
 export interface KeyMetrics {
   dates: string[]
   rows: KeyRow[]
+  abnormal_rows?: KeyRow[]
   grouped: { dim: string; items: KeyRow[] }[]
   summary: { total: number; attention: number; changed: number; comparable: number; incomparable: number }
 }
