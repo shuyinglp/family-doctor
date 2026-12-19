@@ -212,10 +212,25 @@ export interface ChatMeasurement {
   already?: boolean
 }
 
+/** v5.16：智能医生执行的写操作回执 */
+export interface ChatActionReceipt {
+  type: string
+  ok: boolean
+  message: string
+  reminder_id?: number
+  member_id?: number
+  range_id?: number
+  fields?: string[]
+  items?: ChatMeasurement[]
+  navigate?: string
+  digest?: string
+}
+
 export interface ChatMeta {
   reminders?: ChatReminderSuggestion[]
   measurements?: ChatMeasurement[]
   saved_measurement_ids?: number[]
+  actions?: ChatActionReceipt[]
   need_ingest?: boolean
   sources?: ChatSource[]
   cost?: ChatCost

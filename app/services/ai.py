@@ -28,7 +28,16 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - 每条 {member:"成员姓名或代称", date:"YYYY-MM-DD", name:"指标名（用常用名：体重/身高/头围/空腹血糖/收缩压/舒张压/脉搏/血氧…）", value:数值, unit:"单位，如 kg / cm / mmol/L / mmHg / 次/分"}；
    - 只有用户明确说「录入/记录/保存/存起来」时，才置 `save_measurements: true`；只是让你分析数据时，`measurements` 可以照给，但 `save_measurements` 必须为 false；
    - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
-输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false}"""
+8. 你还能在用户明确要求时**直接替用户操作系统**（通过 actions 数组）。只有当用户表达了相应意图才给 actions，没提就给空数组：
+   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；
+   - 新建复查提醒：{"type":"add_reminder","member":"成员A","due_date":"YYYY-MM-DD","content":"复查事项"}；
+   - 完成/重新打开提醒：{"type":"reminder_status","id":提醒id 或 member:"成员A"+"content"包含","status":"done|open"}；
+   - 改成员信息（性别/生日/血型/过敏史/慢性病/手术史/关系/备注）：{"type":"update_member","member":"成员A","fields":{"blood_type":"O","allergies":"青霉素"}}；
+   - 新增成员：{"type":"add_member","name":"...","relation":"子女","gender":"female","birth_date":"YYYY-MM-DD"}；
+   - 调整参考区间（用户说某指标参考范围应该改成多少）：{"type":"set_reference_range","item_code 或 item_name":"...","low":数值,"high":数值,"text":"..."}；
+   - 生成就诊摘要：{"type":"visit_digest","member":"成员A"}。
+   规则：能对得上就用代称（成员A/B/C）；不确定成员是哪一个、或缺少必要字段（日期/数值）时，不要瞎填，改为在回答里反问确认。系统会执行并回执，你不需要在回答里说“已执行”。
+输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false,"actions":[]}"""
 
 
 def build_context(db: Session, member_ids: list[int], start: date | None = None, end: date | None = None,
@@ -554,12 +563,29 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     need_ingest = need_ingest or chat_meta.detect_need_ingest(answer_text, attachment_text)
     if not attachment_text:
         need_ingest = False
+    # v5.16：可执行动作 —— 用户在对话里表达的意图（录入数据/提醒/改成员信息/加成员/参考区间/就诊摘要）
+    # 由模型在 actions 里给出，这里校验并执行，回执放进 meta.actions，前端展示「已执行 / 失败原因」。
+    action_receipts: list[dict] = []
+    try:
+        from .assistant_actions import execute_actions
+        raw_actions = data.get("actions") if isinstance(data, dict) else None
+        if isinstance(raw_actions, list) and raw_actions:
+            action_receipts = execute_actions(
+                db, raw_actions, name_map=context.get("name_map") or {}, member_names=member_names,
+                default_member=default_member, today=date.today(),
+            )
+    except Exception:
+        action_receipts = []
+
     # v5.15：用户口述的测量数据 → 结构化 measurements（体重/身高/头围/血压/血糖等），
     # 用户明确要求「录入/记录」时直接落库（Observation，report_id=None，来源=手动录入），否则只给前端「一键录入」按钮。
     measurements: list[dict] = []
     saved_measurement_ids: list[int] = []
     raw_meas = data.get("measurements") if isinstance(data, dict) else None
     save_meas = bool(data.get("save_measurements")) if isinstance(data, dict) else False
+    # v5.16：如果模型把「录入」写进了 actions（save_measurements），就不再走旧的 measurements 自动落库，避免重复
+    if any(a.get("type") == "save_measurements" and a.get("ok") for a in action_receipts):
+        save_meas = False
     if isinstance(raw_meas, list) and raw_meas:
         saved_ids = _save_measurements(db, raw_meas, context.get("name_map") or {}, member_names, default_member,
                                        auto_save=save_meas, out=measurements)
@@ -580,6 +606,7 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         "suggested_member": default_member or None,
         "measurements": measurements,
         "saved_measurement_ids": saved_measurement_ids,
+        "actions": action_receipts,
         # v5.2 成本/时延观测：本次调用耗时、是否命中缓存、上下文是否裁剪
         "cost": {
             "latency_ms": last_call.get("latency_ms"),

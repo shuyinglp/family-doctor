@@ -2372,6 +2372,12 @@ export default function App() {
                   <button className="btn sm" onClick={() => void importFromMessage(msg, meta.attachment_name || '新报告', meta.attachment_file!)}><Icon name="upload" />导入这份报告到档案</button>
                   <span className="muted" style={{ fontSize: 11 }}>导入后需到「报告与校对」确认入库</span>
                 </div>}
+                {/* v5.16：智能医生执行的动作回执（已录入/已提醒/已改成员信息…） */}
+                {(meta.actions || []).length > 0 && <div className="doc-actions doc-actions-done">
+                  {meta.actions!.map((a, i) => <span key={i} className={a.ok ? 'doc-action-done' : 'doc-action-fail'} title={a.message}>
+                    <Icon name={a.ok ? 'check' : 'alert'} />{a.message}
+                  </span>)}
+                </div>}
                 {/* v5.15：医生从口述整理出的测量数据 —— 未保存则给「一键录入」；已保存则显示已录入 */}
                 {(meta.measurements || []).length > 0 && (() => {
                   const ms = meta.measurements || []
