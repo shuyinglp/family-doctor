@@ -23,5 +23,8 @@ Thumbs.db
 
 # 本地健康数据（原始报告与 SQLite 数据库，禁止入库）
 data/
+# 但 WHO 生长标准参考数据属于代码资产，需要入库
+!app/services/data/
+!app/services/data/**
 *.sqlite3
 *.db

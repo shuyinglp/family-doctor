@@ -572,13 +572,44 @@ class ReminderOut(ORMModel):
 
 class GrowthPoint(BaseModel):
     date: date
+    month: float | None = None
     height: float | None = None
     weight: float | None = None
     head: float | None = None
     height_percentile: float | None = None
     weight_percentile: float | None = None
     head_percentile: float | None = None
+    height_z: float | None = None
+    weight_z: float | None = None
+    head_z: float | None = None
+    level: str = "unknown"
     reference_note: str = ""
+    report_id: int | None = None
+    kind: str | None = None
+    value: float | None = None
+
+
+class GrowthCurve(BaseModel):
+    """某指标的 WHO 参考百分位线（0–60 月龄）。"""
+    kind: str
+    lines: dict[str, list[list[float]]] = Field(default_factory=dict)
+
+
+class GrowthBundle(BaseModel):
+    """儿童生长曲线整包：成员信息 + 测量点 + 三类参考线。"""
+    model_config = ConfigDict(protected_namespaces=())
+    member_id: int
+    name: str | None = None
+    gender: str | None = None
+    birth_date: str | None = None
+    age_months: float | None = None
+    available: bool = False
+    source: str = ""
+    month_max: int = 60
+    percentile_lines: list[int] = Field(default_factory=list)
+    series: list[GrowthPoint] = Field(default_factory=list)
+    curves: dict[str, GrowthCurve] = Field(default_factory=dict)
+    reason: str | None = None
 
 
 class WearableReading(BaseModel):

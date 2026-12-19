@@ -268,13 +268,42 @@ export interface Reminder {
 
 export interface GrowthPoint {
   date: string
+  month?: number | null
   height: number | null
   weight: number | null
   head: number | null
   height_percentile: number | null
   weight_percentile: number | null
   head_percentile: number | null
+  height_z?: number | null
+  weight_z?: number | null
+  head_z?: number | null
+  level?: string
   reference_note: string
+  report_id?: number | null
+  kind?: string | null
+  value?: number | null
+}
+
+/** v5.12：WHO 百分位参考线（0–60 月龄）——lines[百分位] = [[月龄, 值], ...] */
+export interface GrowthCurve {
+  kind: string
+  lines: Record<string, [number, number][]>
+}
+
+export interface GrowthBundle {
+  member_id: number
+  name?: string | null
+  gender?: string | null
+  birth_date?: string | null
+  age_months?: number | null
+  available: boolean
+  source?: string
+  month_max?: number
+  percentile_lines?: number[]
+  series: GrowthPoint[]
+  curves: Record<string, GrowthCurve>
+  reason?: string | null
 }
 
 export interface WearableReading {
