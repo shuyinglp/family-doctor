@@ -1681,7 +1681,6 @@ export default function App() {
               {reminders.filter((r) => r.member_id === selectedMember).length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</li>}
             </ul>
           </div>
-          <div className="disclaimer">仅供健康管理参考，不构成医疗诊断</div>
         </div>
       </div>
     </>
@@ -2035,7 +2034,7 @@ export default function App() {
           <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{abnormalFields.length ? <>{abnormalFields.map((f, i) => <span key={f.id}>{i > 0 ? '、' : ''}{f.item_name} <span className="num">{f.value_raw}</span> {f.unit}{f.flag === 'borderline' ? ' 位于参考区间上界' : ' 高于/低于参考区间'}</span>)}。建议就诊时告知医生。{jumpCite(1, 'ingest-1')}</> : '本次入库指标均在参考区间内。'}</p></div>
           <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{trendText || '本次入库后已加入该成员时间线，后续报告可继续对比同一指标的变化。'}{jumpCite(2, 'ingest-2')}</p></div>
           <div className="summary-block"><div className="summary-label">下一步</div><p style={{ margin: 0 }}>下次就诊时告知医生上述异常项，由医生判断是否需要进一步检查。可一键生成就诊清单。</p></div>
-          <div className="disclaimer" style={{ marginTop: 12 }}>仅供健康管理参考，不构成医疗诊断。</div>
+
         </div>
       </div>
     }
