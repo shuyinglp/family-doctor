@@ -842,7 +842,7 @@ export default function App() {
       <div className="card focus-card" style={{ marginBottom: 16 }}>
         <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>来自最近一次检查 · 点击直达指标</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('visit')}>生成就诊清单</button></div>
         <ul className="ul-reset">
-          {attentionRows.slice(0, 4).map((o, i) => <li className="list-row" key={i}>
+          {attentionRows.map((o, i) => <li className="list-row" key={i}>
             <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
             <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
           </li>)}
