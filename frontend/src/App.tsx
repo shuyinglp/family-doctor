@@ -740,24 +740,16 @@ export default function App() {
       if (target === 'ai') {
         const sessions = await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[])
         setChatSessions(sessions)
-        if (!chatSessionId && sessions.length > 0 && !pendingQuestion) {
-          // 默认进入最近一次会话（类 ChatGPT 的“继续上次对话”），没有则空态新对话
-          const latest = sessions[0]
-          setChatSessionId(latest.session_id || 0)
-          setChatMessages((latest.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })))
-        } else if (chatSessionId) {
-          const cur = sessions.find((x) => (x.session_id || 0) === chatSessionId)
-          setChatMessages(cur ? (cur.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' })) : [])
-        } else {
-          setChatMessages([])
-        }
-        // v5.0：从其它页面「问医生」带来的预设问题 —— 进到 ai 页后填入输入框，等用户确认发送
+        // v5.3：每次点导航「问医生」都优先显示「新开启对话窗口」（空态 + 推荐问题），
+        // 历史会话在左侧列表里点开即可；从其它页面带预设问题进来时同样落到新对话并填入问题
         if (pendingQuestion) {
           setChatInput(pendingQuestion)
-          setChatSessionId(0)
-          setChatMessages([])
           setPendingQuestion('')
         }
+        setChatSessionId(0)
+        setChatMessages([])
+        setLastAttachmentMeta(null)
+        setError('')
       }
       if (target === 'visit' && selectedMember) {
         const [obs, reportList] = await Promise.all([
@@ -2447,7 +2439,7 @@ export default function App() {
       <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">家庭健康档案</div><div className="brand-sub">本机私有部署</div></div></div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
-        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => setPage(n.id)}><Icon name={n.icon} />{n.label}</button>)}</nav>
+        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
       </div>)}
       <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
