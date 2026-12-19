@@ -632,7 +632,7 @@ export default function App() {
   const [chatPending, setChatPending] = useState<Record<number, boolean>>({})
   const [chatSessionId, setChatSessionId] = useState<number>(0)
   // 当前会话在等医生回答（禁用输入，避免同会话重复发问）
-  const chatBusy = chatSessionId !== 0 && !!chatPending[chatSessionId]
+  const chatBusy = !!chatPending[chatSessionId]   // 当前会话（含 0=新对话）在等医生回答
   // 异步回调里判断「用户当前是否还停在这个会话」——用 ref 避免闭包拿到旧值
   const chatSessionIdRef = useRef(0)
   useEffect(() => { chatSessionIdRef.current = chatSessionId }, [chatSessionId])
@@ -1186,7 +1186,7 @@ export default function App() {
     const allIds = members.map((m) => m.id)
     if (!chatInput.trim() && !chatFile) { setError('请输入问题'); return }
     if (chatBusy) { setNotice('当前会话还在等待医生回答，可以等它结束，或开启新对话并发提问'); return }
-    if (chatSessionId === 0) setChatPending((p) => ({ ...p, 0: true }))
+    setChatPending((p) => ({ ...p, [chatSessionId]: true }))
     const question = chatInput.trim()
     setChatInput('')
     const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
@@ -1214,7 +1214,7 @@ export default function App() {
   async function askAboutLastAttachment(question: string) {
     if (!selectedMember || !lastAttachmentMeta) return
     if (chatBusy) { setNotice('当前会话还在等待医生回答，可稍候或开启新对话'); return }
-    if (chatSessionId === 0) setChatPending((p) => ({ ...p, 0: true }))
+    setChatPending((p) => ({ ...p, [chatSessionId]: true }))
     const allIds = members.map((m) => m.id)
     setError('')
     const tempId = -Date.now()
@@ -2276,7 +2276,7 @@ export default function App() {
                 </div>}
               </div>
             })}
-            {(chatBusy || (chatSessionId === 0 && chatPending[0])) && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
+            {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
           </div>}
           <div className="doc-composer">
             {chatFile && <div className="doc-attach">
