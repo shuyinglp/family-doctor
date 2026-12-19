@@ -2446,7 +2446,6 @@ export default function App() {
         <span className="family-name">{familyName}</span>
         <div className="member-switch">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={m.name} onClick={() => { setSelectedMember(m.id); setPage('member') }}>{avatarChar(m.name)}</button>)}</div>
         <span className="spacer" />
-        <button className="btn sm accent topbar-doctor" onClick={() => setPage('ai')}><Icon name="message" />问医生</button>
       </header>
       <main className="page active">
         {error && <div className="error">{error}</div>}

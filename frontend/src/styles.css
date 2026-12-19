@@ -625,7 +625,6 @@ label.full{flex-basis:100%}
 .doc-home-head .page-title{margin:0 0 4px}
 .doc-home-input{margin-top:14px;width:min(640px,90vw);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
 .doc-ingest-row{display:flex;justify-content:flex-end;margin-top:6px}
-.topbar-doctor{display:inline-flex;align-items:center;gap:5px}
 
 /* v5.1 问医生结构化回答：附件回看 / 来源依据 / 复查提醒 / 导入新报告 / 就诊摘要 */
 .doc-attach-view{margin-top:8px;display:flex;justify-content:flex-end}
