@@ -1902,7 +1902,7 @@ export default function App() {
     const km = healthProfile?.key_metrics
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {(healthProfile?.report_dates?.length ?? 0)} 次体检自动汇总（{healthProfile?.report_dates?.join('、') || '—'}）</p></div>
+        <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {(healthProfile?.report_dates?.length ?? 0)} 次体检自动汇总（{(() => { const ds = healthProfile?.report_dates || []; if (!ds.length) return '—'; return ds.length === 1 ? ds[0] : `${ds[0]} ～ ${ds[ds.length - 1]}` })()}）</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的综合报告里，哪些问题最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>
