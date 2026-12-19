@@ -196,71 +196,42 @@ const BODY_WARN: { key: string; label: string; side: 'L' | 'R'; y: number; organ
   { key: 'general', label: '一般检查', side: 'R', y: 292, organ: '一般检查' },
 ]
 
-/** v5.12：儿童生长曲线 —— WHO 0–5 岁 LMS 参考百分位带（P3/P15/P50/P85/P97）+ 该儿童的测量点。 */
-function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
-  bundle: GrowthBundle | null
-  kind: 'height' | 'weight' | 'head'
-  onKind: (k: 'height' | 'weight' | 'head') => void
-  onShowMember: () => void
-}) {
+/** v5.14：儿童生长曲线 —— WHO 0–5 岁 LMS 参考百分位带（P3/P15/P50/P85/P97）+ 测量点；身高/体重/头围三张图并排平铺。 */
+function GrowthChart({ bundle, kind }: { bundle: GrowthBundle; kind: 'height' | 'weight' | 'head' }) {
   const KINDS: { key: 'height' | 'weight' | 'head'; label: string; unit: string }[] = [
     { key: 'height', label: '身高', unit: 'cm' },
     { key: 'weight', label: '体重', unit: 'kg' },
     { key: 'head', label: '头围', unit: 'cm' },
   ]
   const meta = KINDS.find((k) => k.key === kind) ?? KINDS[0]
-  if (!bundle) return <div className="card"><div className="card-head"><h2 className="card-title">儿童 · 生长曲线</h2></div><p className="muted" style={{ margin: 0 }}>正在读取生长曲线…</p></div>
-  if (!bundle.available) return <div className="card">
-    <div className="card-head"><h2 className="card-title">儿童 · 生长曲线</h2></div>
-    <p className="muted" style={{ margin: 0 }}>{bundle.reason || '仅儿童成员适用（成长曲线不套用成人标准）。'}</p>
-  </div>
-
-  // 图表坐标系
-  const W = 430, H = 250, L = 40, R = 30, T = 14, B = 30
+  // 图表坐标系（每张小图）
+  const W = 400, H = 230, L = 34, R = 26, T = 12, B = 26
   const monthMax = bundle.month_max ?? 60
   const curve = bundle.curves[kind]
-  const lines: [number, number][][] = curve ? Object.values(curve.lines) : []
   const points = bundle.series.filter((p) => p.kind === kind && p.value !== null && p.month != null)
-  const allVals = [...lines.flat().map((p) => p[1]), ...points.map((p) => p.value as number)]
+  const entries: { pct: number; pts: [number, number][] }[] = curve
+    ? Object.entries(curve.lines).map(([k, v]) => ({ pct: Number(k), pts: v as [number, number][] })).sort((a, b) => a.pct - b.pct)
+    : []
+  const sorted = entries.map((e) => e.pts)
+  const allVals = [...sorted.flat().map((p) => p[1]), ...points.map((p) => p.value as number)]
   const yMin = allVals.length ? Math.floor(Math.min(...allVals) * 0.98) : 0
   const yMax = allVals.length ? Math.ceil(Math.max(...allVals) * 1.02) : 1
   const x = (m: number) => L + (Math.max(0, Math.min(monthMax, m)) / monthMax) * (W - L - R)
   const y = (v: number) => H - B - ((v - yMin) / (yMax - yMin || 1)) * (H - T - B)
   const pathOf = (pts: [number, number][]) => pts.map(([m, v], i) => `${i === 0 ? 'M' : 'L'}${x(m).toFixed(1)},${y(v).toFixed(1)}`).join(' ')
-  // 百分位带：取最大/最小的两条线合成一个填充带（P3–P97）
-  // 参考线按百分位标签排序：键是 "3" "15" "50" "85" "97"
-  const entries: { pct: number; pts: [number, number][] }[] = curve
-    ? Object.entries(curve.lines).map(([k, v]) => ({ pct: Number(k), pts: v as [number, number][] })).sort((a, b) => a.pct - b.pct)
-    : []
-  const sorted = entries.map((e) => e.pts)
   const band = sorted.length >= 2
-    ? pathOf(sorted[0]) + ' ' + [...sorted[sorted.length - 1]].reverse().map(([m, v], i) => `${i === 0 ? 'L' : 'L'}${x(m).toFixed(1)},${y(v).toFixed(1)}`).join(' ') + ' Z'
+    ? pathOf(sorted[0]) + ' ' + [...sorted[sorted.length - 1]].reverse().map(([m, v]) => `L${x(m).toFixed(1)},${y(v).toFixed(1)}`).join(' ') + ' Z'
     : ''
   const xTicks = [0, 12, 24, 36, 48, 60]
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => yMin + (yMax - yMin) * t)
-  const latest = points.length ? points[points.length - 1] : null
   const pctText = (p: number | null | undefined) => p === null || p === undefined ? '—' : (p > 99 ? '>99%' : p < 1 ? '<1%' : `${p}%`)
-
-  return <div className="card gc-card">
-    <div className="card-head gc-head">
-      <h2 className="card-title gc-title">{bundle.name || '儿童'} · 生长曲线</h2>
-      <span className="tag accent gc-tag">WHO 0–5 岁</span>
-      <span className="spacer" />
-      <div className="segmented gc-kinds">
-        {KINDS.map((k) => <button key={k.key} className={kind === k.key ? 'active' : ''} onClick={() => onKind(k.key)}>{k.label}</button>)}
-      </div>
-    </div>
-    <p className="secondary" style={{ margin: '0 0 8px' }}>按<b>月龄</b>与<b>性别</b>对照 WHO 儿童生长标准（LMS），灰带为 P3–P97 正常范围，五条线自下而上为 P3 / P15 / P50 / P85 / P97。{bundle.age_months != null ? ` 当前 ${Math.floor(bundle.age_months / 12)} 岁 ${Math.round(bundle.age_months % 12)} 个月。` : ''}</p>
-    {points.length === 0 && <div className="gc-empty">
-      <p style={{ margin: '0 0 4px' }}>下方显示的是 <b>WHO 标准参考曲线</b>（同性别儿童的平均水平与正常范围）。</p>
-      <p className="muted" style={{ margin: 0, fontSize: 12 }}>还没有{meta.label}测量记录；导入孩子的体检/儿保报告（含身高、体重、头围）后，会按测量时的月龄自动把实际点位标到曲线上。</p>
-    </div>}
-    <div className="gc-legend"><span><i className="gc-sw gc-sw-band" />P3–P97 正常范围</span><span><i className="gc-sw gc-sw-p50" />P50 中位数</span><span><i className="gc-sw gc-sw-dot" />孩子的测量点</span></div>
-    <div className="gc-svg-wrap"><svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
-      {/* 网格与坐标 */}
-      {yTicks.map((t, i) => <g key={i}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth="1" /><text x={L - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="var(--text-3,#9a948a)">{t.toFixed(0)}</text></g>)}
-      {xTicks.map((m) => <g key={m}><line x1={x(m)} x2={x(m)} y1={T} y2={H - B} stroke="var(--line)" strokeWidth="1" opacity="0.5" /><text x={x(m)} y={H - B + 13} textAnchor="middle" fontSize="9" fill="var(--text-3,#9a948a)">{m}月</text></g>)}
-      {/* P3–P97 参考带 + 五条百分位线（线尾标百分位） */}
+  const pctOf = (p: typeof points[number]) => pctText(p.kind === 'height' ? p.height_percentile : p.kind === 'weight' ? p.weight_percentile : p.head_percentile)
+  const latest = points.length ? points[points.length - 1] : null
+  return <div className="gc-chart">
+    <div className="gc-chart-head"><b>{meta.label}</b><span className="muted">{meta.unit}</span>{latest && <span className="gc-chart-latest">最近 {latest.value} {meta.unit} · {pctOf(latest)}</span>}</div>
+    <svg viewBox={`0 0 ${W} ${H}`} className="gc-svg" role="img" aria-label={`${bundle.name || '儿童'} ${meta.label}生长曲线`}>
+      {yTicks.map((t, i) => <g key={i}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth="1" /><text x={L - 5} y={y(t) + 3} textAnchor="end" fontSize="9" fill="var(--text-3,#9a948a)">{t.toFixed(0)}</text></g>)}
+      {xTicks.map((m) => <g key={m}><line x1={x(m)} x2={x(m)} y1={T} y2={H - B} stroke="var(--line)" strokeWidth="1" opacity="0.5" /><text x={x(m)} y={H - B + 12} textAnchor="middle" fontSize="9" fill="var(--text-3,#9a948a)">{m}月</text></g>)}
       {band && <path d={band} fill="rgba(47,107,90,.07)" stroke="none" />}
       {entries.map((e, i) => <path key={e.pct} d={pathOf(e.pts)} fill="none" stroke={i === 0 || i === entries.length - 1 ? 'rgba(47,107,90,.35)' : i === 1 || i === entries.length - 2 ? 'rgba(47,107,90,.25)' : 'rgba(47,107,90,.65)'} strokeWidth={e.pct === 50 ? 1.8 : 1} />)}
       {entries.map((e) => {
@@ -268,16 +239,41 @@ function GrowthCurveCard({ bundle, kind, onKind, onShowMember }: {
         if (!last) return null
         return <text key={`lb-${e.pct}`} x={W - R + 2} y={y(last[1]) + 3} fontSize="8" fill="rgba(47,107,90,.75)">{e.pct}%</text>
       })}
-      {/* 测量点折线 + 点 */}
       {points.length > 1 && <path d={pathOf(points.map((p) => [p.month as number, p.value as number]))} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />}
       {points.map((p, i) => <g key={i}>
         <circle cx={x(p.month as number)} cy={y(p.value as number)} r="3.2" fill={p.level === 'high' || p.level === 'low' ? '#c0392b' : 'var(--accent)'} stroke="#fff" strokeWidth="1.2" />
-        <title>{`${p.date} · ${p.month} 月龄 · ${meta.label} ${p.value} ${meta.unit} · ${meta.label}百分位 ${pctText(p.kind === 'height' ? p.height_percentile : p.kind === 'weight' ? p.weight_percentile : p.head_percentile)}`}</title>
+        <title>{`${p.date} · ${p.month} 月龄 · ${meta.label} ${p.value} ${meta.unit} · 百分位 ${pctOf(p)}`}</title>
       </g>)}
-    </svg></div>
-    {latest && <div className="gc-latest">
-      <span>最近一次：<b>{latest.date}</b> · {latest.month} 月龄 · {meta.label} <span className="num">{latest.value}</span> {meta.unit} · 百分位 <b>{pctText(latest.kind === 'height' ? latest.height_percentile : latest.kind === 'weight' ? latest.weight_percentile : latest.head_percentile)}</b>{latest.reference_note ? ` · ${latest.reference_note}` : ''}</span>
+    </svg>
+    {points.length === 0 && <p className="gc-chart-empty">还没有{meta.label}记录</p>}
+  </div>
+}
+
+function GrowthCurveCard({ bundle }: { bundle: GrowthBundle | null }) {
+  if (!bundle) return <div className="card"><div className="card-head"><h2 className="card-title">儿童 · 生长曲线</h2></div><p className="muted" style={{ margin: 0 }}>正在读取生长曲线…</p></div>
+  if (!bundle.available) return <div className="card">
+    <div className="card-head"><h2 className="card-title">儿童 · 生长曲线</h2></div>
+    <p className="muted" style={{ margin: 0 }}>{bundle.reason || '仅儿童成员适用（成长曲线不套用成人标准）。'}</p>
+  </div>
+  const hasAny = bundle.series.some((p) => p.value !== null)
+  return <div className="card gc-card">
+    <div className="card-head gc-head">
+      <h2 className="card-title gc-title">{bundle.name || '儿童'} · 生长曲线</h2>
+      <span className="tag accent gc-tag">WHO 0–5 岁</span>
+      <span className="spacer" />
+      <span className="muted" style={{ fontSize: 12 }}>{bundle.age_months != null ? `${Math.floor(bundle.age_months / 12)} 岁 ${Math.round(bundle.age_months % 12)} 个月` : ''}</span>
+    </div>
+    <p className="secondary" style={{ margin: '0 0 8px' }}>按<b>月龄</b>与<b>性别</b>对照 WHO 儿童生长标准（LMS）：灰带为 P3–P97 正常范围，五条线自下而上为 P3 / P15 / P50 / P85 / P97。</p>
+    <div className="gc-legend"><span><i className="gc-sw gc-sw-band" />P3–P97 正常范围</span><span><i className="gc-sw gc-sw-p50" />P50 中位数</span><span><i className="gc-sw gc-sw-dot" />孩子的测量点</span></div>
+    {!hasAny && <div className="gc-empty">
+      <p style={{ margin: '0 0 4px' }}>下面三张是 <b>WHO 标准参考曲线</b>（同性别儿童的平均水平与正常范围）；还没有测量记录。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 12 }}>导入孩子的体检/儿保报告（含身高、体重、头围）后，会按测量时的月龄自动把实际点位标到曲线上。</p>
     </div>}
+    <div className="gc-grid">
+      <GrowthChart bundle={bundle} kind="height" />
+      <GrowthChart bundle={bundle} kind="weight" />
+      <GrowthChart bundle={bundle} kind="head" />
+    </div>
     <p className="gc-note">参考：WHO 儿童生长标准（2006/2007，0–5 岁）。仅用于家庭趋势观察，不构成医学诊断；百分位超出 P3–P97 或曲线明显偏离时请咨询儿科医生。</p>
   </div>
 }
@@ -751,9 +747,8 @@ export default function App() {
   const [rangeForm, setRangeForm] = useState({ id: 0, item_code: '', category: '生化', gender: 'any', age_min_month: 144, age_max_month: 1200, low: '', high: '', text: '', source: '自定义区间' })
   const [reminderForm, setReminderForm] = useState({ type: '复查', due_date: '', content: '' })
   const [growth, setGrowth] = useState<GrowthPoint[]>([])
-  // v5.12：儿童生长曲线整包（WHO 百分位线 + 测量点）与当前看的指标
+  // v5.12：儿童生长曲线整包（WHO 百分位线 + 测量点）
   const [growthBundle, setGrowthBundle] = useState<GrowthBundle | null>(null)
-  const [growthKind, setGrowthKind] = useState<'height' | 'weight' | 'head'>('height')
   const [wearableDraft, setWearableDraft] = useState<WearableReading[]>([])
   const [wearableForm, setWearableForm] = useState({ date: new Date().toISOString().slice(0, 10), item_code: 'GLU', value: '', unit: '' })
   const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([])
@@ -1884,7 +1879,7 @@ export default function App() {
       {(() => {
         const me = members.find((x) => x.id === selectedMember)
         const isChild = !!me?.birth_date && ageMonths(me.birth_date) < 144
-        return isChild ? <div style={{ marginBottom: 16 }}><GrowthCurveCard bundle={growthBundle} kind={growthKind} onKind={setGrowthKind} onShowMember={() => setPage('member')} /></div> : null
+        return isChild ? <div style={{ marginBottom: 16 }}><GrowthCurveCard bundle={growthBundle} /></div> : null
       })()}
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
       {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}

@@ -57,8 +57,11 @@ def _level(z: float | None) -> str:
     return "normal"
 
 
+_KIND_KEY = {"height": "height", "weight": "weight", "head": "ofc"}
+
+
 def _lms_at(sex: str, kind: str, month: float) -> tuple[float, float, float] | None:
-    table = _lms_table().get(sex, {}).get(kind)
+    table = _lms_table().get(sex, {}).get(_KIND_KEY.get(kind, kind))
     if not table:
         return None
     m = max(0.0, min(float(MONTH_MAX), float(month)))

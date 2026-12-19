@@ -680,3 +680,11 @@ label.full{flex-basis:100%}
 .gc-sw-band{background:rgba(47,107,90,.10);border:1px solid rgba(47,107,90,.25)}
 .gc-sw-p50{height:0;border-top:2px solid rgba(47,107,90,.65);border-radius:0}
 .gc-sw-dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+/* v5.14 生长曲线：身高/体重/头围三图并排 */
+.gc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-top:2px}
+.gc-chart{border:1px solid var(--line);border-radius:10px;padding:6px 6px 2px;background:var(--card)}
+.gc-chart-head{display:flex;align-items:baseline;gap:6px;font-size:13px;padding:0 2px}
+.gc-chart-head .muted{font-size:11px}
+.gc-chart-latest{margin-left:auto;font-size:11px;color:var(--text-2)}
+.gc-chart .gc-svg{width:100%;height:auto;display:block;margin:2px 0 0}
+.gc-chart-empty{margin:0 2px 4px;font-size:11px;color:var(--text-3,#9a948a)}
