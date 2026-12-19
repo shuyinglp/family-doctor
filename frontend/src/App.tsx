@@ -98,7 +98,7 @@ const PAGE_META: Record<Page, [string, string]> = {
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
   ai: ['问医生', '基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告'],
   visit: ['就诊准备', '携带报告与建议问题清单，可导出一页 A4'],
-  settings: ['设置', '成员、复查提醒、参考区间、数据与模型配置'],
+  settings: ['设置', '成员、参考区间、数据与模型配置'],
 }
 
 const SUMMARY_LABEL: Record<string, string> = { overall: '总体结论', abnormal: '异常项解读', followup: '复查/就诊建议' }
@@ -771,7 +771,6 @@ export default function App() {
         const [configs, presets] = await Promise.all([api<ModelConfig[]>('/models'), api<ModelPreset[]>('/models/presets')])
         setModelConfigs(configs)
         setModelPresets(presets)
-        setReminders(await api<Reminder[]>('/reminders'))
         setReferenceRanges(await api<ReferenceRange[]>('/reference-ranges').catch(() => [] as ReferenceRange[]))
       }
     } catch (e) {
@@ -1225,7 +1224,7 @@ export default function App() {
       const created = await api<Reminder[]>('/reminders/from-message', jsonInit('POST', { message_id: msg.id, items: suggestions }))
       setReminderDone((ids) => ids.includes(msg.id) ? ids : [...ids, msg.id])
       setReminders(await api<Reminder[]>('/reminders'))
-      setNotice(`已加入 ${created.length} 条复查提醒，可在「设置 · 提醒」或首页待办查看`)
+      setNotice(`已加入 ${created.length} 条复查提醒，可在「家庭总览 · 待办」或成员主页查看`)
     } catch (err) { setError((err as Error).message) }
   }
 
@@ -1486,6 +1485,21 @@ export default function App() {
     return `${startYear} 年 ${startMonth} 月 – ${endYear} 年 ${endMonth} 月`
   }
 
+  // v5.6：复查提醒的到期状态（用于列表圆点颜色）与文案
+  function reminderDueClass(due: string) {
+    const days = Math.floor((new Date(`${due}T00:00:00`).getTime() - Date.now()) / 86400000)
+    if (days < 0) return 'neg'
+    if (days <= 14) return 'warn'
+    return 'accent'
+  }
+  function dueText(due: string) {
+    const days = Math.floor((new Date(`${due}T00:00:00`).getTime() - Date.now()) / 86400000)
+    if (days < 0) return `已逾期 ${-days} 天`
+    if (days === 0) return '今天到期'
+    if (days <= 14) return `还有 ${days} 天`
+    return `还有 ${days} 天`
+  }
+
   // ── 1. 家庭总览 ──────────────────────────────────────────────
   // v5.3：家庭总览不再重复放「对话界面」（问医生页已有完整对话 + 会话列表）；
   // 首页只保留速览信息，顶部一个「问医生」按钮直达。
@@ -1539,11 +1553,24 @@ export default function App() {
         </div>
       </div>
       <div className="card" style={{ maxWidth: '100%' }}>
-        <div className="card-head"><h2 className="card-title">待办</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('settings')}>管理提醒</button></div>
+        <div className="card-head"><h2 className="card-title">待办</h2><span className="muted" style={{ fontSize: 12 }}>待校对报告 + 复查提醒（到期提醒来自医生建议或异常指标）</span><span className="spacer" />
+          <button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前选中成员的异常指标生成复查提醒">按异常指标生成提醒</button>
+          <button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />去问医生</button>
+        </div>
         <ul className="ul-reset todo-list">
           {pending.slice(0, 3).map((r) => <li className="list-row" key={r.id}><span className="dot warn" /><span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.original_name || '新报告'} 待校对</span><span className="row-sub">校对后指标才会进入时间线</span></span><button className="btn sm" onClick={() => { setSelectedMember(r.member_id); openProof(r) }}>去校对</button></li>)}
-          {reminders.filter((r) => r.status !== 'done').slice(0, 3).map((r) => <li className="list-row" key={r.id}><span className="dot accent" /><span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}</span><span className="row-sub">到期 {r.due_date} · 根据异常指标自动生成，可调整</span></span><span className="tag">未到期</span></li>)}
-          {pending.length === 0 && reminders.every((r) => r.status === 'done') && <li className="list-row muted">暂无待办</li>}
+          {reminders.filter((r) => r.status !== 'done').sort((a, b) => a.due_date.localeCompare(b.due_date)).map((r) => <li className="list-row" key={r.id}>
+            <span className={`dot ${reminderDueClass(r.due_date)}`} />
+            <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}{r.source_message_id ? null : <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 异常指标生成</span>}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : null}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · {dueText(r.due_date)}</span></span>
+            <button className="btn sm" onClick={() => void updateReminder(r, { status: 'done' })}>完成</button>
+            <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
+          </li>)}
+          {reminders.filter((r) => r.status === 'done').slice(0, 2).map((r) => <li className="list-row muted" key={`done-${r.id}`}>
+            <span className="dot pos" />
+            <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · 已完成</span></span>
+            <button className="btn sm" onClick={() => void updateReminder(r, { status: 'open' })}>重新打开</button>
+          </li>)}
+          {pending.length === 0 && reminders.length === 0 && <li className="list-row muted">暂无待办：报告都在校对之后，复查提醒可在「问医生」的回答下点「一键加入复查提醒」生成。</li>}
         </ul>
       </div>
     </>
@@ -1615,10 +1642,15 @@ export default function App() {
             </ul>
           </div>
           <div className="card">
-            <div className="card-head"><h2 className="card-title">复查提醒</h2></div>
-            {reminders.filter((r) => r.member_id === selectedMember && r.status !== 'done').slice(0, 3).map((r) => <p key={r.id} style={{ margin: '0 0 12px' }}>{r.content || r.type} · 建议 {r.due_date}</p>)}
-            {reminders.filter((r) => r.member_id === selectedMember && r.status !== 'done').length === 0 && <p className="muted" style={{ margin: '0 0 12px' }}>依据上界指标生成，可自行调整日期。</p>}
-            <button className="btn sm" onClick={() => setPage('visit')}>加入就诊准备</button>
+            <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="spacer" /><button className="btn sm" onClick={() => void autoReminders()} title="按该成员的异常指标生成复查提醒">按异常生成</button></div>
+            <ul className="ul-reset">{reminders.filter((r) => r.member_id === selectedMember).sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date)).slice(0, 5).map((r) => <li className="list-row" key={r.id}>
+              <span className={`dot ${r.status === 'done' ? 'pos' : reminderDueClass(r.due_date)}`} />
+              <span className="grow"><span className="row-title">{r.content || r.type}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 异常指标生成</span>}</span><span className="row-sub">{r.type} · 到期 {r.due_date}{r.status === 'done' ? ' · 已完成' : ` · ${dueText(r.due_date)}`}</span></span>
+              <button className="btn sm" onClick={() => void updateReminder(r, { status: r.status === 'done' ? 'open' : 'done' })}>{r.status === 'done' ? '重新打开' : '完成'}</button>
+              <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
+            </li>)}
+              {reminders.filter((r) => r.member_id === selectedMember).length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</li>}
+            </ul>
           </div>
           <div className="disclaimer">仅供健康管理参考，不构成医疗诊断</div>
         </div>
@@ -2374,7 +2406,7 @@ export default function App() {
 
   function renderSettings() {
     return <>
-      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、复查提醒、参考区间、数据与模型配置</p></div></div>
+      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、参考区间、数据与模型配置</p></div></div>
       <div className="two-col">
         <div className="stack">
           <div className="card">
@@ -2382,18 +2414,6 @@ export default function App() {
             <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.relation || '成员'}{m.birth_date ? ` · ${ageText(m.birth_date)}` : ''}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
               {members.length === 0 && <li className="list-row muted">还没有成员</li>}
             </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />去问医生生成</button></div>
-            <ul className="ul-reset">{reminders.slice().sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date)).map((r) => <li className="list-row" key={r.id}>
-              <span className={`dot ${r.status === 'done' ? 'pos' : 'accent'}`} />
-              <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}{r.source_message_id ? <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}> · 来自问医生</span> : null}</span><span className="row-sub">{r.type} · 到期 {r.due_date}{r.status === 'done' ? ' · 已完成' : ''}</span></span>
-              <button className="btn sm" onClick={() => void updateReminder(r, { status: r.status === 'done' ? 'open' : 'done' })}>{r.status === 'done' ? '重新打开' : '完成'}</button>
-              <button className="btn sm danger" onClick={() => void deleteReminder(r)}><Icon name="trash" /></button>
-            </li>)}
-              {reminders.length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」里，医生给出复查建议后点「一键加入复查提醒」；或到「综合报告」里按异常指标自动生成。</li>}
-            </ul>
-            <div className="digest-actions"><span className="muted" style={{ fontSize: 11 }}>提醒只保存在本机；到期日来自医生建议的复查间隔，可自行调整</span><span className="spacer" /><button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前成员（顶部头像选中）的异常指标生成复查提醒">按异常指标生成</button></div>
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">参考区间</h2></div>
