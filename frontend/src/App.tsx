@@ -1892,18 +1892,125 @@ export default function App() {
   // ── 3. 健康时间线 ────────────────────────────────────────────
   // ── 3. 健康时间线（严格对齐原型 §550-635）──────────────────────
   function renderTimeline() {
-    const byMonth = new Map<string, TimelineNode[]>()
-    for (const n of timelineNodes) {
-      const d = n.event_date || n.start_date || ''
-      const key = d ? `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月` : '日期待确认'
-      if (!byMonth.has(key)) byMonth.set(key, [])
-      byMonth.get(key)!.push(n)
-    }
+    // v5.32 时间线重排：年度章节（左侧大年份+时间轴）→ 月份 → 普通卡片（时间段与时间点同款，段内报告展开查看）
     const counts = timelineNodes.reduce<Record<string, number>>((acc, n) => {
       const t = n.event_type || n.episode_type || 'other'
       acc[t] = (acc[t] || 0) + 1
       return acc
     }, {})
+    const MONTH_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+    type TlMonth = { key: string; year: string; month: number; label: string; cross: boolean; nodes: TimelineNode[] }
+    const byKey = new Map<string, TlMonth>()
+    for (const n of timelineNodes) {
+      const d = n.event_date || n.start_date || ''
+      const year = d ? d.slice(0, 4) : ''
+      const m = d ? Number(d.slice(5, 7)) : 0
+      const key = d ? `${year}-${String(m).padStart(2, '0')}` : 'unknown'
+      let entry = byKey.get(key)
+      if (!entry) {
+        entry = { key, year, month: m, label: d ? `${m} 月` : '日期待确认', cross: false, nodes: [] }
+        byKey.set(key, entry)
+      }
+      entry.nodes.push(n)
+    }
+    // 时间段跨月：把所在月份标签写成「8 – 9 月」+ 跨月角标（挂起始月，起始月不存在时用结束月）
+    for (const n of timelineNodes) {
+      if (n.node_kind !== 'episode') continue
+      const sd = n.start_date || ''
+      const ed = n.end_date || ''
+      if (!sd) continue
+      const sm = Number(sd.slice(5, 7)), sy = sd.slice(0, 4)
+      const em = ed ? Number(ed.slice(5, 7)) : null, ey = ed ? ed.slice(0, 4) : null
+      const spans = em !== null && (ey !== sy || em !== sm)
+      if (!spans) continue
+      const target = byKey.get(`${sy}-${String(sm).padStart(2, '0')}`) || byKey.get(`${ey}-${String(em).padStart(2, '0')}`)
+      if (!target) continue
+      target.cross = true
+      if (ey && ey !== sy) target.label = `${sm} 月 – ${ey} 年 ${em} 月`
+      else target.label = `${Math.min(sm, em!)} – ${Math.max(sm, em!)} 月`
+    }
+    const years = new Map<string, TlMonth[]>()
+    for (const m of byKey.values()) {
+      const y = m.year || '日期待确认'
+      if (!years.has(y)) years.set(y, [])
+      years.get(y)!.push(m)
+    }
+    const yearList = [...years.entries()].sort((a, b) => (a[0] === '日期待确认' ? 1 : 0) - (b[0] === '日期待确认' ? 1 : 0) || b[0].localeCompare(a[0]))
+
+    function episodeLabel(n: TimelineNode) {
+      const t = n.episode_type || 'other'
+      if (t === 'hospitalization') return '住院'
+      if (t === 'illness') return n.end_status === 'ongoing' ? '病程 · 进行中' : '病程 · 已结束'
+      if (t === 'rehab') return '康复'
+      return '时间段'
+    }
+    function episodeTagClass(n: TimelineNode) {
+      if (n.episode_type === 'hospitalization') return 'neg'
+      if (n.end_status === 'ongoing') return 'warn'
+      return ''
+    }
+    function episodeRange(n: TimelineNode) {
+      const s = (n.start_date || '').slice(5)
+      const e = n.end_status === 'ongoing' ? '至今' : n.end_date ? n.end_date.slice(5) : '结束日期未知'
+      const days = n.span_days != null ? ` · ${n.span_days} 天` : ''
+      return `${s || '待确认'} ～ ${e}${days}`
+    }
+
+    function renderNodeCard(n: TimelineNode) {
+      const open = tlOpen.includes(n.id)
+      const isEpisode = n.node_kind === 'episode'
+      const date = (n.event_date || n.start_date || '').slice(5)
+      const toggle = () => setTlOpen((ids) => open ? ids.filter((x) => x !== n.id) : [...ids, n.id])
+      if (isEpisode) {
+        const ongoing = n.end_status === 'ongoing'
+        return <div className="tl-item" key={n.id}>
+          <button className={`tl-card episode-card ${ongoing ? 'ongoing' : ''}`} onClick={toggle}>
+            <span className="tl-date tl-date-epi num">
+              <b>{(n.end_date ? n.end_date.slice(5) : n.start_date ? n.start_date.slice(5) : '待确认')}</b>
+              <i>{ongoing ? '至今' : n.end_status === 'ended_unknown' ? '未知结束' : '结束'}</i>
+            </span>
+            <span className="tl-body">
+              <span className="row-title">
+                <span className={`tag ${episodeTagClass(n)}`}>{episodeLabel(n)}</span> {n.title}
+                <span className="episode-span">{episodeRange(n)}</span>
+              </span>
+              <span className="row-sub">{`段内 ${n.report_count} 份报告`}{n.reports?.[0]?.hospital ? ` · ${n.reports[0].hospital}` : ''}</span>
+            </span>
+            <Icon name="down" />
+          </button>
+          <div className={`tl-detail ${open ? 'open' : ''}`}>
+            <div className="episode-inner">
+              <div className="epi-note">系统按日期相近自动归为一个病程段，无需手动拼接 · 段内报告均可调阅原件</div>
+              {(n.reports || []).map((r) => <div className="episode-report" key={r.id}>
+                <span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span>
+                <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span>
+                <a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
+              </div>)}
+            </div>
+          </div>
+        </div>
+      }
+      return <div className={`tl-item ${n.abnormal_count > 0 ? 'accent' : ''}`} key={n.id}>
+        <button className="tl-card" onClick={toggle}>
+          <span className="tl-date num">{date || '待确认'}</span>
+          <span className="tl-body">
+            <span className="row-title">{n.title}{(n.report?.hospital || n.location) ? ` · ${n.report?.hospital || n.location}` : ''}{tlView === 'flat' && n.parent_episode_id != null && <span className="flat-badge">时间段内</span>}</span>
+            <span className="row-sub">{n.report_id == null && n.summary ? <>{EVENT_LABEL[n.event_type || ''] || '体检'} · {n.summary}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
+          </span>
+          {n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}
+          <Icon name="down" />
+        </button>
+        <div className={`tl-detail ${open ? 'open' : ''}`}>
+          <p style={{ margin: 0, fontSize: 13 }}>{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}{n.date_uncertain && ' · 日期待确认'}</p>
+          {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
+            <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
+            <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>
+          </div>)}
+          {n.report && <p style={{ margin: '10px 0 0' }}><a className="link-view" onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' })}>查看报告原件</a></p>}
+        </div>
+      </div>
+    }
+
     return <>
       <div className="page-head">
         <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 全量事件节点 · 按类型与日期筛选</p></div>
@@ -1919,42 +2026,25 @@ export default function App() {
       </div>
       <div className="two-col">
         <div>
-          {[...byMonth.entries()].map(([month, nodes]) => <div className="tl-group" key={month}>
-            <h2 className="tl-month">{month}</h2>
-            <div className="tl">
-              {nodes.map((n) => {
-                const open = tlOpen.includes(n.id)
-                const isEpisode = n.node_kind === 'episode'
-                const date = (n.event_date || n.start_date || '').slice(5)
-                return <div className={`tl-item ${n.abnormal_count > 0 ? 'accent' : ''}`} key={n.id}>
-                  <button className={`tl-card ${isEpisode ? 'episode-card' : ''}`} onClick={() => setTlOpen((ids) => open ? ids.filter((x) => x !== n.id) : [...ids, n.id])}>
-                    {!isEpisode && <span className="tl-date num">{date || '待确认'}</span>}
-                    <span className="tl-body">
-                      <span className="row-title">{isEpisode ? <><span className="tag neg">住院</span> {n.title} <span className="episode-span">{(n.start_date || '').slice(5)} ～ {(n.end_date || '').slice(5)} · {n.span_days ?? '—'} 天</span></> : <>{n.title}{(n.report?.hospital || n.location) ? ` · ${n.report?.hospital || n.location}` : ''}</>}{tlView === 'flat' && n.parent_episode_id != null && <span className="flat-badge">时间段内</span>}</span>
-                      <span className="row-sub">{isEpisode ? `${memberName(n.member_id)} · 段内 ${n.report_count} 份报告` : n.report_id == null && n.summary ? <>{EVENT_LABEL[n.event_type || ''] || '体检'} · {n.summary}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
-                      {isEpisode && <span className="episode-band" />}
-                    </span>
-                    {isEpisode ? <span className="tag accent">{n.report_count} 份报告自动归段</span> : n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}
-                    <Icon name="down" />
-                  </button>
-                  <div className={`tl-detail ${open ? 'open' : ''}`}>
-                    {isEpisode ? <div className="episode-inner">
-                      <div className="state-line" style={{ marginBottom: 8 }}><span className="dot pos" /><span className="muted">系统按日期相近自动归为一个病程段，无需手动拼接 · 段内报告均可调阅原件</span></div>
-                      {n.reports.map((r) => <div className="episode-report" key={r.id}><span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span><span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span><a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a></div>)}
-                    </div> : <>
-                      <p style={{ margin: 0, fontSize: 13 }}>{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}{n.date_uncertain && ' · 日期待确认'}</p>
-                      {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
-                        <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
-                        <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>
-                      </div>)}
-                      {n.report && <p style={{ margin: '10px 0 0' }}><a className="link-view" onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' })}>查看报告原件</a></p>}
-                    </>}
+          {yearList.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无事件；时间线由报告自动生成，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>导入报告</button> 后即可看到</p></div>}
+          {yearList.map(([year, months]) => {
+            const total = months.reduce((a, m) => a + m.nodes.length, 0)
+            return <div className="tl-year" key={year}>
+              <div className="tl-year-side">
+                <div className="tl-year-num">{year === '日期待确认' ? '?' : year}<small>{total} 条记录</small></div>
+              </div>
+              <div className="tl-year-body">
+                {months.map((m) => <div className="tl-month-block" key={m.key}>
+                  <div className={`tl-month-label ${m.cross ? 'cross' : ''}`}>
+                    <b>{m.label}</b>
+                    {m.cross && <em>跨月</em>}
+                    <span>{m.month ? MONTH_EN[m.month - 1] : 'UNKNOWN'}</span>
                   </div>
-                </div>
-              })}
+                  <div className="tl-month-nodes">{m.nodes.map((n) => renderNodeCard(n))}</div>
+                </div>)}
+              </div>
             </div>
-          </div>)}
-          {timelineNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无事件；时间线由报告自动生成，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>导入报告</button> 后即可看到</p></div>}
+          })}
         </div>
         <div className="stack">
           <div className="card">

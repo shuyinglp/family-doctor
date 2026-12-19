@@ -749,3 +749,36 @@ label.full{flex-basis:100%}
 /* v5.29 成员主页两栏高度对齐：左栏两张卡各自贴顶，右栏两张卡；摘要导语用主文本样式 */
 .summary-lead{margin:0 0 10px;font-size:13px;line-height:1.7;color:var(--text)}
 .member-grid .stack > .card:last-child{margin-bottom:0}
+
+/* v5.32 时间线重排：年度章节（左侧大年份 + 时间轴）→ 月份 → 普通卡片（时间段与时间点同款） */
+.tl-year{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 20px;padding:0 0 26px}
+.tl-year:last-child{padding-bottom:4px}
+.tl-year-side{position:relative;display:flex;flex-direction:column;align-items:flex-end;padding-top:2px}
+.tl-year-num{font-family:var(--mono);font-size:34px;line-height:1;font-weight:700;color:var(--text);letter-spacing:-.02em}
+.tl-year-num small{display:block;font-family:inherit;font-size:11px;font-weight:400;color:var(--muted);margin-top:6px;letter-spacing:.05em}
+.tl-year-body{min-width:0;display:flex;flex-direction:column;gap:18px}
+.tl-month-block{min-width:0}
+.tl-month-label{display:flex;align-items:center;gap:10px;margin:2px 0 10px}
+.tl-month-label b{font-size:13px;font-weight:600;color:var(--text)}
+.tl-month-label span{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.tl-month-label:after{content:"";flex:1;height:1px;background:linear-gradient(90deg, rgba(31,27,22,.08), rgba(31,27,22,0))}
+.tl-month-label.cross b{color:var(--accent-ink)}
+.tl-month-label em{font-style:normal;font-size:11px;height:19px;padding:0 7px;border-radius:5px;
+  background:var(--accent-soft);color:var(--accent-ink);display:inline-flex;align-items:center}
+.tl-month-nodes .tl-item{margin-bottom:10px}
+.tl-month-nodes .tl-item:before{display:none}
+/* 时间段卡片同款：左缘竖条 + 日期列两行（结束日期 / 状态） */
+.tl-date-epi{display:flex;flex-direction:column;line-height:1.35}
+.tl-date-epi b{font-size:13px;color:var(--text-2);font-weight:600}
+.tl-date-epi i{font-style:normal;font-size:11px;color:var(--muted)}
+.episode-card{border-left:3px solid var(--accent)}
+.episode-card.ongoing{border-left-color:var(--warn)}
+.episode-card .row-title .tag{margin-right:4px}
+.episode-span{font-family:var(--mono);font-size:12px;color:var(--accent-ink);font-weight:600;margin-left:6px}
+.episode-card.ongoing .episode-span{color:var(--warn)}
+.epi-note{font-size:12px;color:var(--muted);padding:2px 0 6px}
+.episode-inner .episode-report .tl-date{width:46px}
+@media (max-width:1100px){
+  .tl-year{grid-template-columns:44px minmax(0,1fr);gap:0 14px}
+  .tl-year-num{font-size:26px}
+}
