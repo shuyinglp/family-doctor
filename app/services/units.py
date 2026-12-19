@@ -70,10 +70,14 @@ _UNIT_MAP = {
 _UMOL_RE = re.compile(r"^u?m[o0][l1iI]$")
 
 # 单位等价组（同组视为同一单位）
+# v4.3 补：甲状腺激素 mIU/L 与 μIU/mL（1:1），以及 ng/mL / mpa.s 大小写变体
 _EQUIVALENT_GROUPS = (
     {"umol/L"},
     {"×10^9/L", "10^9/L"},
     {"×10^12/L", "10^12/L"},
+    {"mIU/L", "μIU/mL", "uIU/mL"},
+    {"ng/mL", "ng/ml"},
+    {"mPa.S", "mPA.s"},
 )
 
 
@@ -140,6 +144,25 @@ def normalize_observation(item_code: str, value_num: float | None, unit: str | N
         return {
             "analysis_value": value_num,
             "analysis_unit": base,
+            "unit_convert_note": "",
+            "unit_source": "same",
+        }
+
+    # v4.3：无基准单位的指标（如 TSH / CEA / 血常规 / 血压）→ 同量纲等价写法按 1:1 归一，保持可比
+    if base is None:
+        for group in _EQUIVALENT_GROUPS:
+            canonical = next((x for x in ("mmol/L", "umol/L", "×10^9/L", "×10^12/L", "mIU/L", "ng/mL", "mPa.S") if x in group), None)
+            if canonical and _same_unit(unit_norm, canonical):
+                return {
+                    "analysis_value": value_num,
+                    "analysis_unit": canonical,
+                    "unit_convert_note": "",
+                    "unit_source": "equivalent",
+                }
+        # 写法已统一（如 U/L、%、mmHg、kg/m²、10^9/L）→ 原文即基准
+        return {
+            "analysis_value": value_num,
+            "analysis_unit": unit_norm,
             "unit_convert_note": "",
             "unit_source": "same",
         }

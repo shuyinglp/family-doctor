@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import TimelineBoard from './components/timeline/TimelineBoard'
 import ReportViewer from './components/ReportViewer'
@@ -26,6 +26,8 @@ import {
   type TimelineNode,
   type Stats,
   type HealthProfile,
+  type KeyMetrics,
+  type KeyRow,
   type SummaryContent,
   type TrendPoint,
   type VisitPlan,
@@ -113,6 +115,74 @@ const ORGAN_ICON: Record<string, string> = {
   '心脏': '心', '肝': '肝', '胆': '胆', '胰': '胰', '脾': '脾', '肾': '肾', '胃肠': '胃肠',
   '脊柱/颈椎': '颈/腰', '泌尿/前列腺': '泌尿', '头颈/血管': '血管', '内分泌/代谢': '代谢',
   '血液': '血', '肿瘤标志物': '肿标', '一般检查': '一般', '其他': '其他',
+}
+
+
+// ── v4.3 关键指标综合对比表：各次体检报告的关键指标一览（默认视图，不用手选）──
+function KeyMetricsCard({ km, dates, onPick, onView }: { km: KeyMetrics; dates: string[]; onPick: (code: string) => void; onView: (reportId: number, page?: number | null) => void }) {
+  const [showAll, setShowAll] = useState(false)
+  const totalRows = km.rows.length
+  if (!totalRows) return null
+  const shortDate = (d: string) => d ? d.slice(0, 4).slice(2) + '/' + d.slice(5, 7) + '/' + d.slice(8, 10) : ''
+  const fs = (v: number | null, unit: string) => {
+    if (v === null) return '—'
+    const s = Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 100 ? v.toFixed(1) : String(+v.toFixed(3))
+    return s + (unit ? ` ${unit}` : '')
+  }
+  const arrow = (dir: string, delta: number | null) => {
+    if (dir === 'up') return `↑ ${delta !== null ? (Math.abs(delta) >= 10 ? Math.abs(delta).toFixed(1) : Math.abs(delta).toFixed(2)) : ''}`
+    if (dir === 'down') return `↓ ${delta !== null ? (Math.abs(delta) >= 10 ? Math.abs(delta).toFixed(1) : Math.abs(delta).toFixed(2)) : ''}`
+    if (dir === 'flat') return '→ 持平'
+    return '—'
+  }
+  // 每行最多看前 3 个日期（超过 3 次报告的只显示最早、中间、最近）
+  const pickIdx = dates.length <= 3 ? dates.map((_, i) => i) : [0, Math.floor((dates.length - 1) / 2), dates.length - 1]
+  return <div className="card km-card">
+    <div className="card-head">
+      <h2 className="card-title">关键指标综合对比 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 按 {dates.length} 次体检报告自动汇总，不用手选</span></h2>
+      <span className="spacer" />
+      <span className="tag accent">{showAll ? '全部 ' + totalRows + ' 项' : '关键 ' + Math.min(totalRows, 30) + ' 项'}</span>
+    </div>
+    <div className="km-stats">
+      <span className="km-stat alert">异常 <b>{km.summary.attention}</b> 项</span>
+      <span className="km-stat up">上升 <b>{km.rows.filter((r) => r.direction === 'up').length}</b></span>
+      <span className="km-stat down">下降 <b>{km.rows.filter((r) => r.direction === 'down').length}</b></span>
+      <span className="km-stat">持平 <b>{km.rows.filter((r) => r.direction === 'flat').length}</b></span>
+      <span className="km-stat">可比 <b>{km.summary.comparable}</b>/{totalRows}</span>
+    </div>
+    <table className="table km-table">
+      <thead>
+        <tr>
+          <th className="km-name">指标</th>
+          {pickIdx.map((i) => <th key={i} className="km-cell">{shortDate(dates[i])}</th>)}
+          <th className="km-ref">参考区间</th>
+          <th className="km-chg">变化</th>
+        </tr>
+      </thead>
+      <tbody>
+        {(showAll ? km.grouped : km.grouped.slice(0, 5)).map((g) => <Fragment key={g.dim}>
+          <tr className="km-dim"><td colSpan={pickIdx.length + 3}>{g.dim}<span>{g.items.length} 项</span></td></tr>
+          {(showAll ? g.items : g.items.slice(0, 30)).map((r) => <tr key={r.code} className="km-row-link" title="点击看该指标趋势" onClick={() => onPick(r.code)}>
+            <td className="km-name"><div className="km-name-in">{r.abnormal && <i className="km-flag-abn" />}<span className="km-name-txt">{r.label}</span><span className="km-code">{r.code}</span></div></td>
+            {pickIdx.map((i) => {
+              const c = r.cells[i]
+              if (!c || (!c.multiple && c.value === null)) return <td key={i} className="km-cell"><span className="km-tag none">—</span></td>
+              if (c.multiple) return <td key={i} className="km-cell"><span className="km-val">{c.raw || '—'}</span><span className="km-unit">{c.unit}</span><span className="km-tag multi">{c.extra ? `+${c.extra}` : '多次'}</span></td>
+              return <td key={i} className={`km-cell ${c.flag === 'high' || c.flag === 'low' ? 'alert' : ''}`}>
+                <span className="km-val">{fs(c.value, '')}</span><span className="km-unit">{c.unit}</span>
+                {c.flag === 'high' && <span className="km-tag high">偏高</span>}
+                {c.flag === 'low' && <span className="km-tag low">偏低</span>}
+              </td>
+            })}
+            <td className="km-ref">{r.reference || '—'}</td>
+            <td className={`km-chg ${r.kind === 'incomparable' ? 'pending' : r.direction}`} title={r.reason || ''}>{r.kind === 'incomparable' ? '不可比' : arrow(r.direction, r.delta)}</td>
+          </tr>)}
+        </Fragment>)}
+      </tbody>
+    </table>
+    {totalRows > 30 && <button className="btn sm km-more" onClick={() => setShowAll((v) => !v)}>{showAll ? '只看关键项' : `展开全部 ${totalRows} 项`}</button>}
+    <p className="km-note muted">颜色只表示「相对上次是升是降」（红升绿降），不是好坏判断；异常按报告原文 reference 判定，单位统一后比较；点任意一行可查看该指标趋势。{km.summary.incomparable > 0 && ` 另有 ${km.summary.incomparable} 项单位不可比或多次测量，未纳入。`}</p>
+  </div>
 }
 
 function HealthProfileCard({ profile, onView }: { profile: HealthProfile; onView: (reportId: number, page?: number | null) => void }) {
@@ -1167,6 +1237,7 @@ export default function App() {
           <button className={trendRange === 0 ? 'active' : ''} onClick={() => setTrendRange(0)}>全部</button>
         </div>
       </div>
+      {healthProfile?.key_metrics && healthProfile.key_metrics.rows.length > 0 && <KeyMetricsCard km={healthProfile.key_metrics} dates={healthProfile.report_dates} onPick={(code) => setTrendItem(code)} onView={(rid, page) => { const r = reports.find((x) => x.id === rid); if (r) openViewer(r, page) }} />}
       {healthProfile && <HealthProfileCard profile={healthProfile} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
       <div className="two-col">
         <div className="stack">

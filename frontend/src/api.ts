@@ -375,4 +375,39 @@ export interface HealthProfile {
     resolved: { title: string; organ: string; date: string }[]
   }
   numeric_changes: NumericChange[]
+  key_metrics?: KeyMetrics
+}
+
+// ── v4.3 关键指标综合对比表 ─────────────────────────────────
+export interface KeyCell {
+  date: string
+  value: number | null
+  unit: string
+  flag: string
+  multiple: boolean
+  raw?: string
+  extra?: number
+}
+
+export interface KeyRow {
+  code: string
+  label: string
+  item_name: string
+  dim: string
+  category: string
+  unit: string
+  cells: KeyCell[]
+  direction: string
+  delta: number | null
+  abnormal: boolean
+  kind: string
+  reason: string
+  reference: string
+}
+
+export interface KeyMetrics {
+  dates: string[]
+  rows: KeyRow[]
+  grouped: { dim: string; items: KeyRow[] }[]
+  summary: { total: number; attention: number; changed: number; comparable: number; incomparable: number }
 }

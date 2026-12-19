@@ -660,3 +660,5 @@ class HealthProfileOut(BaseModel):
     diff: dict                  # {new: [], persisted: [], resolved: []}
     # 数值指标跨期（单位归一后可比的）
     numeric_changes: list[dict] = []
+    # v4.3：关键指标综合对比表（按维度分组，各次报告结果 + 变化方向/异常）
+    key_metrics: dict = {}

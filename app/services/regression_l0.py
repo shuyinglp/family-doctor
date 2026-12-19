@@ -66,7 +66,7 @@ def check() -> tuple[dict, bool]:
         # 6b) 单位可归一的指标已带 analysis_unit（unit_source='same'/'table'），无缺失
         normalized = sum(
             1 for o in obs
-            if o.unit_source in {"same", "table"} and o.analysis_unit is not None
+            if o.unit_source in {"same", "table", "equivalent"} and o.analysis_unit is not None
         )
         unknown = sum(1 for o in obs if o.unit_source == "unknown" or not o.unit_source)
         # 6b-2) 回填完整性：v4.1 之前入库的指标 unit_source 不应还是 none（未跑 reindex）
@@ -74,9 +74,12 @@ def check() -> tuple[dict, bool]:
         # 6c) 跨单位错误对比：同一 item_code 出现多个 analysis_unit（排除 unknown）即异常
         unit_sets: dict[str, set[str]] = {}
         for o in obs:
-            if o.unit_source in {"same", "table"} and o.analysis_unit:
+            if o.unit_source in {"same", "table", "equivalent"} and o.analysis_unit:
                 unit_sets.setdefault(o.item_code, set()).add(o.analysis_unit)
-        cross_unit_errors = sum(1 for units in unit_sets.values() if len(units) > 1)
+        # OTHER 是未归类的杂项桶（多种指标混在一个 code 下），不参与「同一指标跨单位」判定
+        cross_unit_errors = sum(
+            1 for code, units in unit_sets.items() if code != "OTHER" and len(units) > 1
+        )
 
         metrics = {
             "需人工逐行判断字段数": needs,

@@ -168,6 +168,7 @@ def build_health_profile(db: Session, member_id: int) -> dict[str, Any]:
         "findings": grouped,
         "diff": diff,
         "numeric_changes": numeric_changes,
+        "key_metrics": build_key_metrics_changes(db, member_id),
     }
 
 
@@ -200,3 +201,228 @@ def _norm(title: str) -> str:
     for suffix in ("声像图", "建议复查", "建议定期检查", "，建议复查"):
         t = t.replace(suffix, "")
     return t
+
+
+# ── 关键指标综合对比表（v4.3）────────────────────────────────────────
+# 「指标趋势」页默认给一张综合表报：不用手选指标，按维度列出关键指标
+# 在各次体检报告里的结果，并用颜色/箭头标出变化与异常。
+# 口径：只比「同一 item_code + 同一单位」的实测数值；跨单位（如 TSII/CEA）
+#     或一次报告里多次测量的指标（如血流变）标为「差异大/不可比」，宁可不比。
+# 说明：这里的 key 是「产品认可的关键项」，不是严格医学分级；基础项一个都
+#      不能少（BMI/血压/血糖/血脂/肝功/肾功/甲功/血常规/尿常规/肿瘤标志物），
+#      其余为补充项。new = 评估维度。
+_KEY_ITEMS: list[dict] = [
+    # 一般检查 / 代谢
+    {"code": "BMI", "label": "体重指数", "dim": "一般检查"},
+    {"code": "SBP", "label": "收缩压", "dim": "一般检查"},
+    {"code": "DBP", "label": "舒张压", "dim": "一般检查"},
+    {"code": "PULSE", "label": "脉搏", "dim": "一般检查"},
+    {"code": "WEIGHT", "label": "体重", "dim": "一般检查"},
+    {"code": "HEIGHT", "label": "身高", "dim": "一般检查"},
+    # 血糖 / 血脂
+    {"code": "GLU", "label": "空腹血糖", "dim": "血糖血脂"},
+    {"code": "HBA1C", "label": "糖化血红蛋白", "dim": "血糖血脂"},
+    {"code": "TC", "label": "总胆固醇", "dim": "血糖血脂"},
+    {"code": "TG", "label": "甘油三酯", "dim": "血糖血脂"},
+    {"code": "LDL_C", "label": "低密度脂蛋白", "dim": "血糖血脂"},
+    {"code": "HDL_C", "label": "高密度脂蛋白", "dim": "血糖血脂"},
+    {"code": "LPA", "label": "脂蛋白(a)", "dim": "血糖血脂"},
+    # 肝功能
+    {"code": "ALT", "label": "谷丙转氨酶", "dim": "肝功能"},
+    {"code": "AST", "label": "谷草转氨酶", "dim": "肝功能"},
+    {"code": "ALP", "label": "碱性磷酸酶", "dim": "肝功能"},
+    {"code": "GGT", "label": "γ-谷氨酰转肽酶", "dim": "肝功能"},
+    {"code": "TBA", "label": "总胆汁酸", "dim": "肝功能"},
+    {"code": "LDH", "label": "乳酸脱氢酶", "dim": "肝功能"},
+    # 肾功能 / 嘌呤
+    {"code": "CREA", "label": "血清肌酐", "dim": "肾功能"},
+    {"code": "UREA", "label": "血清尿素", "dim": "肾功能"},
+    {"code": "UA", "label": "血清尿酸", "dim": "肾功能"},
+    {"code": "CYSC", "label": "胱抑素C", "dim": "肾功能"},
+    # 甲状腺
+    {"code": "TSH", "label": "促甲状腺激素", "dim": "甲状腺"},
+    {"code": "FT3", "label": "游离三碘甲状腺原氨酸", "dim": "甲状腺"},
+    {"code": "FT4", "label": "游离甲状腺素", "dim": "甲状腺"},
+    # 血常规
+    {"code": "WBC", "label": "白细胞计数", "dim": "血常规"},
+    {"code": "HGB", "label": "血红蛋白", "dim": "血常规"},
+    {"code": "RBC", "label": "红细胞计数", "dim": "血常规"},
+    {"code": "HCT", "label": "红细胞比容", "dim": "血常规"},
+    {"code": "MCV", "label": "红细胞平均体积", "dim": "血常规"},
+    {"code": "PLT", "label": "血小板计数", "dim": "血常规"},
+    # 炎症 / 肿瘤标志物
+    {"code": "ESR", "label": "红细胞沉降率", "dim": "炎症肿瘤标志物"},
+    {"code": "CEA", "label": "癌胚抗原", "dim": "炎症肿瘤标志物"},
+    {"code": "AFP", "label": "甲胎蛋白", "dim": "炎症肿瘤标志物"},
+    # 尿液
+    {"code": "SG", "label": "尿比重", "dim": "尿液"},
+    {"code": "PH", "label": "尿酸碱度", "dim": "尿液"},
+]
+
+_DIM_ORDER = ["一般检查", "血糖血脂", "肝功能", "肾功能", "甲状腺", "血常规", "炎症肿瘤标志物", "尿液"]
+
+# 用于识别「同名异码」混入：同 code 下 item_name 不属于该指标本身（如 HGB 混入 MCH）
+_CODE_NAME_HINT = {"HGB": "血红蛋白", "UREA": "尿素"}
+
+
+def _approx_equal(a: float | None, b: float | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return abs(a - b) < 1e-9
+
+
+def build_key_metrics_changes(db: Session, member_id: int) -> dict[str, Any]:
+    """关键指标在各次报告里的变化（综合对比表数据源）。
+
+    - dates：该成员有报告的日期（升序）
+    - rows：按维度分组的指标行；每行含每周期的 value / unit / flag / 变化方向
+    - 不可比时 kind='incomparable' 并给出原因（单位不一致 / 多次测量 / 名称混入）
+    """
+    reports = (
+        db.query(Report)
+        .filter(Report.member_id == member_id, Report.report_date.isnot(None))
+        .all()
+    )
+    if not reports:
+        return {
+            "dates": [], "rows": [], "grouped": [],
+            "summary": {"total": 0, "attention": 0, "changed": 0, "comparable": 0, "incomparable": 0},
+        }
+    report_by_date: dict[date, list[Report]] = {}
+    for r in reports:
+        report_by_date.setdefault(r.report_date, []).append(r)
+    dates = sorted(report_by_date.keys())
+
+    obs = (
+        db.query(Observation)
+        .filter(
+            Observation.member_id == member_id,
+            Observation.superseded_by_id.is_(None),
+            Observation.report_id.isnot(None),
+        )
+        .all()
+    )
+    report_date = {r.id: r.report_date for r in reports}
+    by_code: dict[str, list[Observation]] = {}
+    for o in obs:
+        by_code.setdefault(o.item_code, []).append(o)
+
+    rows: list[dict] = []
+    attention = 0
+    changed = 0
+    for spec in _KEY_ITEMS:
+        code, label, dim = spec["code"], spec["label"], spec["dim"]
+        items = by_code.get(code, [])
+        if not items:
+            continue
+        # 名称口径过滤：如 UREA 下混入「碳13尿素呼气试验」（DOB 不是血尿素）
+        if code == "UREA":
+            items = [it for it in items if "呼气" not in (it.item_name or "") and "DOB" not in (it.unit or "").upper()]
+        # 每个日期聚合（同日多次 → 全部保留，用于判断「多次测量」）
+        per_date: dict[date, list[Observation]] = {}
+        for o in items:
+            d = report_date.get(o.report_id)
+            if d is None:
+                continue
+            per_date.setdefault(d, []).append(o)
+        if not per_date:
+            continue
+
+        cells: list[dict] = []
+        incomparable_reason = ""
+        values_by_date: dict[date, list[tuple[float | None, str, str]]] = {}
+        for d in dates:
+            day_items = per_date.get(d, [])
+            if not day_items:
+                cells.append({"date": d.isoformat(), "value": None, "unit": "", "flag": "", "multiple": False})
+                continue
+            if len(day_items) > 1:
+                # 同日多次测量（如血流变各切变速率）→ 不可比
+                incomparable_reason = incomparable_reason or "同一次报告多次测量，不可比"
+                cells.append({
+                    "date": d.isoformat(), "value": None,
+                    "unit": day_items[0].unit, "flag": "", "multiple": True,
+                    "raw": day_items[0].value_raw or "",
+                    "extra": len(day_items) - 1,
+                })
+                continue
+            it = day_items[0]
+            unit = it.unit or ""
+            # 归一优先（FR-14）：analysis_value / analysis_unit；否则原文
+            value = it.analysis_value if it.analysis_value is not None else it.value_num
+            u = it.analysis_unit if it.analysis_unit else unit
+            cells.append({
+                "date": d.isoformat(),
+                "value": round(value, 4) if value is not None else None,
+                "unit": u, "flag": it.flag or "", "multiple": False,
+            })
+            values_by_date[d] = [(value, u, it.flag or "")]
+            # 名称混入检测：如 HGB 的「平均血红蛋白含量」不是血红蛋白
+            hint = _CODE_NAME_HINT.get(code)
+            if hint and it.item_name and hint not in it.item_name:
+                incomparable_reason = incomparable_reason or f"混入「{it.item_name}」，名称口径不一致"
+
+        # 单位一致性：所有有值的周期必须同单位、同量纲
+        units = {c["unit"] for c in cells if c["value"] is not None}
+        if len(units) > 1 and not incomparable_reason:
+            incomparable_reason = f"单位不一致（{' / '.join(sorted(units))}）"
+
+        # 变化方向：用第一个有值周期 vs 最后一个有值周期
+        valued = [(d, values_by_date[d][0]) for d in dates if d in values_by_date]
+        direction = ""
+        delta = None
+        if len(valued) >= 2 and not incomparable_reason:
+            a = valued[0][1][0]
+            b = valued[-1][1][0]
+            if a is not None and b is not None:
+                delta = round(b - a, 4)
+                direction = "up" if delta > 0 else "down" if delta < 0 else "flat"
+
+        # 异常：任一期 flag 为 high/low（沿用原报告判定，不重算）
+        abn = any(c["flag"] in ("high", "low") for c in cells)
+        if abn:
+            attention += 1
+        if direction in ("up", "down"):
+            changed += 1
+
+        # 名称：取最近一期有记录的 item_name（可读）
+        latest_items = per_date[max(per_date.keys())]
+        latest_item = latest_items[0]
+        rows.append({
+            "code": code, "label": label, "item_name": latest_item.item_name or label,
+            "dim": dim, "category": latest_item.category or "",
+            "unit": latest_item.analysis_unit or latest_item.unit or "",
+            "cells": cells,
+            "direction": direction, "delta": delta,
+            "abnormal": abn,
+            "kind": "incomparable" if incomparable_reason else "comparable",
+            "reason": incomparable_reason,
+            "reference": latest_item.ref_text or "",
+        })
+
+    # 分组：按 _DIM_ORDER，组内异常优先、有变化优先
+    dims = [d for d in _DIM_ORDER if any(r["dim"] == d for r in rows)]
+    for d in dims:
+        pass
+    grouped = {d: [r for r in rows if r["dim"] == d] for d in dims}
+    for d in grouped:
+        grouped[d].sort(key=lambda r: (
+            0 if r["kind"] == "comparable" else 1,
+            0 if r["abnormal"] else 1,
+            0 if r["direction"] in ("up", "down") else 1,
+            r["code"],
+        ))
+
+    rows.sort(key=lambda r: r["code"])
+    return {
+        "dates": [d.isoformat() for d in dates],
+        "rows": rows,
+        "grouped": [{"dim": d, "items": grouped[d]} for d in dims],
+        "summary": {
+            "total": len(rows),
+            "attention": attention,
+            "changed": changed,
+            "comparable": sum(1 for r in rows if r["kind"] == "comparable"),
+            "incomparable": sum(1 for r in rows if r["kind"] == "incomparable"),
+        },
+    }

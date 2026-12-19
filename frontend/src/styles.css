@@ -417,3 +417,39 @@ label.full{flex-basis:100%}
 .hp-num-row{display:flex;flex-wrap:wrap;gap:8px}
 .hp-num-chip{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--raised,#faf8f4)}
 .hp-num-chip .neg{color:#c0392b}.hp-num-chip .pos{color:#2f6b5a}
+
+/* ── v4.3 关键指标综合对比表（指标趋势页默认视图）────────────── */
+.km-card{margin-bottom:16px}
+.km-stats{display:flex;gap:14px;flex-wrap:wrap;margin:2px 0 12px;font-size:13px}
+.km-stat{display:flex;align-items:baseline;gap:5px}
+.km-stat b{font-family:var(--mono,"IBM Plex Mono",monospace);font-size:17px;color:var(--text)}
+.km-stat.alert b{color:#c0392b}
+.km-stat.up b{color:#c0392b}
+.km-stat.down b{color:#2f6b5a}
+.km-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.km-table th{border:0;padding:0}
+.km-table tr.km-dim td{background:rgba(31,27,22,.045);font-size:12px;letter-spacing:.04em;color:var(--text-2);padding:6px 10px;border-bottom:1px solid var(--line)}
+.km-table tr.km-dim td span{margin-left:6px;opacity:.7}
+.km-table td{padding:7px 10px;border-bottom:1px solid rgba(31,27,22,.08);vertical-align:middle}
+.km-name{width:190px}
+.km-name-in{display:flex;align-items:center;gap:6px;min-width:0}
+.km-name-txt{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.km-code{font-size:10.5px;font-family:var(--mono,"IBM Plex Mono",monospace);color:var(--text-3,#9a948a)}
+.km-cmp-ro{font-size:10.5px;color:#9a948a;border:1px solid var(--line);border-radius:6px;padding:0 4px;flex:none}
+.km-cell{text-align:right;white-space:nowrap}
+.km-val{font-family:var(--mono,"IBM Plex Mono",monospace);font-size:14px}
+.km-unit{font-size:11px;color:var(--text-2);margin-left:4px}
+.km-tag{display:inline-block;font-size:10.5px;border-radius:8px;padding:0 5px;margin-left:5px;vertical-align:1px}
+.km-tag.high,.km-tag.low{background:rgba(192,57,43,.12);color:#c0392b}
+.km-tag.multi{background:rgba(31,27,22,.07);color:var(--text-2)}
+.km-tag.none{color:#b3ada2}
+.km-cell.alert .km-val{color:#c0392b;font-weight:600}
+.km-ref{width:104px;color:var(--text-2);font-size:12px;font-family:var(--mono,"IBM Plex Mono",monospace);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.km-chg{width:60px;font-size:12px;text-align:center}
+.km-chg.up{color:#c0392b}.km-chg.down{color:#2f6b5a}.km-chg.flat{color:var(--text-2)}
+.km-chg.pending{color:#b3ada2}
+.km-more{display:block;margin-top:10px}
+.km-note{font-size:11px;margin:10px 0 0}
+.km-table tr.km-row-link{cursor:pointer}
+.km-table tr.km-row-link:hover td{background:rgba(47,107,90,.05)}
+.km-flag-abn{display:inline-block;width:6px;height:6px;border-radius:50%;background:#c0392b;margin-right:2px;vertical-align:1px}
