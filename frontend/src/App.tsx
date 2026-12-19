@@ -2515,7 +2515,6 @@ export default function App() {
               </div>
             </details>
           </div>
-          <div className="disclaimer">仅供健康管理参考，不构成医疗诊断</div>
         </div>
       </div>
     </>
