@@ -930,7 +930,15 @@ export default function App() {
     if (!selectedMember) { setHealthProfile(null); return }
     setHpLoading(true)
     try {
-      setHealthProfile(await api<HealthProfile>(`/health-profile/${selectedMember}`))
+      const me = members.find((x) => x.id === selectedMember)
+      const isChild = !!me?.birth_date && ageMonths(me.birth_date) < 144
+      const [hp, gb] = await Promise.all([
+        api<HealthProfile>(`/health-profile/${selectedMember}`),
+        isChild ? api<GrowthBundle>(`/growth/curve?member_id=${selectedMember}`).catch(() => null) : Promise.resolve(null),
+      ])
+      setHealthProfile(hp)
+      setGrowthBundle(gb)
+      setGrowth(gb?.series ?? [])
     } catch { setHealthProfile(null) }
     finally { setHpLoading(false) }
   }
@@ -1872,6 +1880,12 @@ export default function App() {
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的综合报告里，哪些问题最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>
       </div>
+      {/* v5.13：儿童成员在综合报告首页直接展示生长曲线（不再藏在「看单项趋势」里） */}
+      {(() => {
+        const me = members.find((x) => x.id === selectedMember)
+        const isChild = !!me?.birth_date && ageMonths(me.birth_date) < 144
+        return isChild ? <div style={{ marginBottom: 16 }}><GrowthCurveCard bundle={growthBundle} kind={growthKind} onKind={setGrowthKind} onShowMember={() => setPage('member')} /></div> : null
+      })()}
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
       {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}
       {km && km.rows.length > 0 && <>
@@ -1922,7 +1936,7 @@ export default function App() {
     const child = members.find((m) => m.birth_date && ageMonths(m.birth_date) < 144)
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}{selectedMember !== child?.id && child ? ` · 儿童生长曲线见右下（${child.name}）` : ''}</p></div>
+        <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}{child && selectedMember === child.id ? ' · 儿童生长曲线见「综合报告」首页' : ''}</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => setPage('report')} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回综合报告</button>
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的${ITEM_LABEL[trendItem] || trendItem}最近有什么变化？需要注意什么？`); setPage('ai') }} style={{ marginRight: 8 }}><Icon name="message" />问医生</button>
@@ -1968,7 +1982,6 @@ export default function App() {
               {TREND_ITEMS.map(([code, label]) => <li className="list-row" key={code} style={{ cursor: 'pointer' }} onClick={() => setTrendItem(code)}><span className={`dot ${code === trendItem ? 'accent' : ''}`} /><span className="grow">{label}</span><span className="num muted">{memberObs.filter((o) => o.item_code === code).length}</span></li>)}
             </ul>
           </div>
-          {child && selectedMember === child.id && <GrowthCurveCard bundle={growthBundle} kind={growthKind} onKind={setGrowthKind} onShowMember={() => setSelectedMember(child.id)} />}
         </div>
       </div>
     </>
