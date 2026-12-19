@@ -431,22 +431,22 @@ function SummaryCard({ summaryInsight, content, manualDates, onTrend, onReports,
   onReports: () => void
   onImport: () => void
 }) {
-  const [open, setOpen] = useState(false)
+  // v5.29：默认展开（不再折叠）——折叠会让左栏变矮、与右栏高度不齐、留下大片空白，失去意义。
+  // 内容较长时卡片自然向下延展，由页面整体滚动承载；两栏用 align-items:start 各自贴顶。
   const hasText = !!summaryInsight && (!!content.summary || content.trends.length > 0 || content.attention.length > 0)
   return <div className="card summary-card">
     <div className="card-head">
       <h2 className="card-title">健康摘要 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· AI 辅助生成，仅供参考</span></h2>
       <span className="spacer" />
       <span className="muted" style={{ fontSize: 12 }}>{summaryInsight ? summaryInsight.created_at.slice(0, 10) : '尚未生成'}</span>
-      {hasText && <button className="btn sm" onClick={() => setOpen((v) => !v)}>{open ? '收起' : '展开全文'}</button>}
     </div>
     {!summaryInsight && <div className="empty-guide"><p className="muted">{manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。'}</p><button className="btn sm accent" onClick={onImport}><Icon name="upload" />导入报告</button></div>}
-    {summaryInsight && !open && <p className="summary-preview">{content.summary || content.trends[0]?.text || '点击「展开全文」查看摘要详情。'}</p>}
-    {summaryInsight && open && <>
+    {summaryInsight && <>
+      {content.summary && <p className="summary-lead">{content.summary}</p>}
       {content.trends.length > 0 && <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ')}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onTrend}>1</a>}</div>}
       {content.attention.length > 0 && <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ')}</p><a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onReports}>2</a></div>}
       {content.questions.length > 0 && <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.join('；')}</p></div>}
-      {content.trends.length === 0 && content.attention.length === 0 && content.questions.length === 0 && <p style={{ margin: 0 }}>{content.summary}</p>}
+      {!content.summary && content.trends.length === 0 && content.attention.length === 0 && content.questions.length === 0 && <p style={{ margin: 0 }} className="muted">摘要暂无内容。</p>}
     </>}
     <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>摘要基于历史体检报告生成，不含诊断结论；以医生面诊为准。</p>
   </div>
