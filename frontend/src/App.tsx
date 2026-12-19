@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import TimelineBoard from './components/timeline/TimelineBoard'
 import ReportViewer from './components/ReportViewer'
@@ -627,8 +627,15 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [chatInput, setChatInput] = useState('')
-  const [chatBusy, setChatBusy] = useState(false)
+  // v5.5 多任务：按会话记录「正在思考」的请求（key: 0 = 尚未拿到 session_id 的新对话；正值 = 会话 id）。
+  // 同一会话同一时间只允许一个请求；不同会话可并发，思考中的会话切换到别的会话时不阻塞任何操作。
+  const [chatPending, setChatPending] = useState<Record<number, boolean>>({})
   const [chatSessionId, setChatSessionId] = useState<number>(0)
+  // v5.5：当前会话的输入禁用条件 = 当前会话有挂起请求（历史会话）；新对话（id=0）永远可输入
+  const chatBusy = chatSessionId !== 0 && !!chatPending[chatSessionId]
+  // 异步回调里判断「用户当前是否还停在这个会话」——用 ref 避免闭包拿到旧值
+  const chatSessionIdRef = useRef(0)
+  useEffect(() => { chatSessionIdRef.current = chatSessionId }, [chatSessionId])
   const [chatFile, setChatFile] = useState<File | null>(null)
   const [lastAttachment, setLastAttachment] = useState<File | null>(null)
   // v5.1：当前对话里「最近一次带附件的消息」（用于回答里的「导入到档案」按钮与回看原图）
@@ -746,6 +753,7 @@ export default function App() {
           setChatInput(pendingQuestion)
           setPendingQuestion('')
         }
+        chatSessionIdRef.current = 0
         setChatSessionId(0)
         setChatMessages([])
         setLastAttachmentMeta(null)
@@ -1108,84 +1116,103 @@ export default function App() {
     catch { return [] }
   }
 
+  // v5.5：一个会话的内部耗时任务（发送消息 / 追问附件共用）。按会话登记 pending，支持多会话并发。
+  // - 当前会话在思考时：只禁用「当前会话」的输入（不会禁用切换/新建/别的会话）；
+  // - 思考中的会话：左侧显示转圈 + 可切换查看（显示思考中气泡）；结束时若仍在该会话则刷新消息。
+  async function runChatTask(opts: {
+    sessionId: number                       // 0 = 新对话（尚无 session_id）
+    fd: FormData                            // 已带 question / member_ids / session_id / 可选 file
+    question: string                        // 失败时回填输入框
+    tempId: number                          // 乐观消息 id
+    attachmentFile?: File | null
+    pendingKey?: number                     // 乐观登记的 key（新对话用负值临时 key）
+  }) {
+    const sid = opts.sessionId
+    const tempKey = opts.pendingKey ?? sid
+    const targetSid = sid
+    let finalNewSid = 0
+    setChatPending((p) => ({ ...p, [tempKey]: true }))
+    try {
+      const resp = await fetch('/api/chat', { method: 'POST', body: opts.fd })
+      if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
+      const created = (await resp.json()) as ChatMessage
+      const newSid = created.session_id || targetSid
+      // 新对话第一次拿到 session_id：把临时 pending 迁到真实 id 上
+      if (newSid && newSid !== tempKey) {
+        setChatPending((p) => { const q = { ...p }; delete q[tempKey]; q[newSid] = true; return q })
+      }
+      finalNewSid = newSid
+      // 只有「当前正在看的会话」才刷新消息与附件；其它会话只更新列表
+      if (newSid === 0 || chatSessionIdRef.current === newSid || chatSessionIdRef.current === targetSid) {
+        if (newSid && newSid !== chatSessionIdRef.current) setChatSessionId(newSid)
+        const list = await api<ChatMessage[]>(newSid ? `/chat/messages?session_id=${newSid}` : '/chat/messages').catch(() => [] as ChatMessage[])
+        if (list.length) { setChatMessages(list); syncAttachmentMeta(list) }
+        else setChatMessages((prev) => [...prev.filter((m) => m.id !== opts.tempId), created])
+      }
+      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
+      if (chatSessionIdRef.current === (newSid || chatSessionIdRef.current)) {
+        window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
+      }
+      if (newSid === chatSessionIdRef.current) {
+        const meta = created.meta || {}
+        if ((meta.reminders || []).length) setNotice(`医生给出 ${meta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
+        else if (meta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
+      }
+    } catch (err) {
+      // 失败：只撤掉「当前会话里」的乐观消息；思考中的其它会话结束提示在列表里保留（不打断）
+      setChatMessages((prev) => prev.filter((m) => m.id !== opts.tempId))
+      setError((err as Error).message)
+      if (chatSessionIdRef.current === targetSid) setChatInput(opts.question)
+    } finally {
+      setChatPending((p) => { const q = { ...p }; delete q[tempKey]; delete q[targetSid]; delete q[finalNewSid]; if (opts.pendingKey) delete q[opts.pendingKey]; return q })
+    }
+  }
+
+  // v5.5：会话切换/新建时，不必等任何思考中的请求完成（原实现在 chatBusy 时禁用切换按钮）
   async function sendChat(e?: FormEvent) {
     e?.preventDefault()
-    // v4.7：AI 医生默认掌握全家所有成员的健康情况，不再按下拉筛选传单个成员
-    const ids = analysisAll ? members.map((m) => m.id) : [selectedMember].filter(Boolean)
     const allIds = members.map((m) => m.id)
     if (!chatInput.trim() && !chatFile) { setError('请输入问题'); return }
+    if (chatBusy) { setNotice('当前会话还在思考中，可以等它结束，或开启新对话并发提问'); return }
     const question = chatInput.trim()
     setChatInput('')
     const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
     if (taEl) taEl.style.height = '38px'
-    setChatBusy(true)
     setError('')
-    // 乐观更新：不等后端返回，先把用户消息显示出来（此前要等 10~20 秒模型返回才出现，像没发出去）
+    // 乐观更新：先把用户消息显示出来
     const tempId = -Date.now()
     setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
     window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
     const fileToSend = chatFile
     setChatFile(null)
     if (fileToSend) setLastAttachment(fileToSend)
-    try {
-      const fd = new FormData()
-      fd.append('question', question)
-      fd.append('member_ids', JSON.stringify(allIds))
-      fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
-      if (fileToSend) fd.append('file', fileToSend)
-      else if (lastAttachmentMeta && lastAttachmentMeta.messageId > 0) {
-        // v5.1：不重新上传，复用会话里已保存的附件（继续追问同一份报告）
-        fd.append('attachment_file', lastAttachmentMeta.file)
-        fd.append('attachment_name', lastAttachmentMeta.name)
-      }
-      const resp = await fetch('/api/chat', { method: 'POST', body: fd })
-      if (!resp.ok) { const t = await resp.text(); throw new Error(t.slice(0, 200)) }
-      const created = (await resp.json()) as ChatMessage
-      const sid = created.session_id || chatSessionId
-      if (created.session_id && created.session_id !== chatSessionId) setChatSessionId(created.session_id)
-      // v5.1：同一会话用 session_id 取消息（原来取的是全局最后 200 条，会串会话）
-      const list = await api<ChatMessage[]>(sid ? `/chat/messages?session_id=${sid}` : '/chat/messages', ).catch(() => [] as ChatMessage[])
-      setChatMessages(list.length ? list : [created])
-      // 本轮附件：用户消息上的 attachment_url / file 或回答 meta 里的 attachment_file
-      syncAttachmentMeta(list)
-      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-      window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
-      // v5.1：医生建议了复查 → 自动亮出「加入复查提醒」；识别到新报告 → 亮出「导入到档案」
-      const meta = created.meta || {}
-      if ((meta.reminders || []).length) setNotice(`医生给出 ${meta.reminders!.length} 条复查建议，可点回答下方「加入复查提醒」`)
-      else if (meta.need_ingest) setNotice('医生识别到一份尚未导入的报告，可点回答下方「导入到档案」')
-    } catch (err) {
-      // 失败：撤掉乐观消息，把原文放回输入框
-      setChatMessages((prev) => prev.filter((m) => m.id !== tempId))
-      setError((err as Error).message); setChatInput(question)
+    const fd = new FormData()
+    fd.append('question', question)
+    fd.append('member_ids', JSON.stringify(allIds))
+    fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
+    if (fileToSend) fd.append('file', fileToSend)
+    else if (lastAttachmentMeta && lastAttachmentMeta.messageId > 0) {
+      fd.append('attachment_file', lastAttachmentMeta.file)
+      fd.append('attachment_name', lastAttachmentMeta.name)
     }
-    finally { setChatBusy(false) }
+    await runChatTask({ sessionId: chatSessionId, fd, question, tempId })
   }
 
   // v5.1：同会话继续追问已发的附件（不重新上传文件，只带文件哈希）
   async function askAboutLastAttachment(question: string) {
     if (!selectedMember || !lastAttachmentMeta) return
+    if (chatBusy) { setNotice('当前会话还在思考中，可稍候或开启新对话'); return }
     const allIds = members.map((m) => m.id)
-    setChatBusy(true); setError('')
+    setError('')
     const tempId = -Date.now()
     setChatMessages((prev) => [...prev, { id: tempId, role: 'user', content: question, evidence_json: '[]', created_at: new Date().toISOString() }])
-    try {
-      const fd = new FormData()
-      fd.append('question', question)
-      fd.append('member_ids', JSON.stringify(allIds))
-      fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
-      fd.append('attachment_file', lastAttachmentMeta.file)
-      fd.append('attachment_name', lastAttachmentMeta.name)
-      const resp = await fetch('/api/chat', { method: 'POST', body: fd })
-      if (!resp.ok) throw new Error((await resp.text()).slice(0, 200))
-      const created = (await resp.json()) as ChatMessage
-      const sid = created.session_id || chatSessionId
-      if (created.session_id && created.session_id !== chatSessionId) setChatSessionId(created.session_id)
-      setChatMessages(await api<ChatMessage[]>(sid ? `/chat/messages?session_id=${sid}` : '/chat/messages').catch(() => [] as ChatMessage[]))
-      setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
-    } catch (err) {
-      setChatMessages((prev) => prev.filter((m) => m.id !== tempId)); setError((err as Error).message)
-    } finally { setChatBusy(false) }
+    const fd = new FormData()
+    fd.append('question', question)
+    fd.append('member_ids', JSON.stringify(allIds))
+    fd.append('session_id', chatSessionId ? String(chatSessionId) : '')
+    fd.append('attachment_file', lastAttachmentMeta.file)
+    fd.append('attachment_name', lastAttachmentMeta.name)
+    await runChatTask({ sessionId: chatSessionId, fd, question, tempId })
   }
 
   // v5.1：把医生回答里的复查建议一键转成「复查提醒」
@@ -2062,9 +2089,11 @@ export default function App() {
     const openSession = async (sess: ChatSession) => {
       let list: ChatMessage[]
       if (sess.session_id) {
+        chatSessionIdRef.current = sess.session_id
         setChatSessionId(sess.session_id)
         list = await api<ChatMessage[]>(`/chat/messages?session_id=${sess.session_id}`).catch(() => [] as ChatMessage[])
       } else {
+        chatSessionIdRef.current = 0
         setChatSessionId(0)
         list = (sess.messages as unknown as ChatMessage[]).map((m) => ({ ...m, evidence_json: '[]' }))
       }
@@ -2072,7 +2101,8 @@ export default function App() {
       syncAttachmentMeta(list)
       setError('')
     }
-    const newChat = () => { setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); setLastAttachmentMeta(null); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
+    // v5.5：点「开启新对话」= 开一个新对话窗口，不受任何正在思考的会话影响
+    const newChat = () => { chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); setLastAttachmentMeta(null); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
     return <>
       <div className="doc-shell">
         {/* 左侧：会话列表 */}
@@ -2092,12 +2122,21 @@ export default function App() {
             </button>)}
           </div>}
           <div className="doc-side-list">
-            {chatSessions.length === 0 && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
+            {chatPending[0] && <div className="doc-hist active doc-hist-new">
+              <button className="doc-hist-main" title="新对话（思考中）" onClick={() => {}}>
+                <span className="doc-hist-date"><span className="doc-hist-todo">思考中…</span></span>
+                <span className="doc-hist-title">新对话 · 正在整理回答</span>
+              </button>
+            </div>}
+            {chatSessions.length === 0 && !chatPending[0] && <p className="muted" style={{ fontSize: 12, padding: '4px 8px' }}>还没有历史对话</p>}
             {chatSessions.map((sess) => {
               const active = (sess.session_id || 0) === chatSessionId && chatMessages.length > 0
+              // v5.5：只有本地真实在跑的请求才算「思考中」；后端 running（历史遗留的单条 user 会话）显示为「待回答」提示，不冒充思考中
+              const thinking = !!(sess.session_id && chatPending[sess.session_id])
+              const unanswered = !!(sess.session_id && sess.running_session_id)
               return <div key={`${sess.session_id}-${sess.started_at}`} className={`doc-hist ${active ? 'active' : ''}`}>
                 <button className="doc-hist-main" onClick={() => void openSession(sess)} title={sess.title}>
-                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}{sess.running_session_id ? <span className="doc-hist-todo"> · 待回答</span> : null}</span>
+                  <span className="doc-hist-date">{sess.started_at.slice(0, 10)}{thinking ? <span className="doc-hist-todo"> · 思考中…</span> : null}{!thinking && unanswered ? <span className="doc-hist-todo"> · 待回答</span> : null}</span>
                   <span className="doc-hist-title">{sess.title || '新对话'}</span>
                 </button>
                 {sess.session_id && <button className="doc-hist-del" title="删除这段对话" onClick={async (e) => {
@@ -2171,7 +2210,7 @@ export default function App() {
                 </div>}
               </div>
             })}
-            {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
+            {(chatBusy || (chatSessionId === 0 && chatPending[0])) && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
           </div>}
           <div className="doc-composer">
             {chatFile && <div className="doc-attach">
@@ -2203,7 +2242,7 @@ export default function App() {
                 onChange={(e) => { setChatInput(e.target.value); (e.target as HTMLTextAreaElement).style.height = 'auto'; (e.target as HTMLTextAreaElement).style.height = Math.min(160, Math.max(38, (e.target as HTMLTextAreaElement).scrollHeight)) + 'px' }}
                 onPaste={(e) => { const f = e.clipboardData?.files?.[0]; if (f) { e.preventDefault(); setChatFile(f) } }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy && (chatInput.trim() || chatFile)) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
-                placeholder="给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行；可粘贴截图或上传报告）" aria-label="提问" disabled={chatBusy} />
+                placeholder={chatBusy ? '当前会话还在思考中…可点左侧「开启新对话」并发提问' : '给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行；可粘贴截图或上传报告）'} aria-label="提问" disabled={chatBusy} />
               <button className="btn accent" type="submit" disabled={chatBusy || (!chatInput.trim() && !chatFile)}>{chatBusy ? '思考中…' : '发送'}</button>
             </form>
             <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
@@ -2436,7 +2475,7 @@ export default function App() {
       <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">智能家庭健康管理 Agent</div></div></div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
-        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
+        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
       </div>)}
       <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
