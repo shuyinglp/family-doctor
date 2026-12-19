@@ -49,12 +49,23 @@ a:hover{text-decoration:underline}
   width:256px;flex:none;background:var(--sidebar);border-right:1px solid var(--line);
   padding:24px 16px;display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh;
 }
-.brand{display:flex;align-items:center;gap:10px;padding:0 8px;min-width:0}
+/* v5.26 品牌区重设计：渐变心形+脉搏 logo，双行品牌名 */
+.brand{display:flex;align-items:center;gap:11px;padding:2px 8px 0;min-width:0}
 .brand>div{min-width:0}
-.brand-mark{width:24px;height:24px;border:1.5px solid var(--accent);border-radius:4px;display:grid;place-items:center;color:var(--accent)}
-.brand-mark .icon{width:16px;height:16px}
-.brand-name{font-size:14px;font-weight:700;line-height:1.25;letter-spacing:0}
-.brand-sub{font-size:12px;color:var(--muted);line-height:1.2}
+.brand-mark{
+  width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:12px;
+  box-shadow:0 4px 10px -4px rgba(31,83,68,.45), inset 0 1px 0 rgba(255,255,255,.25);
+}
+.brand-glyph{width:38px;height:38px;display:block}
+.brand-text{min-width:0}
+.brand-name{
+  font-size:15px;font-weight:700;line-height:1.2;letter-spacing:.01em;color:var(--text);
+  white-space:nowrap;
+}
+.brand-sub{
+  margin-top:3px;font-size:11px;line-height:1.25;color:var(--muted);letter-spacing:.02em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
 .nav-section-label{font-size:12px;color:var(--muted);padding:0 8px;margin-bottom:8px}
 .nav-group{display:flex;flex-direction:column;gap:2px}
 .nav-item{

@@ -2712,7 +2712,26 @@ export default function App() {
 
   return <div className="app">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark"><Icon name="stethoscope" /></span><div><div className="brand-name">智能家庭健康管理 Agent</div></div></div>
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" className="brand-glyph">
+            <defs>
+              <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#3d8c76" />
+                <stop offset="100%" stopColor="#1f5344" />
+              </linearGradient>
+            </defs>
+            <rect width="40" height="40" rx="12" fill="url(#brandGrad)" />
+            <path d="M20 9.6c-4.2-3.1-9.1-.9-9.1 3.6 0 3.1 2.4 5.6 5.5 8.6L20 24.8l3.6-3c3.1-3 5.5-5.5 5.5-8.6 0-4.5-4.9-6.7-9.1-3.6Z" fill="#fdfbf7" opacity=".96" />
+            <path d="M20 13.4v7.2M16.4 17h7.2" stroke="#2f6b5a" strokeWidth="1.7" strokeLinecap="round" />
+            <path d="M9.5 31.2h5.1l1.8-3.4 2.6 5.6 2.1-4.4h4.9l1.6-2.8 1.9 5.2 2.4-4.2h4.6" fill="none" stroke="#fdfbf7" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" opacity=".9" />
+          </svg>
+        </span>
+        <div className="brand-text">
+          <div className="brand-name">智能家庭健康管理</div>
+          <div className="brand-sub">AI 家庭医生 Agent · 全家档案</div>
+        </div>
+      </div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
         <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
