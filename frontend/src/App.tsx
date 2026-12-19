@@ -284,12 +284,12 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
       <div className="hp-body-side">
         <div className="hp-body-summary">
           <div><b className="hp-num">{abnormalCount}</b> 个部位有需要关注的发现 <span className="muted">· 共 {totalIssues} 条</span></div>
-          <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)}>
+          <div className="hp-body-pills">{slotList.map((s) => <button key={s.key} className={`hp-pill ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)} title={s.issues.map((it) => `${it.title}：${cleanDetail(it.detail) || ''}`).join('\n')}>
             {s.label}<b>{s.issues.length}</b>
           </button>)}</div>
           {sysList.length > 0 && <div className="hp-sys-row">
             <span className="hp-sys-label">系统 / 风险</span>
-            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)}>
+            {sysList.map((s) => <button key={s.key} className={`hp-pill sys ${s.status !== 'normal' ? 'on' : ''} ${active === s.key ? 'cur' : ''}`} onClick={() => pickSlot(s.key)} title={s.issues.map((it) => `${it.title}：${cleanDetail(it.detail) || ''}`).join('\n')}>
               {s.label}<b>{s.issues.length}</b>
             </button>)}
             <span className="hp-sys-note">非单一器官</span>
@@ -306,7 +306,7 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
             <span className="hp-issue-title">{issue.title}</span>
             <span className="hp-issue-date">{issue.date}</span>
             <span className="hp-issue-arrow">原件 →</span>
-            {issue.detail && issue.detail.trim() && issue.detail.trim() !== issue.title.trim() && <span className="hp-issue-sub">{cleanDetail(issue.detail)}</span>}
+            <span className="hp-issue-sub">{cleanDetail(issue.detail) || issue.title}</span>
           </button>)}
           {activeItems.length > 0 && <div className="hp-items-row">
             <span className="muted" style={{ fontSize: 11.5 }}>该部位相关指标</span>
