@@ -8,6 +8,7 @@ import {
   jsonInit,
   listTimeline,
   type ChatMessage,
+  type ChatMeasurement,
   type ChatMeta,
   type ChatSession,
   type ChatSource,
@@ -1324,6 +1325,20 @@ export default function App() {
     await sendAndWait({ sessionId: chatSessionId, fd, question, tempId, tempSessionKey: 0 })
   }
 
+  // v5.15：把医生从口述中整理出的测量数据（体重/身高/头围/血压/血糖…）一键录入到档案
+  async function saveMeasurementsFromMessage(msg: ChatMessage) {
+    const items: ChatMeasurement[] = (msg.meta?.measurements || []).filter((m) => !m.saved)
+    if (!items.length) { setNotice('这些数据之前已经录入过了'); return }
+    try {
+      const saved = await api<Observation[]>('/observations/measure-batch', jsonInit('POST', { items }))
+      setChatMessages((prev) => prev.map((m) => m.id === msg.id ? { ...m, meta: { ...(m.meta || {}), measurements: (m.meta?.measurements || []).map((x) => ({ ...x, saved: true })) } } : m))
+      const names = Array.from(new Set(items.map((m) => m.member))).join('、')
+      setNotice(`已录入 ${saved.length} 条测量数据（${names}），可在综合报告 / 生长曲线看到`)
+      // 如果当前就在看这些成员的数据，刷新相关页面
+      if (names.length) void load(page)
+    } catch (err) { setError((err as Error).message) }
+  }
+
   // v5.1：把医生回答里的复查建议一键转成「复查提醒」
   async function addRemindersFromMessage(msg: ChatMessage) {
     const suggestions = (msg.meta?.reminders || [])
@@ -2357,6 +2372,18 @@ export default function App() {
                   <button className="btn sm" onClick={() => void importFromMessage(msg, meta.attachment_name || '新报告', meta.attachment_file!)}><Icon name="upload" />导入这份报告到档案</button>
                   <span className="muted" style={{ fontSize: 11 }}>导入后需到「报告与校对」确认入库</span>
                 </div>}
+                {/* v5.15：医生从口述整理出的测量数据 —— 未保存则给「一键录入」；已保存则显示已录入 */}
+                {(meta.measurements || []).length > 0 && (() => {
+                  const ms = meta.measurements || []
+                  const pending = ms.filter((m) => !m.saved)
+                  return <div className="doc-actions">
+                    {pending.length > 0
+                      ? <button className="btn sm accent" onClick={() => void saveMeasurementsFromMessage(msg)}><Icon name="check" />一键录入 {pending.length} 条测量数据</button>
+                      : <span className="doc-action-done"><Icon name="check" />已录入 {ms.length} 条测量数据</span>}
+                    {ms.slice(0, 6).map((m, i) => <span key={i} className="doc-chip" title={`${m.member} · ${m.date} · ${m.name} ${m.value} ${m.unit}`}>{m.member} · {m.date.slice(5)} · {m.name} {m.value}{m.unit}</span>)}
+                    {ms.length > 6 && <span className="doc-chip muted">等 {ms.length} 条</span>}
+                  </div>
+                })()}
                 {/* v5.1：多轮任务 —— 把这段对话整理成就诊摘要，带入就诊准备 */}
                 {!meta.need_ingest && <div className="doc-actions doc-actions-quiet">
                   <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>

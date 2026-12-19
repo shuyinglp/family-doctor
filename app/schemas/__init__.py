@@ -624,6 +624,21 @@ class WearableImport(BaseModel):
     readings: list[WearableReading] = Field(min_length=1)
 
 
+class MeasureItem(BaseModel):
+    """v5.15：医生从对话整理出的测量数据（一键录入用）。"""
+    member: str = ""
+    member_id: int | None = None
+    date: date
+    name: str
+    item_code: str = ""
+    value: float
+    unit: str = ""
+
+
+class MeasureBatch(BaseModel):
+    items: list[MeasureItem] = Field(min_length=1)
+
+
 class ModelConfigCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     provider: str = "custom"

@@ -24,7 +24,11 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
 5. 边界：不做诊断、不确诊、不开处方、不建议具体药名和剂量；涉及急症或持续不适，明确提示尽快就医。
 6. 回答用中文、口语化、分点清晰；不要输出身份信息。引用数据时写出对应日期（如 2026-11-14）与指标名，便于系统生成来源引用。
 7. 回答尽量精炼：常规问题控制在 250 字以内，分点不超过 4 条；确有必要详述（如整理就诊摘要、多成员对比）才展开，但不超过 600 字。不要复述题目、不要客套、不要重复同一个意思。
-输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false}"""
+7. 如果用户在对话里**口述了一组测量数据**（如体检/儿保的某天体重 4.1kg、身高 53cm、头围 34cm，或「血压 130/85」「空腹血糖 6.5」），并且用户要求「录入/记录下来/存到系统/以后要用」之类，请把这些数据整理进 `measurements` 数组：
+   - 每条 {member:"成员姓名或代称", date:"YYYY-MM-DD", name:"指标名（用常用名：体重/身高/头围/空腹血糖/收缩压/舒张压/脉搏/血氧…）", value:数值, unit:"单位，如 kg / cm / mmol/L / mmHg / 次/分"}；
+   - 只有用户明确说「录入/记录/保存/存起来」时，才置 `save_measurements: true`；只是让你分析数据时，`measurements` 可以照给，但 `save_measurements` 必须为 false；
+   - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
+输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false}"""
 
 
 def build_context(db: Session, member_ids: list[int], start: date | None = None, end: date | None = None,
@@ -231,6 +235,135 @@ def _fallback_answer(question: str, context: dict) -> dict:
     return {"answer": "当前档案中没有找到与该问题相关的异常指标，也没有足够数据做趋势判断。", "evidence": []}
 
 
+# v5.15：模型口述数据里的指标名 → 系统 item_code（与 growth/wearable 一致）
+_MEAS_CODE = {
+    "体重": "WEIGHT", "weight": "WEIGHT",
+    "身高": "HEIGHT", "身长": "HEIGHT", "height": "HEIGHT",
+    "头围": "HEAD_CIRC", "head": "HEAD_CIRC", "head_circ": "HEAD_CIRC",
+    "空腹血糖": "GLU", "血糖": "GLU", "glu": "GLU",
+    "收缩压": "BP_SYS", "高压": "BP_SYS", "bp_sys": "BP_SYS",
+    "舒张压": "BP_DIA", "低压": "BP_DIA", "bp_dia": "BP_DIA",
+    "脉搏": "PULSE", "心率": "PULSE", "pulse": "PULSE", "hr": "PULSE",
+    "血氧": "SPO2", "spo2": "SPO2",
+}
+_MEAS_NAME = {
+    "WEIGHT": "体重", "HEIGHT": "身高", "HEAD_CIRC": "头围", "GLU": "空腹血糖",
+    "BP_SYS": "收缩压", "BP_DIA": "舒张压", "PULSE": "脉搏", "SPO2": "血氧",
+}
+_MEAS_UNIT = {"WEIGHT": "kg", "HEIGHT": "cm", "HEAD_CIRC": "cm", "GLU": "mmol/L",
+              "BP_SYS": "mmHg", "BP_DIA": "mmHg", "PULSE": "次/分", "SPO2": "%"}
+
+
+def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], member_names: list[str],
+                       default_member: str = "", auto_save: bool = False, out: list[dict] | None = None) -> list[int]:
+    """把模型整理出的测量数据（口述的体重/身高/头围/血压/血糖…）校验、规范化；auto_save 时写入 Observation。
+
+    - 返回已保存的 Observation id 列表；
+    - 若 out 传入，会被填充为规范化的 measurements（供前端展示 / 「一键录入」）；
+    - 幂等：同成员 + 同日期 + 同 item_code + 同数值已存在则跳过（不重复插入）。
+    """
+    from datetime import date as _date
+    from ..models import Member as _Member, Observation as _Obs, ReferenceRange as _Ref
+    from .values import category_for, resolve_flag
+
+    out = out if out is not None else []
+    by_name = {m.name: m for m in db.query(_Member).all() if m.archived is False} if False else {m.name: m for m in db.query(_Member).all()}
+    label_to_name = {label: name for name, label in name_map.items()}
+    saved: list[int] = []
+    seen: set[tuple] = set()
+    for item in raw_meas:
+        if not isinstance(item, dict):
+            continue
+        # 成员：姓名或代称 → 真实姓名
+        raw_member = str(item.get("member") or "").strip()
+        if raw_member in label_to_name:
+            raw_member = label_to_name[raw_member]
+        member_name = raw_member or default_member or (member_names[0] if member_names else "")
+        if member_name not in by_name:
+            for n in member_names:
+                if member_name and (member_name in n or n in member_name):
+                    member_name = n
+                    break
+        member = by_name.get(member_name)
+        if member is None:
+            continue
+        # 指标名 → code
+        raw_name = str(item.get("name") or "").strip()
+        code = _MEAS_CODE.get(raw_name) or _MEAS_CODE.get(raw_name.lower(), "")
+        if not code:
+            for key, c in _MEAS_CODE.items():
+                if key and key in raw_name:
+                    code = c
+                    break
+        if not code:
+            continue
+        try:
+            value = float(item.get("value"))
+        except (TypeError, ValueError):
+            continue
+        raw_date = str(item.get("date") or "")[:10].replace("/", "-").replace(".", "-")
+        try:
+            measured = _date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        unit = str(item.get("unit") or "").strip() or _MEAS_UNIT.get(code, "")
+        key = (member.id, measured.isoformat(), code, round(value, 4))
+        norm = {
+            "member": member.name,
+            "member_id": member.id,
+            "date": measured.isoformat(),
+            "name": _MEAS_NAME.get(code, raw_name),
+            "item_code": code,
+            "value": value,
+            "unit": unit,
+            "saved": False,
+        }
+        if key in seen:
+            continue
+        seen.add(key)
+        exists = (
+            db.query(_Obs)
+            .filter(_Obs.member_id == member.id, _Obs.measured_at == measured, _Obs.item_code == code,
+                    _Obs.superseded_by_id.is_(None))
+            .all()
+        )
+        dup = next((o for o in exists if o.value_num is not None and abs(o.value_num - value) < 1e-6), None)
+        if dup is not None:
+            norm["saved"] = True
+            norm["observation_id"] = dup.id
+            norm["already"] = True
+            out.append(norm)
+            continue
+        if auto_save:
+            # 儿童按儿科参考区间（与 wearable 一致）；这里按成员出生日期匹配
+            ref = None
+            try:
+                if member.birth_date:
+                    months = int(min(143, max(0, (measured - member.birth_date).days / 30.4375)))
+                    ref = db.query(_Ref).filter(_Ref.item_code == code, _Ref.age_min_month <= months,
+                                                _Ref.age_max_month <= 143,
+                                                _Ref.gender.in_([("female" if member.gender in ("女", "female") else "male"), "any"])).first()
+            except Exception:
+                ref = None
+            obs = _Obs(
+                member_id=member.id, report_id=None, item_code=code, item_name=_MEAS_NAME.get(code, raw_name),
+                category=category_for(_MEAS_NAME.get(code, raw_name)), value_raw=str(value), value_num=value,
+                unit=unit, ref_low=ref.low if ref else None, ref_high=ref.high if ref else None,
+                ref_text=ref.text if ref else "", ref_source="reference_table" if ref else "none",
+                flag=resolve_flag(value, ref.low if ref else None, ref.high if ref else None),
+                confidence=1.0, measured_at=measured,
+            )
+            db.add(obs)
+            db.flush()
+            saved.append(obs.id)
+            norm["saved"] = True
+            norm["observation_id"] = obs.id
+        out.append(norm)
+    if saved:
+        db.commit()
+    return saved
+
+
 def chat_answer(db: Session, question: str, member_ids: list[int], explicit: bool = False,
                 session_id: int | None = None, attachment_text: str = "",
                 attachment_name: str = "", attachment_file: str | None = None,
@@ -421,6 +554,18 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     need_ingest = need_ingest or chat_meta.detect_need_ingest(answer_text, attachment_text)
     if not attachment_text:
         need_ingest = False
+    # v5.15：用户口述的测量数据 → 结构化 measurements（体重/身高/头围/血压/血糖等），
+    # 用户明确要求「录入/记录」时直接落库（Observation，report_id=None，来源=手动录入），否则只给前端「一键录入」按钮。
+    measurements: list[dict] = []
+    saved_measurement_ids: list[int] = []
+    raw_meas = data.get("measurements") if isinstance(data, dict) else None
+    save_meas = bool(data.get("save_measurements")) if isinstance(data, dict) else False
+    if isinstance(raw_meas, list) and raw_meas:
+        saved_ids = _save_measurements(db, raw_meas, context.get("name_map") or {}, member_names, default_member,
+                                       auto_save=save_meas, out=measurements)
+        if saved_ids:
+            saved_measurement_ids = saved_ids
+
     last_call = llm_last_call()
     history_count = 0
     if session_id:
@@ -433,6 +578,8 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         "need_ingest": need_ingest,
         "sources": sources,
         "suggested_member": default_member or None,
+        "measurements": measurements,
+        "saved_measurement_ids": saved_measurement_ids,
         # v5.2 成本/时延观测：本次调用耗时、是否命中缓存、上下文是否裁剪
         "cost": {
             "latency_ms": last_call.get("latency_ms"),

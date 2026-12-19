@@ -198,8 +198,24 @@ export interface ChatCost {
   reasoning_tokens?: number | null
 }
 
+/** v5.15：医生从口述中整理出的测量数据（体重/身高/头围/血压/血糖…） */
+export interface ChatMeasurement {
+  member: string
+  member_id: number
+  date: string
+  name: string
+  item_code: string
+  value: number
+  unit: string
+  saved: boolean
+  observation_id?: number
+  already?: boolean
+}
+
 export interface ChatMeta {
   reminders?: ChatReminderSuggestion[]
+  measurements?: ChatMeasurement[]
+  saved_measurement_ids?: number[]
   need_ingest?: boolean
   sources?: ChatSource[]
   cost?: ChatCost

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
-from ..schemas import ObservationCreate, ObservationOut, ObservationUpdate
+from ..schemas import MeasureBatch, ObservationCreate, ObservationOut, ObservationUpdate
 from ..services.timeline import ensure_report_node
 from ..services.units import normalize_observation
 
@@ -188,6 +188,37 @@ def update_observation(observation_id: int, payload: ObservationUpdate, db: Sess
     db.commit()
     db.refresh(new)
     return new
+
+
+@router.post("/measure-batch", response_model=list[ObservationOut], status_code=201)
+def save_measure_batch(payload: MeasureBatch, db: Session = Depends(get_db)):
+    """v5.15：把「医生从对话里整理出的测量数据」一键落库（体重/身高/头围/血压/血糖等）。
+
+    - 幂等：同成员 + 同日期 + 同指标 + 同数值已存在则跳过（返回已有的）；
+    - 儿童不套用成人参考区间（用儿科区间），与 wearable 一致。
+    """
+    from ..services.ai import _save_measurements
+
+    members = db.query(Member).all()
+    name_map = {m.name: m.name for m in members}
+    member_names = [m.name for m in members]
+    raw = []
+    for it in payload.items:
+        raw.append({
+            "member": it.member or "",
+            "date": it.date.isoformat(),
+            "name": it.name,
+            "value": it.value,
+            "unit": it.unit,
+        })
+    out: list[dict] = []
+    ids = _save_measurements(db, raw, name_map, member_names, default_member="", auto_save=True, out=out)
+    if not ids and not any(o.get("already") for o in out):
+        raise HTTPException(status_code=422, detail="没有可保存的有效测量数据（检查成员、日期、指标名与数值）")
+    result_ids = [o["observation_id"] for o in out if o.get("observation_id")]
+    rows = db.query(Observation).filter(Observation.id.in_(result_ids)).all()
+    by_id = {r.id: r for r in rows}
+    return [by_id[i] for i in result_ids if i in by_id]
 
 
 @router.delete("/{observation_id}", status_code=204)
