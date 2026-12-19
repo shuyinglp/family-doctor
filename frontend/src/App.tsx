@@ -1325,7 +1325,7 @@ export default function App() {
       </div>
       <div className="two-col" style={{ marginBottom: 16 }}>
         <div>
-          <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={() => setPage('settings')}><Icon name="plus" />添加成员</button></div>
+          <div className="card-head"><h2 className="card-title">家庭成员</h2></div>
           <div className="grid-members">
             {members.map((m) => {
               // K2：按有/无报告区分状态——0 份报告显示「待导入报告」，不显示误导性的「状态平稳」
@@ -1338,7 +1338,7 @@ export default function App() {
               </button>
             })}
             {members.length === 0 && <p className="muted">还没有成员，先到「设置」添加一位</p>}
-            <button className="member-card" onClick={() => setPage('settings')} style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}><Icon name="plus" /><span>添加成员</span></button>
+            <button className="member-card" onClick={addMember} style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}><Icon name="plus" /><span>添加成员</span></button>
           </div>
         </div>
         <div className="card">
@@ -2180,8 +2180,6 @@ export default function App() {
       <header className="topbar">
         <span className="family-name">{familyName}</span>
         <div className="member-switch">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={m.name} onClick={() => { setSelectedMember(m.id); setPage('member') }}>{avatarChar(m.name)}</button>)}</div>
-        <span className="spacer" />
-        <button className="btn sm" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </header>
       <main className="page active">
         {error && <div className="error">{error}</div>}
