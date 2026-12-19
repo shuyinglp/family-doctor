@@ -134,3 +134,50 @@ def test_update_member_and_unknown_field():
     m = db.query(Member).filter_by(name="小明").first()
     assert m.blood_type == "A"
     db.close()
+
+
+def test_measurement_revision_supersedes_old_value():
+    """v5.22：同成员+同日期+同指标改数值 → 修订旧记录（旧值 superseded），不产生两个点。"""
+    db = _fresh()
+    from app.models import Member as _M
+    mid = db.query(_M).filter(_M.name == "小明").one().id
+    db.add(Observation(member_id=mid, report_id=None, item_code="HEAD_CIRC", item_name="头围", category="其他",
+                       value_raw="45.0", value_num=45.0, unit="cm", measured_at=date(2025, 4, 2), flag="unknown"))
+    db.commit()
+
+    r = execute_actions(db, [{"type": "save_measurements", "items": [
+        {"member": "小明", "date": "2025-04-02", "name": "头围", "value": 43, "unit": "cm"},
+    ]}], name_map=NAME_MAP, member_names=NAMES)[0]
+    assert r["ok"] is True
+    active = (db.query(Observation)
+              .filter(Observation.member_id == mid, Observation.item_code == "HEAD_CIRC", Observation.superseded_by_id.is_(None))
+              .all())
+    assert len(active) == 1
+    assert active[0].value_num == 43
+    all_rows = db.query(Observation).filter(Observation.item_code == "HEAD_CIRC").all()
+    assert len(all_rows) == 2
+    old = next(o for o in all_rows if o.value_num == 45)
+    assert old.superseded_by_id == active[0].id
+    db.close()
+
+
+def test_measurement_does_not_revise_report_value():
+    """报告导入的值（report_id 非空）不因对话录入被 supersede（报告仍是唯一事实源）。"""
+    from app.models import Report
+    db = _fresh()
+    from app.models import Member as _M
+    mid = db.query(_M).filter(_M.name == "小明").one().id
+    rep = Report(member_id=mid, report_type="体检", hospital="X", report_date=date(2025, 4, 2),
+                 original_name="a.pdf", source_file="a.pdf", file_hash="hx")
+    db.add(rep)
+    db.flush()
+    db.add(Observation(member_id=mid, report_id=rep.id, item_code="HEAD_CIRC", item_name="头围", category="其他",
+                       value_raw="45.0", value_num=45.0, unit="cm", measured_at=date(2025, 4, 2), flag="unknown"))
+    db.commit()
+    r = execute_actions(db, [{"type": "save_measurements", "items": [
+        {"member": "小明", "date": "2025-04-02", "name": "头围", "value": 43, "unit": "cm"},
+    ]}], name_map=NAME_MAP, member_names=NAMES)[0]
+    assert r["ok"] is True
+    rep_obs = db.get(Observation, 1)
+    assert rep_obs.superseded_by_id is None
+    db.close()

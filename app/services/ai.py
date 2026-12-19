@@ -30,7 +30,7 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - **日期缺失时禁止自己编造或默认「今天/上次日期」**：若用户没说测量日期，`measurements`/`actions` 里的 date 必须留空/不给，并在回答开头直接反问确认（如「请问这次体重是哪天量的？告诉我日期我再帮你录入」），此时不要置 `save_measurements: true`；
    - 不要在回答里声称「已录入」——系统会在你回答后自动落库，并由前端提示「已录入」或「可一键录入」。
 8. 你还能在用户明确要求时**直接替用户操作系统**（通过 actions 数组）。只有当用户表达了相应意图才给 actions，没提就给空数组：
-   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg","location":"体检机构"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；用户说了体检机构/地点（如「在示例社区医院体检」「这几次是在 XX 做的」）时，把 location 填进每条 item，**location 必须填完整的机构名称**（如「示例医院」而不是只写「医院」）；
+   - 把测量数据录入档案：用户说「录入/记录/保存/记一下/+」+ 具体数据 → actions 里 {"type":"save_measurements","items":[{"member":"成员A","date":"YYYY-MM-DD","name":"体重","value":8.65,"unit":"kg","location":"体检机构"}]}（不要把同一条既写进 measurements 又写 actions，二选一：有动作意图就只写 actions）；**若日期缺失，不要编造日期、设 date:"" 并改在回答里反问用户**；用户说了体检机构/地点（如「在示例社区医院体检」「这几次是在 XX 做的」）时，把 location 填进每条 item，**location 必须填完整的机构名称**（如「示例医院」而不是只写「医院」）；**修改某天某指标已有数值**（如「把 2025.4.2 那次体检的头围改成 43」）也用 save_measurements，传同一个 member+date+name 加新 value——系统会自动把旧值标记为被修订、只保留新值，**不要说「重新录入了一条」**，回答里说明「已把 X 月 X 日的头围从 45cm 改为 43cm」；
    - 单独告知体检机构/地点或要求修改体检报告上的机构（如「这几次都是体检，位置是示例社区医院」「把 11-14 那份体检报告的机构改成 XX 医院」「以后在 XX 体检」）→ {"type":"set_location","member":"成员A","location":"示例社区医院","dates":["2024-08-31",...] 可选，不给=该成员全部测量节点与全部报告}；带 dates 时只改对应日期的手动测量节点与报告节点；不改日期、只改机构时用这个，不要编造日期；
    - 新建复查提醒：{"type":"add_reminder","member":"成员A","due_date":"YYYY-MM-DD","content":"复查事项"}；
    - 完成/重新打开提醒：{"type":"reminder_status","id":提醒id 或 member:"成员A"+"content"包含","status":"done|open"}；
@@ -356,7 +356,15 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
             norm["already"] = True
             out.append(norm)
             continue
+        # v5.22：同一成员 + 同日期 + 同指标已有【不同数值】→ 视为「修订旧记录」：
+        #   新值落库后把旧的标记 superseded（与手动编辑接口一致），避免时间线/生长曲线同一天出现两个点。
+        #   若旧记录来自报告导入（report_id 非空），只新增手动值不改报告原件（报告仍是唯一事实源）。
+        #   仅针对手动录入数据（report_id IS NULL）才修订，避免跨来源误覆盖。
+        revised_from = None
         if auto_save:
+            prev = [o for o in exists if o.value_num is not None]
+            if len(prev) == 1 and prev[0].report_id is None:
+                revised_from = prev[0]
             # 儿童按儿科参考区间（与 wearable 一致）；这里按成员出生日期匹配
             ref = None
             try:
@@ -377,9 +385,25 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
             )
             db.add(obs)
             db.flush()
+            if revised_from is not None:
+                # 修订：旧值标记为被新值取代 + 留一条编辑日志（可追溯）
+                try:
+                    from ..models import ObservationEditLog
+                    db.add(ObservationEditLog(
+                        observation_id=revised_from.id,
+                        old_value=revised_from.value_raw,
+                        new_value=obs.value_raw,
+                        reason="智能医生对话修订",
+                    ))
+                except Exception:
+                    pass
+                revised_from.superseded_by_id = obs.id
             saved.append(obs.id)
             norm["saved"] = True
             norm["observation_id"] = obs.id
+            if revised_from is not None:
+                norm["revised_from"] = revised_from.id
+                norm["old_value"] = revised_from.value_raw
         out.append(norm)
     if saved:
         # v5.17：手动录入的测量即时同步到健康时间线（体检节点）
