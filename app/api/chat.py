@@ -16,7 +16,8 @@ def chat(payload: ChatRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="成员不存在")
     db.add(ChatMessage(role="user", content=payload.question, evidence_json="[]", member_labels_json="{}"))
     db.commit()
-    return chat_answer(db, payload.question, payload.member_ids)
+    # v4.7：上下文默认包含全家所有成员（不再按前端所选成员过滤）
+    return chat_answer(db, payload.question, payload.member_ids, explicit=payload.explicit)
 
 
 @router.get("/messages", response_model=list[ChatMessageOut])

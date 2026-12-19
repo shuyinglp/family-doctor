@@ -1072,14 +1072,16 @@ export default function App() {
 
   async function sendChat(e?: FormEvent) {
     e?.preventDefault()
-    const ids = analysisMemberIds()
-    if (!chatInput.trim() || !ids.length) { setError('请输入问题并选择分析对象'); return }
+    // v4.7：AI 医生默认掌握全家所有成员的健康情况，不再按下拉筛选传单个成员
+    const ids = analysisAll ? members.map((m) => m.id) : [selectedMember].filter(Boolean)
+    const allIds = members.map((m) => m.id)
+    if (!chatInput.trim()) { setError('请输入问题'); return }
     const question = chatInput
     setChatInput('')
     setChatBusy(true)
     setError('')
     try {
-      await api('/chat', jsonInit('POST', { question, member_ids: ids }))
+      await api('/chat', jsonInit('POST', { question, member_ids: allIds }))
       setChatMessages(await api<ChatMessage[]>('/chat/messages'))
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
     } catch (err) { setError((err as Error).message); setChatInput(question) }
@@ -1866,16 +1868,15 @@ export default function App() {
     const ask = (text: string) => { setChatInput(text); window.setTimeout(() => { const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.requestSubmit() }, 30) }
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">家庭智能医生</h1><p className="page-sub">随时问 · 基于你的历史报告给建议 · 不诊断、不开药</p></div>
+        <div><h1 className="page-title">家庭智能医生</h1><p className="page-sub">默认了解全家每个人的健康情况 · 随时问，有疑问我会追问 · 不诊断、不开药</p></div>
         <span className="spacer" />
-        <select className="field" value={analysisAll ? 'all' : selectedMember} onChange={(e) => { if (e.target.value === 'all') setAnalysisAll(true); else { setAnalysisAll(false); setSelectedMember(Number(e.target.value)) } }} aria-label="分析对象"><option value="all">全家</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
         <button className="btn sm" onClick={() => setHistoryOpen(true)}><Icon name="clock" />历史记录{chatSessions.length > 0 ? `（${chatSessions.length}）` : ''}</button>
       </div>
       <div className="doc-chat">
         <div className="doc-chat-body" id="chat-body">
           {chatMessages.length === 0 && <div className="doc-empty">
             <div className="doc-empty-title">你好，我是你的家庭智能医生</div>
-            <div className="doc-empty-sub">可以问我体检报告、指标变化、生活方式或复查安排</div>
+            <div className="doc-empty-sub">我已经了解全家的健康档案（{members.map((m) => m.name).join('、')}），可以问我体检报告、指标变化、生活方式或复查安排</div>
             <div className="doc-quick">{QUICK_QUESTIONS.map((q) => <button key={q} className="doc-quick-item" onClick={() => ask(q)}>{q}</button>)}</div>
           </div>}
           {chatMessages.map((msg) => msg.role === 'user'

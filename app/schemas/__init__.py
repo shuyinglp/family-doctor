@@ -470,6 +470,9 @@ class InsightRequest(BaseModel):
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1)
     member_ids: list[int] = Field(min_length=1)
+    # v4.7：AI 医生默认掌握全家所有成员信息；这里只用于「用户明确点名某人/多选」,
+    # 不再作为上下文过滤条件（留空 = 全家）。
+    explicit: bool = False
 
 
 class ChatMessageOut(ORMModel):
