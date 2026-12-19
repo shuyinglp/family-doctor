@@ -75,9 +75,9 @@ const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: strin
   ] },
   { label: '健康档案', items: [
     { id: 'dashboard', label: '家庭总览', icon: 'home' },
+    { id: 'member', label: '成员主页', icon: 'users' },
     { id: 'report', label: '综合报告', icon: 'chart' },
     { id: 'timeline', label: '健康时间线', icon: 'clock' },
-    { id: 'member', label: '成员主页', icon: 'users' },
   ] },
   { label: '报告与工具', items: [
     { id: 'import', label: '上传报告', icon: 'upload' },
@@ -1619,12 +1619,6 @@ export default function App() {
         <span className="spacer" />
         <button className="btn sm" onClick={() => { if (current) editMember(current); else setPage('settings') }}><Icon name="edit" />编辑档案</button>
         <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
-      </div>
-      <div className="segmented" style={{ marginBottom: 16 }}>
-        <button className="active">档案</button>
-        <button onClick={() => setPage('timeline')}>时间线</button>
-        <button onClick={() => setPage('report')}>指标</button>
-        <button onClick={() => setPage('reports')}>报告</button>
       </div>
       <div className="archive-strip">
         <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {reports.filter((r) => r.member_id === selectedMember).length} 份报告自动汇聚，无手动录入</span><span className="spacer" />
