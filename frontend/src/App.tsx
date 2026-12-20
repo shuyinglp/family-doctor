@@ -66,6 +66,7 @@ const ICONS: Record<string, ReactNode> = {
   chevronLeft: <path d="m14 6-6 6 6 6" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></>,
   server: <><rect x="4" y="4" width="16" height="6" rx="1.5" /><rect x="4" y="14" width="16" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
+  send: <><path d="M12 19V5" /><path d="m5.5 11.5 6.5-6.5 6.5 6.5" /></>,
 }
 
 function Icon({ name, style }: { name: string; style?: CSSProperties }) {
@@ -2622,17 +2623,24 @@ export default function App() {
               <button type="button" className="doc-msg-link" onClick={() => { setChatInput('这份报告里刚才没讲清楚的地方，能再解释一下吗？'); const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null; ta?.focus() }}>继续追问</button>
               <button type="button" className="doc-attach-x" onClick={() => { setLastAttachmentMeta(null); setChatFile(null) }} title="不再追问这份附件">×</button>
             </div>}
-            <form id="chat-form" className="doc-input" onSubmit={(e) => void sendChat(e)}>
-              <label className="doc-clip" title="上传图片 / 报告文件，让医生解读或帮你导入">
-                <input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setChatFile(f); setLastAttachmentMeta(null) } e.currentTarget.value = '' }} disabled={chatBusy} />
-                <Icon name="file" />
-              </label>
-              <textarea className="field doc-textarea" rows={1} value={chatInput}
-                onChange={(e) => { setChatInput(e.target.value); (e.target as HTMLTextAreaElement).style.height = 'auto'; (e.target as HTMLTextAreaElement).style.height = Math.min(160, Math.max(38, (e.target as HTMLTextAreaElement).scrollHeight)) + 'px' }}
+            {/* v5.34 输入框重设计：大圆角卡片、多行自动换行、Shift+Enter 换行、圆形发送按钮 */}
+            <form id="chat-form" className="chat-box" onSubmit={(e) => void sendChat(e)}>
+              <textarea className="chat-box-input" rows={1} value={chatInput}
+                onChange={(e) => { setChatInput(e.target.value); const t = e.target as HTMLTextAreaElement; t.style.height = 'auto'; t.style.height = Math.min(180, Math.max(44, t.scrollHeight)) + 'px' }}
                 onPaste={(e) => { const f = e.clipboardData?.files?.[0]; if (f) { e.preventDefault(); setChatFile(f) } }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!chatBusy && (chatInput.trim() || chatFile)) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
-                placeholder={chatBusy ? '当前会话还在思考中…可点左侧「开启新对话」并发提问' : '给家庭智能医生发消息，例如：我的血脂正常吗？（Enter 发送，Shift+Enter 换行；可粘贴截图或上传报告）'} aria-label="提问" disabled={chatBusy} />
-              <button className="btn accent" type="submit" disabled={chatBusy || (!chatInput.trim() && !chatFile)}>{chatBusy ? '思考中…' : '发送'}</button>
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!chatBusy && (chatInput.trim() || chatFile)) (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit() } }}
+                placeholder={chatBusy ? '当前会话还在思考中…可点左侧「开启新对话」并发提问' : '给家庭智能医生发消息，例如：我的血脂正常吗？'} aria-label="提问" disabled={chatBusy} />
+              <div className="chat-box-bar">
+                <label className="chat-box-clip" title="上传图片 / 报告文件，让医生解读或帮你导入">
+                  <input type="file" accept="image/*,.pdf,.txt,.md" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setChatFile(f); setLastAttachmentMeta(null) } e.currentTarget.value = '' }} disabled={chatBusy} />
+                  <Icon name="file" />
+                </label>
+                <span className="chat-box-hint">Enter 发送 · Shift+Enter 换行</span>
+                <span className="spacer" />
+                <button className="chat-box-send" type="submit" aria-label="发送" title="发送" disabled={chatBusy || (!chatInput.trim() && !chatFile)}>
+                  {chatBusy ? <span className="chat-box-sending">思考中…</span> : <Icon name="send" />}
+                </button>
+              </div>
             </form>
             <p className="doc-disclaimer">基于你上传的报告回答；可以给生活方式、复查、挂号科室的建议，但不诊断、不开药。急症或持续不适请尽快就医。</p>
           </div>
