@@ -213,6 +213,40 @@ function DocIconRobot({ thinking }: { thinking?: boolean }) {
   </div>
 }
 
+/** 智能医生「思考中」气泡（参考 ChatGPT 式思考态）
+ *  - 左侧小机器人头像 + 动态状态文字（按阶段轮播）+ 计时器 mm:ss
+ *  - 让用户在看第一条回答前就知道「医生在干活」，而不是干等一片空白
+ *  - thinkingStep 由调用方按耗时推进（0 刚开始 → 后续） */
+const THINK_STEPS = ['正在读取你的健康档案…', '正在翻看历史体检报告…', '正在核对指标与趋势…', '正在组织回答…']
+function DocThinkingBubble({ step, seconds, label }: { step: number; seconds: number; label?: string }) {
+  const mm = String(Math.floor(seconds / 60)).padStart(2, '0')
+  const ss = String(seconds % 60).padStart(2, '0')
+  const text = label || THINK_STEPS[Math.min(step, THINK_STEPS.length - 1)]
+  return <div className="doc-thinking-card" aria-live="polite">
+    <div className="doc-thinking-avatar">
+      <svg viewBox="0 0 96 96" width="22" height="22" aria-hidden="true">
+        <rect x="20" y="22" width="56" height="42" rx="15" fill="#f7f4ee" stroke="#d6cfc2" strokeWidth="2" />
+        <rect x="28" y="32" width="40" height="22" rx="10" fill="#2f443f" />
+        <ellipse cx="40" cy="43" rx="4.6" ry="5.6" fill="#fdfbf7" />
+        <ellipse cx="56" cy="43" rx="4.6" ry="5.6" fill="#fdfbf7" />
+        <circle cx="41.2" cy="42" r="1.8" fill="#3f8f78" />
+        <circle cx="57.2" cy="42" r="1.8" fill="#3f8f78" />
+        <path d="M48 14 V22" stroke="#3f5a53" strokeWidth="2.6" strokeLinecap="round" />
+        <circle cx="48" cy="11" r="3.2" fill="#e0707c" />
+      </svg>
+    </div>
+    <div className="doc-thinking-main">
+      <span className="doc-thinking-name">家庭智能医生</span>
+      <div className="doc-thinking-pill">
+        <span className="doc-thinking-spinner" aria-hidden="true" />
+        <span className="doc-thinking-text">{text}</span>
+        <span className="doc-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+        <span className="doc-thinking-timer">{mm}:{ss}</span>
+      </div>
+    </div>
+  </div>
+}
+
 /** 目前的 DocMascot：默认用「拟人小医生」，需要时可切回心形脉搏图标（DocIconPulse） */
 function DocMascot({ thinking }: { thinking?: boolean }) {
   return <DocIconRobot thinking={thinking} />
@@ -921,12 +955,26 @@ export default function App() {
   // v5.9：按会话记录「服务端正在生成回答」（true = 轮到医生回答了还没落库）。
   // 这是轮询/会话列表里得到的客观状态，不是某个挂起的 HTTP 请求——切换会话/新建对话完全不受它影响。
   const [chatPending, setChatPending] = useState<Record<number, boolean>>({})
+  const [thinkSeconds, setThinkSeconds] = useState(0)
+  const [thinkStep, setThinkStep] = useState(0)
   const [chatSessionId, setChatSessionId] = useState<number>(0)
   // 当前会话在等医生回答（禁用输入，避免同会话重复发问）
   const chatBusy = !!chatPending[chatSessionId]   // 当前会话（含 0=新对话）在等医生回答
   // 异步回调里判断「用户当前是否还停在这个会话」——用 ref 避免闭包拿到旧值
   const chatSessionIdRef = useRef(0)
   useEffect(() => { chatSessionIdRef.current = chatSessionId }, [chatSessionId])
+
+  // 思考中计时与阶段文案：chatBusy 期间每秒推进，空闲时归零
+  useEffect(() => {
+    if (!chatBusy) { setThinkSeconds(0); setThinkStep(0); return }
+    const t0 = Date.now()
+    const timer = window.setInterval(() => {
+      const el = Math.floor((Date.now() - t0) / 1000)
+      setThinkSeconds(el)
+      setThinkStep(Math.min(3, Math.floor(el / 4)))
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [chatBusy])
   // v5.8：每次切换/新建会话 +1；迟到的请求（含旧会话的 messages 返回）token 不匹配就不覆盖当前视图
   const chatViewTokenRef = useRef(0)
   const [chatFile, setChatFile] = useState<File | null>(null)
@@ -1467,8 +1515,10 @@ export default function App() {
         const cur = await api<ChatMessage[]>(`/chat/messages?session_id=${sid}`).catch(() => [] as ChatMessage[])
         if (chatSessionIdRef.current === sid && cur.length) setChatMessages(cur)
       }
+      // 关键：先标 pending（新 sid），再清掉「发起时那个会话」的占位标记——
+      // 否则 targetSid=0 时会把刚设的 [sid] 又删掉（当 sid=targetSid 的情况），导致思考中卡片闪一下就不见。
       if (sid) setChatPending((p) => ({ ...p, [sid]: true }))
-      setChatPending((p) => { const q = { ...p }; if (sid) delete q[0]; delete q[targetSid]; return q })
+      setChatPending((p) => { const q = { ...p }; if (sid && targetSid !== sid) { delete q[targetSid] } return q })
       setChatSessions(await api<ChatSession[]>('/chat/sessions').catch(() => [] as ChatSession[]))
 
       // 轮询：直到该会话最后一条是 assistant（回答落库）或确认 job 失败/超时
@@ -2746,7 +2796,7 @@ export default function App() {
                 </div>}
               </div>
             })}
-            {chatBusy && <div className="answer doc-thinking"><span className="dot warn" />正在读取你的历史报告并整理回答…</div>}
+            {chatBusy && <DocThinkingBubble step={thinkStep} seconds={thinkSeconds} />}
           </div>}
           <div className="doc-composer">
             {chatFile && <div className="doc-attach">

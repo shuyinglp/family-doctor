@@ -876,3 +876,25 @@ label.full{flex-basis:100%}
 @keyframes rb-look{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.6px)}}
 @keyframes rb-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2deg)}}
 @media (prefers-reduced-motion: reduce){.rb-body,.rb-eye,.rb-tip,.rb-tip-glow,.rb-pulse,.rb-arms{animation:none!important}}
+
+/* v5.47 智能医生「思考中」气泡：头像 + 动态状态文字 + 计时器（参考 ChatGPT 式） */
+.doc-thinking-card{display:flex;gap:10px;align-items:flex-start;padding:2px 2px 0}
+.doc-thinking-avatar{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  background:var(--card);border:1px solid var(--line);box-shadow:0 1px 2px rgba(31,27,22,.05)}
+.doc-thinking-main{min-width:0;display:flex;flex-direction:column;gap:6px}
+.doc-thinking-name{font-size:12px;color:var(--text-2);font-weight:600;line-height:1.2}
+.doc-thinking-pill{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 12px;
+  font-size:12.5px;color:var(--text-2);box-shadow:0 1px 2px rgba(31,27,22,.04)}
+.doc-thinking-spinner{flex:none;width:12px;height:12px;border-radius:50%;
+  border:1.6px solid rgba(47,107,90,.22);border-top-color:var(--accent);animation:dt-spin .8s linear infinite}
+.doc-thinking-text{white-space:nowrap}
+.doc-thinking-dots{display:inline-flex;gap:2.4px;margin-left:-2px}
+.doc-thinking-dots i{width:3.4px;height:3.4px;border-radius:50%;background:var(--accent);opacity:.35;
+  animation:dt-dot 1.2s ease-in-out infinite}
+.doc-thinking-dots i:nth-child(2){animation-delay:.18s}
+.doc-thinking-dots i:nth-child(3){animation-delay:.36s}
+.doc-thinking-timer{font-family:var(--mono,"IBM Plex Mono",monospace);font-size:11.5px;color:var(--muted);margin-left:2px}
+@keyframes dt-spin{to{transform:rotate(360deg)}}
+@keyframes dt-dot{0%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+@media (prefers-reduced-motion: reduce){.doc-thinking-spinner,.doc-thinking-dots i{animation:none!important}}
