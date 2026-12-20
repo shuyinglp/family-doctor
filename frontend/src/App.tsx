@@ -2528,7 +2528,7 @@ export default function App() {
         <section className="doc-main">
           {chatMessages.length === 0 && <div className="doc-hero">
             <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
-            <div className="doc-hero-sub">我了解全家每个人的健康档案（{members.map((m) => m.name).join('、')}）——可以问我体检报告、指标变化、生活方式或复查安排</div>
+            <div className="doc-hero-sub">我了解全家每个人的健康档案——可以问我体检报告、指标变化、生活方式或复查安排</div>
             <div className="doc-quick">{quickQuestions.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
           </div>}
           {chatMessages.length > 0 && <div className="doc-messages" id="chat-body">
