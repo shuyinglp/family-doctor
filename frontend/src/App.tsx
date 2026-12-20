@@ -73,11 +73,10 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
-/** 家庭智能医生小图标（SVG，44px 大）：一个「会呼吸的听诊器心形」
- *  - 心形 = 关怀，交叉其中的脉搏折线 = 健康监测，线条圆润简洁、不拟人、不抢戏
- *  - 常态：轻轻呼吸浮动 + 心形微微跳动 + 脉搏线流动；思考中：心跳加快 + 外圈光晕闪现 */
-function DocMascot({ thinking }: { thinking?: boolean }) {
-  return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
+/** 家庭智能医生小图标（v10 · 心形脉搏）——已保留的简洁版，不拟人
+ *  心形 = 关怀，交叉的脉搏折线 = 健康监测；常态呼吸/心跳/脉搏流动，思考时心跳加速 */
+function DocIconPulse({ thinking }: { thinking?: boolean }) {
+  return <>
     <span className="doc-mascot-glow" />
     <svg className="doc-mascot-svg" viewBox="0 0 48 48" role="img" aria-label="家庭智能医生">
       <defs>
@@ -91,8 +90,70 @@ function DocMascot({ thinking }: { thinking?: boolean }) {
         <path className="dm-pulse" d="M13 23h5.6l2.2-5 3.2 9.8 2.4-5.6 1.4 2.8h5.4" fill="none" stroke="#fdfbf7" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
       </g>
     </svg>
+  </>
+}
+
+/** 家庭智能医生拟人小形象（v11 · 「小医生」）——用极简圆角图形拼出一个医生：
+ *  圆脑袋 + 头发 + 白大褂（领口 V 形）+ 听诊器 + 胸前红十字 + 笑眼 + 腮红。
+ *  不做写实五官（避免走形）：眼睛用「弧线」、嘴用「弧线」，全部圆头粗线条，整体 88px。 */
+function DocIconDoctor({ thinking }: { thinking?: boolean }) {
+  return <div className={`doc-mascot doc-doctor ${thinking ? 'thinking' : ''}`} aria-hidden="true">
+    <span className="doc-mascot-glow" />
+    <svg className="doc-mascot-svg" viewBox="0 0 96 96" role="img" aria-label="家庭智能医生">
+      <defs>
+        <radialGradient id="ddSkin" cx="42%" cy="32%" r="75%">
+          <stop offset="0%" stopColor="#fdeee2" />
+          <stop offset="100%" stopColor="#f0cdb4" />
+        </radialGradient>
+        <linearGradient id="ddCoat" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#efeae1" />
+        </linearGradient>
+        <linearGradient id="ddHair" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#4a3a32" />
+          <stop offset="100%" stopColor="#2e211b" />
+        </linearGradient>
+      </defs>
+      <g className="dd-body">
+        {/* 白大褂：圆润肩膀 */}
+        <path d="M20 92 C20 71, 32 61, 48 59 C64 61, 76 71, 76 92 C76 93.2, 74.6 94, 66 94 L30 94 C21.4 94, 20 93.2, 20 92 Z" fill="url(#ddCoat)" stroke="#ded7ca" strokeWidth="1.4" />
+        {/* 领口 V 形翻领 + 红领带 */}
+        <path d="M38 60 L48 74 L58 60 L53 56 L48 64 L43 56 Z" fill="#fff" stroke="#ddd6c9" strokeWidth="1.2" />
+        <path d="M48 72 l-2.4 5 l2.4 3.4 l2.4 -3.4 z" fill="#e0707c" />
+        {/* 听诊器：两根管 + 圆头 */}
+        <path className="dd-steth" d="M40 62 C38 72, 41 78, 46 82" fill="none" stroke="#3f5a53" strokeWidth="2.2" strokeLinecap="round" />
+        <path className="dd-steth" d="M56 62 C58 72, 55 78, 50 82" fill="none" stroke="#3f5a53" strokeWidth="2.2" strokeLinecap="round" />
+        <circle className="dd-steth" cx="48" cy="84" r="4.2" fill="#2f443f" />
+        <circle cx="48" cy="84" r="1.6" fill="#b7c8c2" />
+        {/* 颈 */}
+        <path d="M45 52 L45 62 C46 64, 50 64, 51 62 L51 52 Z" fill="#f1cfb6" />
+        {/* 脑袋：圆润 */}
+        <circle cx="48" cy="36" r="21" fill="url(#ddSkin)" />
+        {/* 头发：圆弧发盖 + 两侧鬓发 */}
+        <path d="M26 40 C24 20, 35 10, 48 10 C61 10, 72 20, 70 40 C70 50, 66 56, 61 58 C64 48, 64 32, 48 24 C32 32, 32 48, 35 58 C30 56, 26 50, 26 40 Z" fill="url(#ddHair)" />
+        {/* 护士帽 / 医生帽：小小白帽 + 红十字 */}
+        <path d="M36 22 C40 15, 56 15, 60 22 L58 26 C54 22, 42 22, 38 26 Z" fill="#fff" stroke="#e6ded1" strokeWidth="1.1" />
+        <path d="M48 17v5M45.6 19.5h4.8" stroke="#e0707c" strokeWidth="1.9" strokeLinecap="round" />
+        {/* 笑眼（弯弯的两条弧） */}
+        <g className="dd-eyes">
+          <path className="dd-eye" d="M39 34 C41 31.6, 44.4 31.6, 46.4 34" fill="none" stroke="#3a2b24" strokeWidth="2" strokeLinecap="round" />
+          <path className="dd-eye" d="M49.6 34 C51.6 31.6, 55 31.6, 57 34" fill="none" stroke="#3a2b24" strokeWidth="2" strokeLinecap="round" />
+        </g>
+        {/* 腮红 */}
+        <ellipse cx="36" cy="41" rx="3.6" ry="2.2" fill="#f0a892" opacity=".42" />
+        <ellipse cx="60" cy="41" rx="3.6" ry="2.2" fill="#f0a892" opacity=".42" />
+        {/* 笑嘴 */}
+        <path className="dd-mouth" d="M43 43 C45 45.6, 51 45.6, 53 43" fill="none" stroke="#c9787a" strokeWidth="1.8" strokeLinecap="round" />
+      </g>
+    </svg>
   </div>
 }
+
+/** 目前的 DocMascot：默认用「拟人小医生」，需要时可切回心形脉搏图标（DocIconPulse） */
+function DocMascot({ thinking }: { thinking?: boolean }) {
+  return <DocIconDoctor thinking={thinking} />
+}
+
 
 const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: string }[] }[] = [
   { label: '智能医生', items: [

@@ -834,3 +834,21 @@ label.full{flex-basis:100%}
 @keyframes dm-pulse{0%{stroke-dashoffset:34;opacity:.35}12%{opacity:1}55%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-34;opacity:.35}}
 @keyframes dm-glow{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.9;transform:scale(1.12)}}
 @media (prefers-reduced-motion: reduce){.dm-body,.dm-heart,.dm-pulse,.doc-mascot-glow{animation:none!important}}
+
+/* v5.45 拟人小医生（DocIconDoctor，96 单位画布，实际显示 84px） */
+.doc-doctor{width:84px;height:84px}
+.doc-doctor .doc-mascot-svg{width:84px;height:84px}
+.dd-body{transform-origin:48px 92px;animation:dd-breathe 4.2s ease-in-out infinite}
+.dd-eye{transform-box:fill-box;transform-origin:center;animation:dd-blink 5.6s ease-in-out infinite}
+.dd-mouth{transform-origin:48px 44px;animation:dd-smile 4.2s ease-in-out infinite}
+.dd-steth{transform-origin:48px 62px;animation:dd-steth 4.2s ease-in-out infinite}
+.doc-doctor.thinking .dd-eye{animation:dd-lookup 1.7s ease-in-out infinite}
+.doc-doctor.thinking .dd-body{animation:dd-sway 2.4s ease-in-out infinite}
+.doc-doctor.thinking .doc-mascot-glow{animation-duration:1.6s}
+@keyframes dd-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.6px)}}
+@keyframes dd-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.12)}}
+@keyframes dd-smile{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.06)}}
+@keyframes dd-steth{0%,100%{transform:rotate(0deg)}50%{transform:rotate(1.5deg)}}
+@keyframes dd-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.6px)}}
+@keyframes dd-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.6deg)}}
+@media (prefers-reduced-motion: reduce){.dd-body,.dd-eye,.dd-mouth,.dd-steth{animation:none!important}}
