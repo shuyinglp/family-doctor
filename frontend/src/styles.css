@@ -898,3 +898,25 @@ label.full{flex-basis:100%}
 @keyframes st-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-3deg) translateY(-2px)}}
 @keyframes st-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.9}100%{transform:translate(5px,-14px) scale(1.05);opacity:0}}
 @media (prefers-reduced-motion: reduce){.st-body,.st-shadow,.st-eye,.st-pupil,.st-heart,.st-halo,.st-smile,.st-pipe,.st-bub{animation:none!important}}
+
+/* v5.38 家庭智能医生动态形象 v4：「小护士」人物形象 */
+.ns-body{transform-origin:70px 138px;animation:ns-float 3.8s ease-in-out infinite}
+.ns-shadow{transform-origin:70px 142px;animation:ns-shadow 3.8s ease-in-out infinite}
+.ns-eye{transform-box:fill-box;transform-origin:center;animation:ns-blink 5.4s ease-in-out infinite}
+.ns-halo{transform-origin:70px 78px;animation:ns-halo 6s ease-in-out infinite}
+.ns-smile{transform-origin:70px 68px;animation:ns-smile 3.8s ease-in-out infinite}
+.ns-thermo{transform-origin:105.5px 96px;animation:ns-thermo 3.8s ease-in-out infinite}
+.doc-mascot.thinking .ns-eye{animation:ns-lookup 1.6s ease-in-out infinite}
+.doc-mascot.thinking .ns-body{animation:ns-sway 2s ease-in-out infinite}
+.doc-mascot.thinking .ns-bub.b1{animation:ns-bub 1.8s ease-in-out infinite .0s}
+.doc-mascot.thinking .ns-bub.b2{animation:ns-bub 1.8s ease-in-out infinite .45s}
+.doc-mascot.thinking .ns-bub.b3{animation:ns-bub 1.8s ease-in-out infinite .9s}
+@keyframes ns-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes ns-shadow{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(.82);opacity:.55}}
+@keyframes ns-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.12)}}
+@keyframes ns-halo{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.95;transform:scale(1.08)}}
+@keyframes ns-smile{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.08)}}
+@keyframes ns-thermo{0%,100%{transform:rotate(0deg)}50%{transform:rotate(8deg)}}
+@keyframes ns-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2.5deg)}}
+@keyframes ns-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.9}100%{transform:translate(5px,-14px) scale(1.05);opacity:0}}
+@media (prefers-reduced-motion: reduce){.ns-body,.ns-shadow,.ns-eye,.ns-halo,.ns-smile,.ns-thermo,.ns-bub{animation:none!important}}
