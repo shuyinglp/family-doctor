@@ -840,3 +840,33 @@ label.full{flex-basis:100%}
 @media (prefers-reduced-motion: reduce){
   .doc-mascot-svg *{animation:none!important}
 }
+
+/* v5.36 家庭智能医生动态形象 v2：会心跳的小医生 */
+.doc-mascot{width:132px;height:132px;margin-bottom:2px}
+.doc-mascot-svg{width:100%;height:100%;overflow:visible;display:block}
+.med-body{transform-origin:70px 96px;animation:med-float 3.8s ease-in-out infinite}
+.med-shadow{transform-origin:70px 118px;animation:med-shadow 3.8s ease-in-out infinite}
+.med-eye{transform-box:fill-box;transform-origin:center;animation:med-blink 5.4s ease-in-out infinite}
+.med-pupil{animation:med-blink 5.4s ease-in-out infinite}
+.med-heart{transform-origin:70px 100px;animation:med-beat 1.5s ease-in-out infinite}
+.med-halo{animation:med-halo 6s ease-in-out infinite}
+.med-smile{transform-origin:70px 72px;animation:med-smile 3.8s ease-in-out infinite}
+/* 思考中：气泡冒出、眼睛上瞟、心跳加速、身体微摆 */
+.doc-mascot.thinking .med-heart{animation:med-beat-fast .7s ease-in-out infinite}
+.doc-mascot.thinking .med-pupil{animation:med-lookup 1.6s ease-in-out infinite}
+.doc-mascot.thinking .med-body{animation:med-sway 2s ease-in-out infinite}
+.doc-mascot.thinking .med-bub.b1{animation:med-bub 1.8s ease-in-out infinite .0s}
+.doc-mascot.thinking .med-bub.b2{animation:med-bub 1.8s ease-in-out infinite .45s}
+.doc-mascot.thinking .med-bub.b3{animation:med-bub 1.8s ease-in-out infinite .9s}
+@keyframes med-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes med-shadow{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(.8);opacity:.55}}
+@keyframes med-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.12)}}
+@keyframes med-beat{0%,100%{transform:scale(1)}12%{transform:scale(1.32)}24%{transform:scale(1)}36%{transform:scale(1.22)}48%{transform:scale(1)}}
+@keyframes med-beat-fast{0%,100%{transform:scale(1)}16%{transform:scale(1.38)}32%{transform:scale(1)}48%{transform:scale(1.26)}64%{transform:scale(1)}}
+.med-halo{transform-origin:70px 64px}
+@keyframes med-halo{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.95;transform:scale(1.08)}}
+@keyframes med-smile{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.06)}}
+@keyframes med-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-2.2px)}}
+@keyframes med-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-3deg) translateY(-2px)}}
+@keyframes med-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.9}100%{transform:translate(5px,-14px) scale(1.05);opacity:0}}
+@media (prefers-reduced-motion: reduce){.doc-mascot-svg *{animation:none!important}}

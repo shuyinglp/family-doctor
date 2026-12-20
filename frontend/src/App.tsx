@@ -73,51 +73,51 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
-/** 家庭智能医生动态形象：一颗会「呼吸」的小药丸医生。
- *  - 常态：眨眼 + 环上小圆点缓慢公转 + 轻轻上下浮动
- *  - 思考中（chatBusy）：眼睛眯成一条线，外圈加速旋转、环流更亮
- *  - 全 SVG，无图片依赖；prefers-reduced-motion 时停用动效 */
+/** 家庭智能医生动态形象（v2 · 「会心跳的小医生」）
+ *  - 常态：圆润医生小人轻轻漂浮 + 胸前心形「咚、咚」双跳；每 5s 眨眼
+ *  - 思考中（chatBusy）：头顶冒出热气泡、眼睛向上瞟（像在想问题）、心形跳得更急
+ *  - 全 SVG + CSS 动画，无图片依赖；prefers-reduced-motion 时停用动效 */
 function DocMascot({ thinking }: { thinking?: boolean }) {
   return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
-    <svg viewBox="0 0 120 120" className="doc-mascot-svg">
+    <svg viewBox="0 0 140 140" className="doc-mascot-svg">
       <defs>
-        <radialGradient id="mascotBody" cx="35%" cy="28%" r="78%">
-          <stop offset="0%" stopColor="#4fa58a" />
-          <stop offset="60%" stopColor="#2f6b5a" />
-          <stop offset="100%" stopColor="#1d4d3f" />
+        <radialGradient id="medBody" cx="36%" cy="26%" r="80%">
+          <stop offset="0%" stopColor="#57ad92" />
+          <stop offset="58%" stopColor="#2f6b5a" />
+          <stop offset="100%" stopColor="#1b4a3c" />
         </radialGradient>
-        <linearGradient id="mascotRing" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#2f6b5a" stopOpacity="0" />
-          <stop offset="55%" stopColor="#2f6b5a" stopOpacity=".55" />
-          <stop offset="100%" stopColor="#2f6b5a" stopOpacity=".95" />
-        </linearGradient>
-        <filter id="mascotSoft" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="3.2" />
+        <filter id="medGlow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="2.6" />
         </filter>
       </defs>
-      {/* 地面柔影：随浮动一起缩放 */}
-      <ellipse className="mascot-shadow" cx="60" cy="102" rx="26" ry="5" fill="rgba(31,27,22,.16)" />
-      {/* 外环：一段渐隐的弧 + 上方公转的小圆点 */}
-      <g className="mascot-ring">
-        <circle cx="60" cy="56" r="46" fill="none" stroke="url(#mascotRing)" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="196 96" />
+      {/* 地面柔影 */}
+      <ellipse className="med-shadow" cx="70" cy="118" rx="30" ry="5.5" fill="rgba(31,27,22,.15)" />
+      {/* 背后的柔光：一圈会呼吸的光晕（椭圆柔光，不画线） */}
+      <ellipse className="med-halo" cx="70" cy="64" rx="52" ry="40" fill="rgba(47,107,90,.08)" filter="url(#medGlow)" />
+      {/* 思考气泡：思考中才出现 */}
+      <g className="med-bubbles">
+        <circle className="med-bub b1" cx="98" cy="20" r="4" fill="#3d8c76" opacity="0" />
+        <circle className="med-bub b2" cx="110" cy="12" r="6.5" fill="#3d8c76" opacity="0" />
+        <circle className="med-bub b3" cx="118" cy="30" r="3.2" fill="#3d8c76" opacity="0" />
       </g>
-      <g className="mascot-orbit">
-        <circle cx="60" cy="10" r="4.2" fill="#3d8c76" />
-        <circle cx="60" cy="10" r="7.5" fill="#3d8c76" opacity=".22" filter="url(#mascotSoft)" />
-      </g>
-      {/* 身体 */}
-      <g className="mascot-body">
-        <rect x="30" y="28" width="60" height="60" rx="22" fill="url(#mascotBody)" />
-        <ellipse cx="46" cy="42" rx="14" ry="8" fill="#ffffff" opacity=".14" transform="rotate(-24 46 42)" />
+      {/* 身体：一颗圆润的医生豆 */}
+      <g className="med-body">
+        <rect x="34" y="28" width="72" height="76" rx="28" fill="url(#medBody)" />
+        <ellipse cx="52" cy="44" rx="15" ry="8.5" fill="#fff" opacity=".16" transform="rotate(-26 52 44)" />
         {/* 眼睛 */}
-        <g className="mascot-eyes">
-          <ellipse className="mascot-eye" cx="49" cy="56" rx="4.4" ry="6" fill="#fdfbf7" />
-          <ellipse className="mascot-eye" cx="71" cy="56" rx="4.4" ry="6" fill="#fdfbf7" />
+        <g className="med-eyes">
+          <ellipse className="med-eye" cx="57" cy="56" rx="5.2" ry="6.8" fill="#fdfbf7" />
+          <ellipse className="med-eye" cx="83" cy="56" rx="5.2" ry="6.8" fill="#fdfbf7" />
+          <circle className="med-pupil" cx="58.6" cy="58" r="2.3" fill="#1b4a3c" />
+          <circle className="med-pupil" cx="84.6" cy="58" r="2.3" fill="#1b4a3c" />
         </g>
         {/* 微笑 */}
-        <path className="mascot-smile" d="M53 68c2.5 3 11.5 3 14 0" fill="none" stroke="#fdfbf7" strokeWidth="2" strokeLinecap="round" opacity=".9" />
-        {/* 胸前小十字：医疗符号 */}
-        <path d="M60 71v4M58 73h4" stroke="#fdfbf7" strokeWidth="1.6" strokeLinecap="round" opacity=".55" />
+        <path className="med-smile" d="M62 70c3 3.4 13 3.4 16 0" fill="none" stroke="#fdfbf7" strokeWidth="2.2" strokeLinecap="round" opacity=".92" />
+        {/* 胸前心形徽章：咚、咚 双跳（微微发光） */}
+        <g className="med-heart">
+          <circle cx="70" cy="84" r="11" fill="#f3c26b" opacity=".30" filter="url(#medGlow)" />
+          <path d="M70 92c-4.4-3.1-8.6-1.1-8.6 2.7 0 2.7 2.1 4.8 4.8 7.2l3.8 3.3 3.8-3.3c2.7-2.4 4.8-4.5 4.8-7.2 0-3.8-4.2-5.8-8.6-2.7Z" fill="#f3c26b" />
+        </g>
       </g>
     </svg>
   </div>
