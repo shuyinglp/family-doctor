@@ -815,3 +815,28 @@ label.full{flex-basis:100%}
 .chat-box-send:disabled{opacity:.38;cursor:not-allowed}
 .chat-box-send .icon{width:18px;height:18px}
 .chat-box-sending{font-size:11px;line-height:1.1;text-align:center;padding:0 2px}
+
+/* v5.35 家庭智能医生动态形象（问医生空态） */
+.doc-mascot{width:118px;height:118px;margin-bottom:4px}
+.doc-mascot-svg{width:100%;height:100%;overflow:visible;display:block}
+.doc-hero{position:relative}
+.doc-mascot-svg .mascot-body{transform-origin:60px 70px;animation:mc-float 3.6s ease-in-out infinite}
+.doc-mascot-svg .mascot-shadow{transform-origin:60px 102px;animation:mc-shadow 3.6s ease-in-out infinite}
+.doc-mascot-svg .mascot-eye{transform-box:fill-box;transform-origin:center;animation:mc-blink 5.2s ease-in-out infinite}
+.doc-mascot-svg .mascot-orbit{transform-origin:60px 56px;animation:mc-orbit 9s linear infinite}
+.doc-mascot-svg .mascot-ring{transform-origin:60px 56px;animation:mc-orbit 16s linear infinite reverse}
+/* 思考中：眼睛眯起、公转/环流加快、身体轻微摆动 */
+.doc-mascot.thinking .mascot-eye{animation:mc-thinking 1.1s ease-in-out infinite}
+.doc-mascot.thinking .mascot-orbit{animation-duration:2.4s}
+.doc-mascot.thinking .mascot-ring{animation-duration:5s}
+.doc-mascot.thinking .mascot-body{animation:mc-sway 1.8s ease-in-out infinite}
+.doc-mascot.thinking .mascot-smile{opacity:.45}
+@keyframes mc-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes mc-shadow{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(.82);opacity:.6}}
+@keyframes mc-blink{0%,44%,50%,100%{transform:scaleY(1)}47%,49%{transform:scaleY(.12)}}
+@keyframes mc-orbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes mc-thinking{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.28)}}
+@keyframes mc-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-3deg) translateY(-2px)}}
+@media (prefers-reduced-motion: reduce){
+  .doc-mascot-svg *{animation:none!important}
+}

@@ -73,6 +73,56 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
+/** 家庭智能医生动态形象：一颗会「呼吸」的小药丸医生。
+ *  - 常态：眨眼 + 环上小圆点缓慢公转 + 轻轻上下浮动
+ *  - 思考中（chatBusy）：眼睛眯成一条线，外圈加速旋转、环流更亮
+ *  - 全 SVG，无图片依赖；prefers-reduced-motion 时停用动效 */
+function DocMascot({ thinking }: { thinking?: boolean }) {
+  return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
+    <svg viewBox="0 0 120 120" className="doc-mascot-svg">
+      <defs>
+        <radialGradient id="mascotBody" cx="35%" cy="28%" r="78%">
+          <stop offset="0%" stopColor="#4fa58a" />
+          <stop offset="60%" stopColor="#2f6b5a" />
+          <stop offset="100%" stopColor="#1d4d3f" />
+        </radialGradient>
+        <linearGradient id="mascotRing" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#2f6b5a" stopOpacity="0" />
+          <stop offset="55%" stopColor="#2f6b5a" stopOpacity=".55" />
+          <stop offset="100%" stopColor="#2f6b5a" stopOpacity=".95" />
+        </linearGradient>
+        <filter id="mascotSoft" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="3.2" />
+        </filter>
+      </defs>
+      {/* 地面柔影：随浮动一起缩放 */}
+      <ellipse className="mascot-shadow" cx="60" cy="102" rx="26" ry="5" fill="rgba(31,27,22,.16)" />
+      {/* 外环：一段渐隐的弧 + 上方公转的小圆点 */}
+      <g className="mascot-ring">
+        <circle cx="60" cy="56" r="46" fill="none" stroke="url(#mascotRing)" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="196 96" />
+      </g>
+      <g className="mascot-orbit">
+        <circle cx="60" cy="10" r="4.2" fill="#3d8c76" />
+        <circle cx="60" cy="10" r="7.5" fill="#3d8c76" opacity=".22" filter="url(#mascotSoft)" />
+      </g>
+      {/* 身体 */}
+      <g className="mascot-body">
+        <rect x="30" y="28" width="60" height="60" rx="22" fill="url(#mascotBody)" />
+        <ellipse cx="46" cy="42" rx="14" ry="8" fill="#ffffff" opacity=".14" transform="rotate(-24 46 42)" />
+        {/* 眼睛 */}
+        <g className="mascot-eyes">
+          <ellipse className="mascot-eye" cx="49" cy="56" rx="4.4" ry="6" fill="#fdfbf7" />
+          <ellipse className="mascot-eye" cx="71" cy="56" rx="4.4" ry="6" fill="#fdfbf7" />
+        </g>
+        {/* 微笑 */}
+        <path className="mascot-smile" d="M53 68c2.5 3 11.5 3 14 0" fill="none" stroke="#fdfbf7" strokeWidth="2" strokeLinecap="round" opacity=".9" />
+        {/* 胸前小十字：医疗符号 */}
+        <path d="M60 71v4M58 73h4" stroke="#fdfbf7" strokeWidth="1.6" strokeLinecap="round" opacity=".55" />
+      </g>
+    </svg>
+  </div>
+}
+
 const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: string }[] }[] = [
   { label: '智能医生', items: [
     { id: 'ai', label: '问医生', icon: 'message' },
@@ -2528,6 +2578,7 @@ export default function App() {
         {/* 右侧：对话 */}
         <section className="doc-main">
           {chatMessages.length === 0 && <div className="doc-hero">
+            <DocMascot thinking={chatBusy} />
             <div className="doc-hero-title">你好，我是你的家庭智能医生</div>
             <div className="doc-hero-sub">我了解全家每个人的健康档案——可以问我体检报告、指标变化、生活方式或复查安排</div>
             <div className="doc-quick">{quickQuestions.map((q) => <button key={q} className="doc-quick-item" onClick={() => fillQuestion(q)}>{q}</button>)}</div>
