@@ -943,3 +943,26 @@ label.full{flex-basis:100%}
 @keyframes dr-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.6deg)}}
 @keyframes dr-bub{0%{transform:translate(0,4px) scale(.4);opacity:0}25%{opacity:.85}55%{opacity:.75}100%{transform:translate(4px,-12px) scale(1);opacity:0}}
 @media (prefers-reduced-motion: reduce){.dr-body,.dr-shadow,.dr-halo,.dr-eye,.dr-mouth,.dr-steth,.dr-bub{animation:none!important}}
+
+/* v5.40 家庭智能医生动态形象 v6：邻家妹妹风格甜美小护士 */
+.nr-body{transform-origin:70px 140px;animation:nr-float 4s ease-in-out infinite}
+.nr-shadow{transform-origin:70px 144px;animation:nr-shadow 4s ease-in-out infinite}
+.nr-halo{transform-origin:70px 80px;animation:nr-halo 6.5s ease-in-out infinite}
+.nr-eye{transform-box:fill-box;transform-origin:center;animation:nr-blink 5.6s ease-in-out infinite}
+.nr-smile{transform-origin:70px 70px;animation:nr-smile 4s ease-in-out infinite}
+.nr-thermo{transform-origin:104.5px 97px;animation:nr-thermo 4s ease-in-out infinite}
+.doc-mascot.thinking .nr-eye{animation:nr-lookup 1.7s ease-in-out infinite}
+.doc-mascot.thinking .nr-body{animation:nr-sway 2.2s ease-in-out infinite}
+.doc-mascot.thinking .nr-bub.b1{animation:nr-bub 1.8s ease-in-out infinite .0s}
+.doc-mascot.thinking .nr-bub.b2{animation:nr-bub 1.8s ease-in-out infinite .45s}
+.doc-mascot.thinking .nr-bub.b3{animation:nr-bub 1.8s ease-in-out infinite .9s}
+@keyframes nr-float{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-5px) rotate(1.2deg)}}
+@keyframes nr-shadow{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(.84);opacity:.58}}
+@keyframes nr-halo{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.95;transform:scale(1.07)}}
+@keyframes nr-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.1)}}
+@keyframes nr-smile{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.1)}}
+@keyframes nr-thermo{0%,100%{transform:rotate(0deg)}50%{transform:rotate(9deg)}}
+@keyframes nr-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-2px)}}
+@keyframes nr-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2.2deg)}}
+@keyframes nr-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.85}100%{transform:translate(4px,-14px) scale(1.05);opacity:0}}
+@media (prefers-reduced-motion: reduce){.nr-body,.nr-shadow,.nr-halo,.nr-eye,.nr-smile,.nr-thermo,.nr-bub{animation:none!important}}
