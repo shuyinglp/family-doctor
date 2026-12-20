@@ -73,90 +73,89 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
-/** 家庭智能医生动态形象（v4 · 「小护士」人物形象）
- *  - 一个真正的「人」：圆脸 + 白色护士帽（红十字）+ 双马尾 + 护士裙 + 胸前小十字 + 手里一支小听诊器/体温计
- *  - 常态：轻轻漂浮 + 眨眼 + 微笑；思考中：头顶气泡 + 眼睛上瞟 + 脑袋轻点
+/** 家庭智能医生动态形象（v5 · 正式风格的女性医生）
+ *  - 半身职业照式的极简插画：白大褂 + 听诊器 + 发髻，线条克制、配色低饱和，不卡通。
+ *  - 常态：轻微呼吸（肩线微动）+ 听诊器轻摆 + 眨眼；思考中：头顶冒气泡 + 视线微抬。
  *  - 全 SVG + CSS 动画，无图片依赖；prefers-reduced-motion 时停用动效 */
 function DocMascot({ thinking }: { thinking?: boolean }) {
   return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
     <svg viewBox="0 0 140 150" className="doc-mascot-svg">
       <defs>
-        <radialGradient id="nsSkin" cx="38%" cy="26%" r="80%">
-          <stop offset="0%" stopColor="#ffe6d6" />
-          <stop offset="100%" stopColor="#f7cdb8" />
-        </radialGradient>
-        <linearGradient id="nsHair" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#4a372e" />
-          <stop offset="100%" stopColor="#2e211c" />
+        <linearGradient id="drCoat" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#ece7de" />
         </linearGradient>
-        <linearGradient id="nsDress" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3f8c77" />
-          <stop offset="100%" stopColor="#2f6b5a" />
+        <linearGradient id="drSkin" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f7dcc9" />
+          <stop offset="100%" stopColor="#ecc9b1" />
         </linearGradient>
-        <filter id="nsGlow" x="-40%" y="-40%" width="180%" height="180%">
-          <feGaussianBlur stdDeviation="2.6" />
+        <linearGradient id="drHair" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3a2e28" />
+          <stop offset="100%" stopColor="#2a211d" />
+        </linearGradient>
+        <linearGradient id="drSteth" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#4f6b64" />
+          <stop offset="100%" stopColor="#2f443f" />
+        </linearGradient>
+        <filter id="drGlow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="2.4" />
         </filter>
       </defs>
-      {/* 地面柔影 */}
-      <ellipse className="ns-shadow" cx="70" cy="142" rx="26" ry="4.6" fill="rgba(31,27,22,.15)" />
-      {/* 柔光 */}
-      <ellipse className="ns-halo" cx="70" cy="78" rx="50" ry="46" fill="rgba(47,107,90,.07)" filter="url(#nsGlow)" />
+      {/* 地面柔影 + 背后淡光 */}
+      <ellipse className="dr-shadow" cx="70" cy="144" rx="34" ry="4.6" fill="rgba(31,27,22,.12)" />
+      <ellipse className="dr-halo" cx="70" cy="82" rx="52" ry="46" fill="rgba(47,107,90,.06)" filter="url(#drGlow)" />
       {/* 思考气泡 */}
-      <g className="ns-bubbles">
-        <circle className="ns-bub b1" cx="108" cy="22" r="4" fill="#3d8c76" opacity="0" />
-        <circle className="ns-bub b2" cx="120" cy="13" r="6.5" fill="#3d8c76" opacity="0" />
-        <circle className="ns-bub b3" cx="124" cy="32" r="3.2" fill="#3d8c76" opacity="0" />
+      <g className="dr-bubbles">
+        <circle className="dr-bub b1" cx="112" cy="26" r="3.6" fill="#5d7a72" opacity="0" />
+        <circle className="dr-bub b2" cx="123" cy="17" r="5.8" fill="#5d7a72" opacity="0" />
+        <circle className="dr-bub b3" cx="127" cy="36" r="2.8" fill="#5d7a72" opacity="0" />
       </g>
-      {/* 人物主体 */}
-      <g className="ns-body">
-        {/* 双马尾 */}
-        <path d="M42 54 C26 62, 22 82, 30 96 C35 104, 46 101, 46 90 C46 78, 46 66, 50 58 Z" fill="url(#nsHair)" />
-        <path d="M98 54 C114 62, 118 82, 110 96 C105 104, 94 101, 94 90 C94 78, 94 66, 90 58 Z" fill="url(#nsHair)" />
-        {/* 护士裙（身体） */}
-        <path d="M50 88 C44 92, 40 108, 38 124 L102 124 C100 108, 96 92, 90 88 Z" fill="url(#nsDress)" />
-        {/* 白领口 + 胸前小十字 */}
-        <path d="M56 90 L70 100 L84 90 L80 86 L70 93 L60 86 Z" fill="#fdfbf7" opacity=".92" />
-        <path d="M70 104v7M66.5 107.5h7" stroke="#fdfbf7" strokeWidth="2" strokeLinecap="round" opacity=".9" />
-        {/* 腿（小短腿） */}
-        <rect x="57" y="124" width="9" height="12" rx="4.5" fill="#f7cdb8" />
-        <rect x="74" y="124" width="9" height="12" rx="4.5" fill="#f7cdb8" />
-        {/* 鞋 */}
-        <ellipse cx="61" cy="137" rx="8" ry="4" fill="#2e211c" />
-        <ellipse cx="79" cy="137" rx="8" ry="4" fill="#2e211c" />
-        {/* 手臂：左手抬手打招呼（带小袖口），右手拿着体温计 */}
-        <path d="M50 90 C42 88, 36 78, 36 66" fill="none" stroke="#f7cdb8" strokeWidth="7.5" strokeLinecap="round" />
-        <circle cx="36" cy="62" r="5.5" fill="#f7cdb8" />
-        <path d="M52 97 C45 98, 39 93, 36 84" fill="none" stroke="url(#nsDress)" strokeWidth="4" strokeLinecap="round" opacity=".0" />
-        <path d="M90 94 C98 100, 104 104, 106 98" fill="none" stroke="#f7cdb8" strokeWidth="7.5" strokeLinecap="round" />
-        {/* 小体温计（右手） */}
-        <g className="ns-thermo">
-          <rect x="103" y="90" width="5" height="19" rx="2.5" fill="#fdfbf7" stroke="#c9c2b6" strokeWidth="1.2" />
-          <circle cx="105.5" cy="90" r="4" fill="#fdfbf7" stroke="#c9c2b6" strokeWidth="1.2" />
-          <circle cx="105.5" cy="90" r="1.8" fill="#e05a4b" />
+      <g className="dr-body">
+        {/* 发髻（后） */}
+        <circle cx="70" cy="26" r="9" fill="url(#drHair)" />
+        <path d="M60 30 C64 24, 76 24, 80 30" fill="none" stroke="#4a3b34" strokeWidth="1.4" opacity=".7" />
+        {/* 肩与白大褂（半身） */}
+        <path d="M30 132 C30 104, 42 92, 56 88 L84 88 C98 92, 110 104, 110 132 Z" fill="url(#drCoat)" stroke="#d9d2c6" strokeWidth="1.2" />
+        {/* 西装领 + 翻领 */}
+        <path d="M56 88 L70 104 L84 88 L79 84 L70 96 L61 84 Z" fill="#f6f2ea" stroke="#d9d2c6" strokeWidth="1" />
+        <path d="M64 90 L70 100" fill="none" stroke="#cfc7b8" strokeWidth="1" />
+        <path d="M76 90 L70 100" fill="none" stroke="#cfc7b8" strokeWidth="1" />
+        {/* 内搭深色高领 */}
+        <path d="M60 84 L70 97 L80 84 L78 80 L70 88 L62 80 Z" fill="#4f6b64" opacity=".85" />
+        {/* 白大褂肩线 + 口袋（专业感细节） */}
+        <path d="M32 118 C36 104, 44 96, 54 92" fill="none" stroke="#d9d2c6" strokeWidth="1" opacity=".8" />
+        <path d="M108 118 C104 104, 96 96, 86 92" fill="none" stroke="#d9d2c6" strokeWidth="1" opacity=".8" />
+        <rect x="80" y="116" width="16" height="9" rx="2" fill="none" stroke="#d9d2c6" strokeWidth="1" opacity=".8" />
+        {/* 听诊器：两耳管垂在胸前 + 圆头 */}
+        <g className="dr-steth">
+          <path d="M58 86 C54 100, 56 112, 64 118" fill="none" stroke="url(#drSteth)" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M82 86 C86 100, 84 112, 76 118" fill="none" stroke="url(#drSteth)" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="70" cy="121" r="5.2" fill="#2f443f" />
+          <circle cx="70" cy="121" r="2.2" fill="#b7c8c2" />
         </g>
-        {/* 头发（后层） */}
-        <circle cx="70" cy="54" r="30" fill="url(#nsHair)" />
-        {/* 脸 */}
-        <circle cx="70" cy="58" r="24" fill="url(#nsSkin)" />
-        {/* 刘海：中分 + 两侧贴脸的发丝 */}
-        <path d="M46 56 C46 34, 62 27, 70 27 C78 27, 94 34, 94 56 C90 44, 82 36, 70 36 C58 36, 50 44, 46 56 Z" fill="url(#nsHair)" />
-        <path d="M46 56 C44 66, 46 74, 52 78 C48 70, 48 62, 50 56 Z" fill="url(#nsHair)" />
-        <path d="M94 56 C96 66, 94 74, 88 78 C92 70, 92 62, 90 56 Z" fill="url(#nsHair)" />
-        {/* 护士帽：白色 + 红十字 */}
-        <path d="M50 32 C56 22, 84 22, 90 32 L86 38 C80 33, 60 33, 54 38 Z" fill="#fdfbf7" stroke="#e5ded2" strokeWidth="1.2" />
-        <path d="M70 26v7M66.5 29.5h7" stroke="#e05a4b" strokeWidth="2.2" strokeLinecap="round" />
-        {/* 眼睛 */}
-        <g className="ns-eyes">
-          <ellipse className="ns-eye" cx="61" cy="58" rx="3.4" ry="4.6" fill="#2e211c" />
-          <ellipse className="ns-eye" cx="79" cy="58" rx="3.4" ry="4.6" fill="#2e211c" />
-          <circle cx="62.2" cy="56.6" r="1.2" fill="#fff" />
-          <circle cx="80.2" cy="56.6" r="1.2" fill="#fff" />
+        {/* 脖子 */}
+        <rect x="64" y="74" width="12" height="14" rx="6" fill="url(#drSkin)" />
+        {/* 头（脸） */}
+        <ellipse cx="70" cy="56" rx="21" ry="24" fill="url(#drSkin)" />
+        {/* 头发：中分刘海 + 两侧垂发（利落、露额头） */}
+        <path d="M49 58 C49 30, 60 24, 70 24 C80 24, 91 30, 91 58 C90 44, 86 36, 70 36 C54 36, 50 44, 49 58 Z" fill="url(#drHair)" />
+        <path d="M49 58 C47 68, 49 76, 55 80 C51 70, 51 62, 52 54 Z" fill="url(#drHair)" />
+        <path d="M91 58 C93 68, 91 76, 85 80 C89 70, 89 62, 88 54 Z" fill="url(#drHair)" />
+        <path d="M70 24 C66 27, 62 32, 60 40 C66 34, 72 32, 70 24 Z" fill="url(#drHair)" />
+        <path d="M70 24 C74 27, 78 32, 80 40 C74 34, 68 32, 70 24 Z" fill="url(#drHair)" />
+        {/* 眉眼（极简线条，不卡通） */}
+        <g className="dr-eyes">
+          <path className="dr-brow" d="M58 49 C61 47, 65 47, 67 49" fill="none" stroke="#4a3b34" strokeWidth="1.4" strokeLinecap="round" />
+          <path className="dr-brow" d="M73 49 C75 47, 79 47, 82 49" fill="none" stroke="#4a3b34" strokeWidth="1.4" strokeLinecap="round" />
+          <ellipse className="dr-eye" cx="61" cy="57.5" rx="2.1" ry="2.7" fill="#33261f" />
+          <ellipse className="dr-eye" cx="79" cy="57.5" rx="2.1" ry="2.7" fill="#33261f" />
         </g>
-        {/* 腮红 */}
-        <ellipse cx="52" cy="66" rx="4" ry="2.4" fill="#f2a08c" opacity=".55" />
-        <ellipse cx="88" cy="66" rx="4" ry="2.4" fill="#f2a08c" opacity=".55" />
-        {/* 微笑 */}
-        <path className="ns-smile" d="M64 68c2.4 3 9.6 3 12 0" fill="none" stroke="#b9715a" strokeWidth="1.8" strokeLinecap="round" />
+        {/* 鼻子 + 嘴 */}
+        <path d="M70 60 L70 65" fill="none" stroke="#cfa98f" strokeWidth="1.2" strokeLinecap="round" />
+        <path className="dr-mouth" d="M66 68 C68 70, 72 70, 74 68" fill="none" stroke="#b98570" strokeWidth="1.3" strokeLinecap="round" />
+        {/* 腮红：极淡 */}
+        <ellipse cx="57" cy="64" rx="3.4" ry="2" fill="#e8a48f" opacity=".28" />
+        <ellipse cx="83" cy="64" rx="3.4" ry="2" fill="#e8a48f" opacity=".28" />
       </g>
     </svg>
   </div>

@@ -920,3 +920,26 @@ label.full{flex-basis:100%}
 @keyframes ns-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2.5deg)}}
 @keyframes ns-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.9}100%{transform:translate(5px,-14px) scale(1.05);opacity:0}}
 @media (prefers-reduced-motion: reduce){.ns-body,.ns-shadow,.ns-eye,.ns-halo,.ns-smile,.ns-thermo,.ns-bub{animation:none!important}}
+
+/* v5.39 家庭智能医生动态形象 v5：正式风格的女性医生（半身像） */
+.dr-body{transform-origin:70px 136px;animation:dr-breathe 4.2s ease-in-out infinite}
+.dr-shadow{transform-origin:70px 144px;animation:dr-shadow 4.2s ease-in-out infinite}
+.dr-halo{transform-origin:70px 82px;animation:dr-halo 7s ease-in-out infinite}
+.dr-eye{transform-box:fill-box;transform-origin:center;animation:dr-blink 6s ease-in-out infinite}
+.dr-mouth{transform-origin:70px 69px;animation:dr-smile 4.2s ease-in-out infinite}
+.dr-steth{transform-origin:70px 88px;animation:dr-steth 4.2s ease-in-out infinite}
+.doc-mascot.thinking .dr-eye{animation:dr-lookup 1.8s ease-in-out infinite}
+.doc-mascot.thinking .dr-body{animation:dr-sway 2.4s ease-in-out infinite}
+.doc-mascot.thinking .dr-bub.b1{animation:dr-bub 1.9s ease-in-out infinite .0s}
+.doc-mascot.thinking .dr-bub.b2{animation:dr-bub 1.9s ease-in-out infinite .5s}
+.doc-mascot.thinking .dr-bub.b3{animation:dr-bub 1.9s ease-in-out infinite 1s}
+@keyframes dr-breathe{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-2px) scaleY(1.012)}}
+@keyframes dr-shadow{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(.9);opacity:.6}}
+@keyframes dr-halo{0%,100%{opacity:.5;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}}
+@keyframes dr-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.15)}}
+@keyframes dr-smile{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.05)}}
+@keyframes dr-steth{0%,100%{transform:rotate(0deg)}50%{transform:rotate(1.6deg)}}
+@keyframes dr-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.8px)}}
+@keyframes dr-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.6deg)}}
+@keyframes dr-bub{0%{transform:translate(0,4px) scale(.4);opacity:0}25%{opacity:.85}55%{opacity:.75}100%{transform:translate(4px,-12px) scale(1);opacity:0}}
+@media (prefers-reduced-motion: reduce){.dr-body,.dr-shadow,.dr-halo,.dr-eye,.dr-mouth,.dr-steth,.dr-bub{animation:none!important}}
