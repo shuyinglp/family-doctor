@@ -966,3 +966,49 @@ label.full{flex-basis:100%}
 @keyframes nr-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2.2deg)}}
 @keyframes nr-bub{0%{transform:translate(0,5px) scale(.35);opacity:0}25%{opacity:.95}55%{opacity:.85}100%{transform:translate(4px,-14px) scale(1.05);opacity:0}}
 @media (prefers-reduced-motion: reduce){.nr-body,.nr-shadow,.nr-halo,.nr-eye,.nr-smile,.nr-thermo,.nr-bub{animation:none!important}}
+
+/* v5.41 家庭智能医生动态形象 v7：偏真实的护士肖像（写实半身像） */
+.rn-body{transform-origin:70px 140px;animation:rn-breathe 5s ease-in-out infinite}
+.rn-shadow{transform-origin:70px 146px;animation:rn-shadow 5s ease-in-out infinite}
+.rn-halo{transform-origin:70px 86px;animation:rn-halo 7.5s ease-in-out infinite}
+.rn-eyes{transform-box:fill-box;transform-origin:center;animation:rn-blink 6.4s ease-in-out infinite}
+.rn-lip{animation:rn-lip 5s ease-in-out infinite}
+.rn-steth{transform-origin:70px 94px;animation:rn-steth 5s ease-in-out infinite}
+.doc-mascot.thinking .rn-eyes{animation:rn-lookup 2s ease-in-out infinite}
+.doc-mascot.thinking .rn-body{animation:rn-sway 3s ease-in-out infinite}
+.doc-mascot.thinking .rn-dot.d1{animation:rn-dot 2.2s ease-in-out infinite .0s}
+.doc-mascot.thinking .rn-dot.d2{animation:rn-dot 2.2s ease-in-out infinite .5s}
+.doc-mascot.thinking .rn-dot.d3{animation:rn-dot 2.2s ease-in-out infinite 1s}
+@keyframes rn-breathe{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-2.2px) scaleY(1.012)}}
+@keyframes rn-shadow{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(.9);opacity:.6}}
+@keyframes rn-halo{0%,100%{opacity:.5;transform:scale(1)}50%{opacity:.9;transform:scale(1.05)}}
+@keyframes rn-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.12)}}
+@keyframes rn-lip{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.03)}}
+@keyframes rn-steth{0%,100%{transform:rotate(0deg)}50%{transform:rotate(1.4deg)}}
+@keyframes rn-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.6px)}}
+@keyframes rn-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.2deg)}}
+@keyframes rn-dot{0%{transform:translate(0,3px);opacity:0}30%{opacity:.7}70%{opacity:.5}100%{transform:translate(3px,-10px);opacity:0}}
+@media (prefers-reduced-motion: reduce){.rn-body,.rn-shadow,.rn-halo,.rn-eyes,.rn-lip,.rn-steth,.rn-dot{animation:none!important}}
+
+/* v5.42 家庭智能医生动态形象 v8：参考「女医生头像」重构（圆形底 + 半身 + 薄荷绿气泡） */
+.doc-mascot{width:150px;height:150px}
+.av-body{transform-origin:70px 128px;animation:av-breathe 4.6s ease-in-out infinite}
+.av-eyes{transform-box:fill-box;transform-origin:center;animation:av-blink 6.2s ease-in-out infinite}
+.av-lip{transform-origin:70px 76px;animation:av-lip 4.6s ease-in-out infinite}
+.av-collar{transform-origin:70px 91px;animation:av-collar 4.6s ease-in-out infinite}
+.av-bub.b1{animation:av-float 5.4s ease-in-out infinite}
+.av-bub.b2{animation:av-float 6.2s ease-in-out infinite 1.2s}
+.av-bub.b3{animation:av-float 5.8s ease-in-out infinite 2.2s}
+.doc-mascot.thinking .av-eyes{animation:av-lookup 1.8s ease-in-out infinite}
+.doc-mascot.thinking .av-body{animation:av-sway 2.6s ease-in-out infinite}
+.doc-mascot.thinking .av-bub.b1{animation-duration:2.6s}
+.doc-mascot.thinking .av-bub.b2{animation-duration:2.2s}
+.doc-mascot.thinking .av-bub.b3{animation-duration:2.8s}
+@keyframes av-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.4px)}}
+@keyframes av-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.1)}}
+@keyframes av-lip{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.04)}}
+@keyframes av-collar{0%,100%{transform:translateY(0)}50%{transform:translateY(-.8px)}}
+@keyframes av-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes av-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.8px)}}
+@keyframes av-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.4deg)}}
+@media (prefers-reduced-motion: reduce){.av-body,.av-eyes,.av-lip,.av-collar,.av-bub{animation:none!important}}
