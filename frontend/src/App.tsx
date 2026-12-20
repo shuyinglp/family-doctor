@@ -2689,7 +2689,6 @@ export default function App() {
                 </a></div>}
                 {msg.id > 0 && <div className="doc-msg-actions">
                   {msg.attachment_file && <button className="doc-msg-link" onClick={() => void importFromMessage({ ...msg, meta: {} }, msg.attachment_name || '附件', msg.attachment_file!)}>导入到档案</button>}
-                  <button className="doc-msg-link" onClick={() => { setChatInput('这份报告里刚才没讲清楚的地方，能再解释一下吗？'); const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null; ta?.focus() }}>继续追问</button>
                 </div>}
               </div>
               const meta: ChatMeta = msg.meta || {}
@@ -2767,7 +2766,6 @@ export default function App() {
             {/* v5.1：会话里已有附件时，输入框上方提示「可继续追问这份附件」（不重新上传文件） */}
             {!chatFile && lastAttachmentMeta && <div className="doc-attach doc-follow">
               <span className="doc-attach-name"><Icon name="file" />正在追问：{lastAttachmentMeta.name}</span>
-              <button type="button" className="doc-msg-link" onClick={() => { setChatInput('这份报告里刚才没讲清楚的地方，能再解释一下吗？'); const ta = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null; ta?.focus() }}>继续追问</button>
               <button type="button" className="doc-attach-x" onClick={() => { setLastAttachmentMeta(null); setChatFile(null) }} title="不再追问这份附件">×</button>
             </div>}
             {/* v5.34 输入框重设计：大圆角卡片、多行自动换行、Shift+Enter 换行、圆形发送按钮 */}
