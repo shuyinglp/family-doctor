@@ -149,9 +149,73 @@ function DocIconDoctor({ thinking }: { thinking?: boolean }) {
   </div>
 }
 
+/** 家庭智能医生机器人形象（v12 · 「小机器人医生」）
+ *  - 圆角机器人脑袋 + 圆角方身 + 两只圆眼睛 + 小天线 + 胸口心电屏 + 两侧小手臂；
+ *  - 常态：呼吸浮动 + 眨眼（眼睛变细）+ 天线顶端灯闪烁 + 胸口心电屏脉搏流动；
+ *  - 思考中：眼睛变大一圈、天线灯快闪、身体轻摆、头顶冒两粒小气泡。 */
+function DocIconRobot({ thinking }: { thinking?: boolean }) {
+  return <div className={`doc-mascot doc-robot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
+    <span className="doc-mascot-glow" />
+    <svg className="doc-mascot-svg" viewBox="0 0 96 96" role="img" aria-label="家庭智能医生">
+      <defs>
+        <linearGradient id="rbHead" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#eae5db" />
+        </linearGradient>
+        <linearGradient id="rbBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f7f4ee" />
+          <stop offset="100%" stopColor="#e6e0d4" />
+        </linearGradient>
+        <linearGradient id="rbScreen" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#3f8f78" />
+          <stop offset="100%" stopColor="#245a4a" />
+        </linearGradient>
+      </defs>
+      <g className="rb-body">
+        {/* 天线 */}
+        <g className="rb-antenna">
+          <path d="M48 14 V22" fill="none" stroke="#3f5a53" strokeWidth="2.4" strokeLinecap="round" />
+          <circle className="rb-tip" cx="48" cy="11" r="3.2" fill="#e0707c" />
+          <circle className="rb-tip-glow" cx="48" cy="11" r="6" fill="#e0707c" opacity=".18" />
+        </g>
+        {/* 两侧小手臂 */}
+        <g className="rb-arms">
+          <path d="M20 52 C12 54, 10 62, 14 68" fill="none" stroke="#cfc8ba" strokeWidth="5" strokeLinecap="round" />
+          <path d="M76 52 C84 54, 86 62, 82 68" fill="none" stroke="#cfc8ba" strokeWidth="5" strokeLinecap="round" />
+          <circle cx="14" cy="69" r="4.4" fill="#f0ece3" stroke="#cfc8ba" strokeWidth="1.6" />
+          <circle cx="82" cy="69" r="4.4" fill="#f0ece3" stroke="#cfc8ba" strokeWidth="1.6" />
+        </g>
+        {/* 身体（圆角梯形） */}
+        <path d="M26 88 C26 78, 32 70, 42 68 L54 68 C64 70, 70 78, 70 88 C70 90, 68 91, 64 91 L32 91 C28 91, 26 90, 26 88 Z" fill="url(#rbBody)" stroke="#d6cfc2" strokeWidth="1.4" />
+        {/* 胸口心电屏 */}
+        <rect x="35" y="73" width="26" height="14" rx="5" fill="url(#rbScreen)" />
+        <path className="rb-pulse" d="M38 80 h4.6 l1.8-3.4 2.8 7 2-4.2 h3.2 l1-2 1.6 3.4 h3.4" fill="none" stroke="#fdfbf7" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        {/* 脖子 */}
+        <rect x="43" y="60" width="10" height="9" rx="3" fill="#d9d1c3" />
+        {/* 脑袋 */}
+        <rect x="20" y="22" width="56" height="42" rx="15" fill="url(#rbHead)" stroke="#d6cfc2" strokeWidth="1.6" />
+        {/* 耳侧圆片 */}
+        <rect x="14" y="36" width="8" height="14" rx="4" fill="#d9d1c3" />
+        <rect x="74" y="36" width="8" height="14" rx="4" fill="#d9d1c3" />
+        {/* 面罩（双眼） */}
+        <rect x="28" y="32" width="40" height="22" rx="10" fill="#2f443f" />
+        {/* 眼睛 */}
+        <g className="rb-eyes">
+          <ellipse className="rb-eye" cx="40" cy="43" rx="4.8" ry="5.8" fill="#fdfbf7" />
+          <ellipse className="rb-eye" cx="56" cy="43" rx="4.8" ry="5.8" fill="#fdfbf7" />
+          <circle className="rb-pupil" cx="41.2" cy="42" r="1.8" fill="#3f8f78" />
+          <circle className="rb-pupil" cx="57.2" cy="42" r="1.8" fill="#3f8f78" />
+        </g>
+        {/* 小嘴：屏幕下方一条弧，像在笑 */}
+        <path className="rb-mouth" d="M44 49.4 C46 51, 50 51, 52 49.4" fill="none" stroke="#7fb3a4" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
+    </svg>
+  </div>
+}
+
 /** 目前的 DocMascot：默认用「拟人小医生」，需要时可切回心形脉搏图标（DocIconPulse） */
 function DocMascot({ thinking }: { thinking?: boolean }) {
-  return <DocIconDoctor thinking={thinking} />
+  return <DocIconRobot thinking={thinking} />
 }
 
 

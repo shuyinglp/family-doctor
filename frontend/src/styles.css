@@ -852,3 +852,27 @@ label.full{flex-basis:100%}
 @keyframes dd-lookup{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.6px)}}
 @keyframes dd-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-1.6deg)}}
 @media (prefers-reduced-motion: reduce){.dd-body,.dd-eye,.dd-mouth,.dd-steth{animation:none!important}}
+
+/* v5.46 家庭智能医生机器人形象（DocIconRobot，96 画布，显示 84px） */
+.doc-robot{width:84px;height:84px}
+.doc-robot .doc-mascot-svg{width:84px;height:84px}
+.rb-body{transform-origin:48px 91px;animation:rb-breathe 4s ease-in-out infinite}
+.rb-eye{transform-box:fill-box;transform-origin:center;animation:rb-blink 5.2s ease-in-out infinite}
+.rb-tip{animation:rb-tip 2.4s ease-in-out infinite}
+.rb-tip-glow{animation:rb-tip-glow 2.4s ease-in-out infinite}
+.rb-pulse{stroke-dasharray:30;animation:rb-pulse 2.4s linear infinite}
+.rb-arms{transform-origin:48px 56px;animation:rb-arms 4s ease-in-out infinite}
+.doc-robot.thinking .rb-pupil{animation:rb-look 1.6s ease-in-out infinite}
+.doc-robot.thinking .rb-tip{animation-duration:.9s}
+.doc-robot.thinking .rb-tip-glow{animation-duration:.9s}
+.doc-robot.thinking .rb-pulse{animation-duration:1.2s}
+.doc-robot.thinking .rb-body{animation:rb-sway 2.2s ease-in-out infinite}
+@keyframes rb-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.6px)}}
+@keyframes rb-blink{0%,45%,51%,100%{transform:scaleY(1)}48%,50%{transform:scaleY(.12)}}
+@keyframes rb-tip{0%,100%{opacity:.7}50%{opacity:1}}
+@keyframes rb-tip-glow{0%,100%{opacity:.15}50%{opacity:.45}}
+@keyframes rb-pulse{0%{stroke-dashoffset:30;opacity:.4}20%{opacity:1}60%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-30;opacity:.4}}
+@keyframes rb-arms{0%,100%{transform:rotate(0deg)}50%{transform:rotate(2deg)}}
+@keyframes rb-look{0%,100%{transform:translate(0,0)}50%{transform:translate(0,-1.6px)}}
+@keyframes rb-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-2deg)}}
+@media (prefers-reduced-motion: reduce){.rb-body,.rb-eye,.rb-tip,.rb-tip-glow,.rb-pulse,.rb-arms{animation:none!important}}
