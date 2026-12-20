@@ -73,50 +73,72 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
-/** 家庭智能医生动态形象（v2 · 「会心跳的小医生」）
- *  - 常态：圆润医生小人轻轻漂浮 + 胸前心形「咚、咚」双跳；每 5s 眨眼
- *  - 思考中（chatBusy）：头顶冒出热气泡、眼睛向上瞟（像在想问题）、心形跳得更急
+/** 家庭智能医生动态形象（v3 · 「小听诊器」）
+ *  - 贴耳倾听的听诊器拟人化：听诊头是「脸」（眼睛+微笑），两根耳挂管是「手臂」般向上张开，
+ *    肚子上有「咚、咚」心跳，听诊管线向右下蜿蜒成一个小尾巴。
+ *  - 常态：轻轻漂浮 + 心跳双跳 + 眨眼；思考中：头顶冒气泡、眼睛上瞟、心跳加速、轻轻摇摆。
  *  - 全 SVG + CSS 动画，无图片依赖；prefers-reduced-motion 时停用动效 */
 function DocMascot({ thinking }: { thinking?: boolean }) {
   return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
     <svg viewBox="0 0 140 140" className="doc-mascot-svg">
       <defs>
-        <radialGradient id="medBody" cx="36%" cy="26%" r="80%">
-          <stop offset="0%" stopColor="#57ad92" />
-          <stop offset="58%" stopColor="#2f6b5a" />
-          <stop offset="100%" stopColor="#1b4a3c" />
+        <radialGradient id="stChest" cx="34%" cy="26%" r="80%">
+          <stop offset="0%" stopColor="#9fd4c2" />
+          <stop offset="55%" stopColor="#3f8c77" />
+          <stop offset="100%" stopColor="#1f5344" />
         </radialGradient>
-        <filter id="medGlow" x="-40%" y="-40%" width="180%" height="180%">
+        <linearGradient id="stTube" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#b7c8c2" />
+          <stop offset="100%" stopColor="#7f9992" />
+        </linearGradient>
+        <linearGradient id="stPipe" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#8fa9a2" />
+          <stop offset="100%" stopColor="#5f7d76" />
+        </linearGradient>
+        <filter id="stGlow" x="-40%" y="-40%" width="180%" height="180%">
           <feGaussianBlur stdDeviation="2.6" />
         </filter>
       </defs>
       {/* 地面柔影 */}
-      <ellipse className="med-shadow" cx="70" cy="118" rx="30" ry="5.5" fill="rgba(31,27,22,.15)" />
-      {/* 背后的柔光：一圈会呼吸的光晕（椭圆柔光，不画线） */}
-      <ellipse className="med-halo" cx="70" cy="64" rx="52" ry="40" fill="rgba(47,107,90,.08)" filter="url(#medGlow)" />
-      {/* 思考气泡：思考中才出现 */}
-      <g className="med-bubbles">
-        <circle className="med-bub b1" cx="98" cy="20" r="4" fill="#3d8c76" opacity="0" />
-        <circle className="med-bub b2" cx="110" cy="12" r="6.5" fill="#3d8c76" opacity="0" />
-        <circle className="med-bub b3" cx="118" cy="30" r="3.2" fill="#3d8c76" opacity="0" />
+      <ellipse className="st-shadow" cx="70" cy="126" rx="30" ry="5.5" fill="rgba(31,27,22,.15)" />
+      {/* 柔光 */}
+      <ellipse className="st-halo" cx="70" cy="76" rx="52" ry="42" fill="rgba(47,107,90,.08)" filter="url(#stGlow)" />
+      {/* 思考气泡 */}
+      <g className="st-bubbles">
+        <circle className="st-bub b1" cx="112" cy="24" r="4" fill="#3d8c76" opacity="0" />
+        <circle className="st-bub b2" cx="122" cy="15" r="6.5" fill="#3d8c76" opacity="0" />
+        <circle className="st-bub b3" cx="126" cy="34" r="3.2" fill="#3d8c76" opacity="0" />
       </g>
-      {/* 身体：一颗圆润的医生豆 */}
-      <g className="med-body">
-        <rect x="34" y="28" width="72" height="76" rx="28" fill="url(#medBody)" />
-        <ellipse cx="52" cy="44" rx="15" ry="8.5" fill="#fff" opacity=".16" transform="rotate(-26 52 44)" />
+      {/* 听诊器主体 */}
+      <g className="st-body">
+        {/* 两根耳挂管：从听诊头两侧向上张开，像举起的双手 */}
+        <path d="M44 68 C36 46, 38 28, 46 16" fill="none" stroke="url(#stTube)" strokeWidth="6.5" strokeLinecap="round" />
+        <path d="M96 68 C104 46, 102 28, 94 16" fill="none" stroke="url(#stTube)" strokeWidth="6.5" strokeLinecap="round" />
+        {/* 耳塞头：偏米白小圆，像戴着的手套 */}
+        <circle cx="46" cy="15" r="5.6" fill="#efe9df" stroke="#b7c8c2" strokeWidth="2" />
+        <circle cx="94" cy="15" r="5.6" fill="#efe9df" stroke="#b7c8c2" strokeWidth="2" />
+        {/* 听诊管线（尾巴）：从听诊头右下延伸出去再弯回来 */}
+        <path className="st-pipe" d="M99 100 C116 104, 128 112, 122 121 C118 128, 106 127, 101 121" fill="none" stroke="url(#stPipe)" strokeWidth="5" strokeLinecap="round" />
+        {/* 听诊头边缘的高光弧，让球体更立体 */}
+        <path d="M40 72 C42 58, 54 48, 68 46" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" opacity=".28" />
+        {/* 听诊头 = 脸 */}
+        <circle cx="70" cy="78" r="34" fill="url(#stChest)" />
+        <ellipse cx="56" cy="62" rx="13" ry="7" fill="#fff" opacity=".16" transform="rotate(-26 56 62)" />
+        {/* 内圈（听诊膜） */}
+        <circle cx="70" cy="78" r="24" fill="none" stroke="rgba(253,251,247,.22)" strokeWidth="1.5" />
         {/* 眼睛 */}
-        <g className="med-eyes">
-          <ellipse className="med-eye" cx="57" cy="56" rx="5.2" ry="6.8" fill="#fdfbf7" />
-          <ellipse className="med-eye" cx="83" cy="56" rx="5.2" ry="6.8" fill="#fdfbf7" />
-          <circle className="med-pupil" cx="58.6" cy="58" r="2.3" fill="#1b4a3c" />
-          <circle className="med-pupil" cx="84.6" cy="58" r="2.3" fill="#1b4a3c" />
+        <g className="st-eyes">
+          <ellipse className="st-eye" cx="60" cy="72" rx="4.8" ry="6.2" fill="#fdfbf7" />
+          <ellipse className="st-eye" cx="80" cy="72" rx="4.8" ry="6.2" fill="#fdfbf7" />
+          <circle className="st-pupil" cx="61.6" cy="74" r="2.2" fill="#1b4a3c" />
+          <circle className="st-pupil" cx="81.6" cy="74" r="2.2" fill="#1b4a3c" />
         </g>
         {/* 微笑 */}
-        <path className="med-smile" d="M62 70c3 3.4 13 3.4 16 0" fill="none" stroke="#fdfbf7" strokeWidth="2.2" strokeLinecap="round" opacity=".92" />
-        {/* 胸前心形徽章：咚、咚 双跳（微微发光） */}
-        <g className="med-heart">
-          <circle cx="70" cy="84" r="11" fill="#f3c26b" opacity=".30" filter="url(#medGlow)" />
-          <path d="M70 92c-4.4-3.1-8.6-1.1-8.6 2.7 0 2.7 2.1 4.8 4.8 7.2l3.8 3.3 3.8-3.3c2.7-2.4 4.8-4.5 4.8-7.2 0-3.8-4.2-5.8-8.6-2.7Z" fill="#f3c26b" />
+        <path className="st-smile" d="M64 84c2.6 3 12.4 3 15 0" fill="none" stroke="#fdfbf7" strokeWidth="2" strokeLinecap="round" opacity=".92" />
+        {/* 心跳：听诊头下方的小心形（咚、咚） */}
+        <g className="st-heart">
+          <circle cx="70" cy="101" r="10" fill="#f3c26b" opacity=".32" filter="url(#stGlow)" />
+          <path d="M70 108c-4-2.8-7.8-1-7.8 2.5 0 2.5 1.9 4.4 4.4 6.6l3.4 3 3.4-3c2.5-2.2 4.4-4.1 4.4-6.6 0-3.5-3.8-5.3-7.8-2.5Z" fill="#f3c26b" />
         </g>
       </g>
     </svg>
