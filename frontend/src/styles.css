@@ -816,18 +816,21 @@ label.full{flex-basis:100%}
 .chat-box-send .icon{width:18px;height:18px}
 .chat-box-sending{font-size:11px;line-height:1.1;text-align:center;padding:0 2px}
 
-/* v5.44 家庭智能医生动态形象：半写实护士肖像（mascot-doctor.png） */
-.doc-mascot{position:relative;width:164px;height:164px;margin-bottom:6px;display:grid;place-items:center}
-.doc-mascot-img{width:100%;height:100%;object-fit:contain;border-radius:50%;
-  animation:mc2-float 4.2s ease-in-out infinite;will-change:transform;
-  filter:drop-shadow(0 6px 14px rgba(31,27,22,.10))}
-.doc-mascot::after{content:"";position:absolute;inset:8%;border-radius:50%;
-  background:radial-gradient(circle, rgba(57,169,150,.22), rgba(57,169,150,0) 68%);
-  filter:blur(10px);z-index:-1;animation:mc2-glow 6s ease-in-out infinite}
-.doc-mascot.thinking .doc-mascot-img{animation:mc2-think 1.6s ease-in-out infinite}
-.doc-mascot.thinking::after{animation:mc2-glow-fast 1.6s ease-in-out infinite}
-@keyframes mc2-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
-@keyframes mc2-glow{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.95;transform:scale(1.06)}}
-@keyframes mc2-think{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.04)}}
-@keyframes mc2-glow-fast{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:1;transform:scale(1.1)}}
-@media (prefers-reduced-motion: reduce){.doc-mascot-img,.doc-mascot::after{animation:none!important}}
+/* v5.45 家庭智能医生小图标：会呼吸的「心形 + 脉搏」SVG（44px） */
+.doc-mascot{position:relative;width:56px;height:56px;margin-bottom:6px;display:grid;place-items:center}
+.doc-mascot-glow{position:absolute;inset:2px;border-radius:50%;
+  background:radial-gradient(circle, rgba(63,143,120,.30), rgba(63,143,120,0) 70%);
+  filter:blur(6px);animation:dm-glow 5s ease-in-out infinite;pointer-events:none}
+.doc-mascot-svg{position:relative;width:44px;height:44px;display:block;overflow:visible}
+.dm-body{transform-origin:24px 30px;animation:dm-float 4.4s ease-in-out infinite}
+.dm-heart{transform-origin:24px 26px;animation:dm-beat 1.6s ease-in-out infinite}
+.dm-pulse{stroke-dasharray:34;stroke-dashoffset:0;animation:dm-pulse 4.4s linear infinite}
+.doc-mascot.thinking .dm-heart{animation-duration:.62s}
+.doc-mascot.thinking .dm-body{animation-duration:2.2s}
+.doc-mascot.thinking .dm-pulse{animation-duration:1.6s}
+.doc-mascot.thinking .doc-mascot-glow{animation-duration:1.4s}
+@keyframes dm-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes dm-beat{0%,100%{transform:scale(1)}10%{transform:scale(1.1)}20%{transform:scale(1)}30%{transform:scale(1.07)}42%{transform:scale(1)}}
+@keyframes dm-pulse{0%{stroke-dashoffset:34;opacity:.35}12%{opacity:1}55%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-34;opacity:.35}}
+@keyframes dm-glow{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.9;transform:scale(1.12)}}
+@media (prefers-reduced-motion: reduce){.dm-body,.dm-heart,.dm-pulse,.doc-mascot-glow{animation:none!important}}

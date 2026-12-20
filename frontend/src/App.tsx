@@ -73,12 +73,24 @@ function Icon({ name, style }: { name: string; style?: CSSProperties }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" style={style}>{ICONS[name]}</svg>
 }
 
-/** 家庭智能医生动态形象：半写实护士肖像（AI 生成插画，mascot-doctor.png）
- *  - 常态：轻微呼吸浮动 + 柔和光晕；思考中（chatBusy）：轻轻上下浮动 + 放大一点表示「认真在想」
- *  - 图片来自 frontend/public/mascot-doctor.png（512px 圆底头像），四周留白自然融入页面底色 */
+/** 家庭智能医生小图标（SVG，44px 大）：一个「会呼吸的听诊器心形」
+ *  - 心形 = 关怀，交叉其中的脉搏折线 = 健康监测，线条圆润简洁、不拟人、不抢戏
+ *  - 常态：轻轻呼吸浮动 + 心形微微跳动 + 脉搏线流动；思考中：心跳加快 + 外圈光晕闪现 */
 function DocMascot({ thinking }: { thinking?: boolean }) {
   return <div className={`doc-mascot ${thinking ? 'thinking' : ''}`} aria-hidden="true">
-    <img className="doc-mascot-img" src="/mascot-doctor.png" alt="" draggable={false} />
+    <span className="doc-mascot-glow" />
+    <svg className="doc-mascot-svg" viewBox="0 0 48 48" role="img" aria-label="家庭智能医生">
+      <defs>
+        <linearGradient id="dmHeart" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#3f8f78" />
+          <stop offset="100%" stopColor="#245a4a" />
+        </linearGradient>
+      </defs>
+      <g className="dm-body">
+        <path className="dm-heart" d="M24 41.6c-.6 0-1.1-.2-1.6-.6C14.4 35 6 28.4 6 19.8 6 14.3 10.2 10 15.7 10c3.5 0 6.4 1.6 8.3 4.2 1.9-2.6 4.8-4.2 8.3-4.2 5.5 0 9.7 4.3 9.7 9.8 0 8.6-8.4 15.2-16.4 21.2-.5.4-1 .6-1.6.6Z" fill="url(#dmHeart)" />
+        <path className="dm-pulse" d="M13 23h5.6l2.2-5 3.2 9.8 2.4-5.6 1.4 2.8h5.4" fill="none" stroke="#fdfbf7" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+    </svg>
   </div>
 }
 
