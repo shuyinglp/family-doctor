@@ -25,7 +25,7 @@ echo [1/3] 首次启动：正在创建 Python 环境并安装依赖...
 echo 需要联网，约 2-5 分钟，请耐心等待...
 echo.
 
-rem 探测可用的 Python（排除 Windows 商店占位符）
+rem Detect a real Python (skip Windows Store alias stubs)
 set "LAUNCHER="
 py -3 -c "import sys" >nul 2>nul
 if not errorlevel 1 set "LAUNCHER=py -3"
@@ -34,9 +34,17 @@ python -c "import sys" >nul 2>nul
 if not errorlevel 1 set "LAUNCHER=python"
 :have_python
 if not defined LAUNCHER goto :no_python
+goto :make_venv
 
+:no_python
+rem No Python found: try auto download and silent install
+call "%~dp0install_python.bat"
+if errorlevel 1 goto :no_python_manual
+if defined PY_EXE set "LAUNCHER=%PY_EXE%"
+
+:make_venv
 %LAUNCHER% -m venv "%VENV%"
-if not exist "%PY%" goto :no_python
+if not exist "%PY%" goto :venv_fail
 
 "%PY%" -m pip install --upgrade pip >nul 2>nul
 "%PY%" -m pip install -r "%ROOT%requirements.txt" -r "%ROOT%requirements-p1.txt" -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 60
@@ -62,13 +70,20 @@ echo 服务已停止.
 pause
 exit /b 0
 
-:no_python
+:venv_fail
 echo.
-echo [错误] 未检测到 Python 3.11+（这台电脑还没有安装 Python）. 
-echo 请先安装 Python，再重新双击本脚本: 
+echo [错误] 已找到 Python，但创建运行环境失败.
+echo 请关闭后重试；若仍失败，请重新安装 Python 3.11+ 并勾选 Add Python to PATH.
+echo.
+pause
+exit /b 1
+
+:no_python_manual
+echo.
+echo [错误] 未检测到 Python 3.11+，自动安装也未成功.
+echo 请手动安装 Python，再重新双击本脚本:
 echo https://www.python.org/downloads/
-start "" "https://www.python.org/downloads/"
-echo 安装时请勾选 "Add Python to PATH". 
+echo 安装时请勾选 "Add Python to PATH".
 echo.
 pause
 exit /b 1

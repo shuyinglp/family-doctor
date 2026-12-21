@@ -8,7 +8,7 @@
   - frontend/dist（前端构建产物）
   - desktop.py（桌面版入口）
   - favicon.ico / scripts/install_shortcut.py
-  - 启动.bat / 启动桌面版.bat / 创建桌面图标.bat / start.command / 使用说明.txt
+  - 启动.bat / 启动桌面版.bat / 创建桌面图标.bat / install_python.bat / start.command / 使用说明.txt
   - 空的 data/uploads、data/chat_attachments（数据目录，不含任何隐私数据）
 
 不含：.venv、.git、docs、tests、prototype、data 里的任何用户数据、密钥。
@@ -73,7 +73,7 @@ def _copy_assets(pkg: Path) -> None:
 
 def _ensure_wrappers(pkg: Path, version: str, saved: dict[str, bytes]) -> None:
     """确保一键启动脚本存在：优先取仓库 packaging/（版本可追溯），再取发布目录里的旧文件。"""
-    for name in ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "start.command", "使用说明.txt"):
+    for name in ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "install_python.bat", "start.command", "使用说明.txt"):
         cand = ROOT / "packaging" / name
         if cand.exists():
             shutil.copy2(cand, pkg / name)
@@ -93,7 +93,7 @@ def main() -> int:
     pkg = ROOT / "dist-package" / f"family-doctor-v{version}"
 
     # 先把发布目录里已有的启动脚本读进内存，再重建目录（避免把自己删掉）
-    names = ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "start.command", "使用说明.txt")
+    names = ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "install_python.bat", "start.command", "使用说明.txt")
     saved: dict[str, bytes] = {}
     for n in names:
         cand = pkg / n
