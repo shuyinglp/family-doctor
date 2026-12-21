@@ -1033,7 +1033,7 @@ export default function App() {
   const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([])
   const [modelPresets, setModelPresets] = useState<ModelPreset[]>([])
   const [modelForm, setModelForm] = useState({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, reasoning_effort: 'none', enabled: true })
-  const [modelEditing, setModelEditing] = useState(false)
+  const [modelModalOpen, setModelModalOpen] = useState(false)
   const [modelTest, setModelTest] = useState<ModelTestResult | null>(null)
   const [modelOptions, setModelOptions] = useState<string[]>([])
   const [modelFetchMsg, setModelFetchMsg] = useState('')
@@ -1849,15 +1849,19 @@ export default function App() {
 
   function startNewModel() {
     setModelForm({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, reasoning_effort: 'none', enabled: true })
-    setModelEditing(true)
+    setModelModalOpen(true)
     setModelTest(null)
+    setModelOptions([])
+    setModelFetchMsg('')
     setError('')
   }
 
   function editModel(c: ModelConfig) {
     setModelForm({ id: c.id, name: c.name, provider: c.provider, base_url: c.base_url, api_key: '', model: c.model, temperature: c.temperature, reasoning_effort: c.reasoning_effort ?? 'none', enabled: c.enabled })
-    setModelEditing(true)
+    setModelModalOpen(true)
     setModelTest(null)
+    setModelOptions([])
+    setModelFetchMsg('')
     setError('')
   }
 
@@ -1873,7 +1877,7 @@ export default function App() {
       if (modelForm.id) await api(`/models/${modelForm.id}`, jsonInit('PATCH', body))
       else await api('/models', jsonInit('POST', { ...body, is_active: modelConfigs.length === 0 }))
       setModelConfigs(await api<ModelConfig[]>('/models'))
-      setModelEditing(false)
+      setModelModalOpen(false)
       setNotice(modelForm.id ? '模型配置已更新' : '模型配置已添加')
     } catch (err) { setError((err as Error).message) }
     finally { setBusy('') }
@@ -2601,7 +2605,6 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">报告与校对</h1><p className="page-sub">请核对识别结果，未确认的字段不会进入时间线</p></div>
         <span className="spacer" />
-        <div className="segmented"><button className={page === 'reports' ? 'active' : ''} onClick={() => setPage('reports')}>列表</button><button className={page === 'proof' ? 'active' : ''} onClick={() => proofReport ? setPage('proof') : setNotice('请从列表选择一份报告')}>校对</button></div>
       </div>
       {page === 'reports' ? <div className="card"><table className="table"><thead><tr><th>报告</th><th>类型</th><th>日期</th><th>指标数</th><th>状态</th><th className="r">操作</th></tr></thead><tbody>
         {list.map((r) => {
@@ -3170,39 +3173,9 @@ export default function App() {
             <details style={{ marginTop: 12 }}><summary className="muted" style={{ cursor: 'pointer', fontSize: 13 }}>展开模型连接设置</summary>
               <div style={{ paddingTop: 12 }}>
                 {modelConfigs.map((c) => <div key={c.id} className="model-row"><div className="model-row-main"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 推理{(c.reasoning_effort || '') === '' ? '默认' : ({ none: '关闭', low: '低', medium: '中', high: '高' } as Record<string, string>)[c.reasoning_effort || 'none'] || c.reasoning_effort} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></div><div className="model-row-actions"><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div></div>)}
-                {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时自动使用本地规则摘要与问答。</p>}
-                {modelTest && !modelEditing && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
+                {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时问医生会提示需要先配置模型。</p>}
+                {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
                 <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
-                {modelEditing && <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
-                  {modelTest && modelEditing && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginBottom: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
-                  <form className="form-row" onSubmit={saveModel}>
-                    <label>预设<select value={modelForm.provider} onChange={(e) => { setModelForm({ ...modelForm, provider: e.target.value }); applyPreset(e.target.value) }}>{modelPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-                    <label>名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} required /></label>
-                    <label className="full">服务地址<input value={modelForm.base_url} onChange={(e) => setModelForm({ ...modelForm, base_url: e.target.value })} required /></label>
-                    <label style={{ alignSelf: 'flex-start' }}>模型名称
-                      <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} required placeholder="可从下方列表选择" style={{ flex: 1, minWidth: 0 }} />
-                        <button type="button" className="btn sm" onClick={() => void fetchModelList()} disabled={busy === 'model-list'} title="根据服务地址与 API Key 自动查询可用模型">{busy === 'model-list' ? '获取中…' : '获取模型'}</button>
-                      </span>
-                      {modelFetchMsg && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4 }}>{modelFetchMsg}</span>}
-                      {modelOptions.length > 0 && <select value={modelOptions.includes(modelForm.model) ? modelForm.model : ''} onChange={(e) => { if (e.target.value) setModelForm((f) => ({ ...f, model: e.target.value })) }} style={{ marginTop: 6, width: '100%' }} aria-label="可用模型列表">
-                        <option value="">— 选择可用模型（{modelOptions.length}）—</option>
-                        {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
-                      </select>}
-                    </label>
-                    <label title="推理型模型（如 deepseek-v4-pro）默认会先「思考」很久再回答；关闭思考可提速数倍">推理强度<select value={modelForm.reasoning_effort} onChange={(e) => setModelForm({ ...modelForm, reasoning_effort: e.target.value })}>
-                      <option value="none">关闭（最快，推荐）</option>
-                      <option value="">默认（不传，由服务商决定）</option>
-                      <option value="low">低</option>
-                      <option value="medium">中</option>
-                      <option value="high">高（慢）</option>
-                    </select></label>
-                    <label>API Key<input type="password" value={modelForm.api_key} onChange={(e) => setModelForm({ ...modelForm, api_key: e.target.value })} placeholder={modelForm.id ? '留空表示不修改' : '仅保存在本机'} /></label>
-                    <label className="check-line"><input type="checkbox" checked={modelForm.enabled} onChange={(e) => setModelForm({ ...modelForm, enabled: e.target.checked })} /> 启用</label>
-                    <div className="form-actions"><button type="button" className="btn sm" onClick={() => testModel()} disabled={busy === 'model-test'}>测试连接</button><button type="submit" className="btn sm accent" disabled={busy === 'model-save'}>保存</button><button type="button" className="btn sm" onClick={() => setModelEditing(false)}>收起</button></div>
-                  </form>
-
-                </div>}
               </div>
             </details>
           </div>
@@ -3325,6 +3298,50 @@ export default function App() {
           <div className="member-form-actions">
             <button className="btn sm accent" type="submit"><Icon name="check" />保存成员</button>
             <button className="btn sm" type="button" onClick={closeMemberModal}>取消</button>
+          </div>
+        </form>
+      </div>
+    </div>}
+    {modelModalOpen && <div className="drawer-backdrop" onClick={() => setModelModalOpen(false)}>
+      <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <strong>{modelForm.id ? '编辑模型' : '新增模型'}</strong>
+            <div className="muted" style={{ fontSize: 12 }}>{modelForm.id ? '修改模型连接配置，保存后立即生效' : '添加一个大模型连接配置（OpenAI 兼容接口）'}</div>
+          </div>
+          <div className="drawer-actions"><button className="btn sm" onClick={() => setModelModalOpen(false)}>关闭</button></div>
+        </div>
+        <form className="member-form" onSubmit={saveModel}>
+          <div className="member-form-grid">
+            <label>预设<select value={modelForm.provider} onChange={(e) => { setModelForm({ ...modelForm, provider: e.target.value }); applyPreset(e.target.value) }}>{modelPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+            <label>名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} required autoFocus /></label>
+            <label style={{ gridColumn: '1 / -1' }}>服务地址<input value={modelForm.base_url} onChange={(e) => setModelForm({ ...modelForm, base_url: e.target.value })} required placeholder="如 https://api.deepseek.com 或 https://api.openai.com/v1" /></label>
+            <label style={{ gridColumn: '1 / -1' }}>模型名称
+              <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} required placeholder="可从下方列表选择" style={{ flex: 1, minWidth: 0 }} />
+                <button type="button" className="btn sm" onClick={() => void fetchModelList()} disabled={busy === 'model-list'} title="根据服务地址与 API Key 自动查询可用模型">{busy === 'model-list' ? '获取中…' : '获取模型'}</button>
+              </span>
+              {modelFetchMsg && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4 }}>{modelFetchMsg}</span>}
+              {modelOptions.length > 0 && <select value={modelOptions.includes(modelForm.model) ? modelForm.model : ''} onChange={(e) => { if (e.target.value) setModelForm((f) => ({ ...f, model: e.target.value })) }} style={{ marginTop: 6, width: '100%' }} aria-label="可用模型列表">
+                <option value="">— 选择可用模型（{modelOptions.length}）—</option>
+                {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>}
+            </label>
+            <label title="推理型模型（如 deepseek-v4-pro）默认会先「思考」很久再回答；关闭思考可提速数倍">推理强度<select value={modelForm.reasoning_effort} onChange={(e) => setModelForm({ ...modelForm, reasoning_effort: e.target.value })}>
+              <option value="none">关闭（最快，推荐）</option>
+              <option value="">默认（不传，由服务商决定）</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高（慢）</option>
+            </select></label>
+            <label>API Key<input type="password" value={modelForm.api_key} onChange={(e) => setModelForm({ ...modelForm, api_key: e.target.value })} placeholder={modelForm.id ? '留空表示不修改' : '仅保存在本机'} autoComplete="off" /></label>
+            <label className="check-line" style={{ gridColumn: '1 / -1', flexDirection: 'row', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={modelForm.enabled} onChange={(e) => setModelForm({ ...modelForm, enabled: e.target.checked })} style={{ width: 'auto', height: 'auto' }} /> 启用该模型配置</label>
+          </div>
+          {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
+          <div className="member-form-actions">
+            <button type="button" className="btn sm" onClick={() => testModel()} disabled={busy === 'model-test'}>测试连接</button>
+            <button type="submit" className="btn sm accent" disabled={busy === 'model-save'}><Icon name="check" />{modelForm.id ? '保存修改' : '保存模型'}</button>
+            <button type="button" className="btn sm" onClick={() => setModelModalOpen(false)}>取消</button>
           </div>
         </form>
       </div>

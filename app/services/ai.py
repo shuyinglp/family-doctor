@@ -464,6 +464,28 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
     from . import chat_meta
     from .llm import llm_last_call
 
+    # 未配置可用模型时，给出明确提示，而不是返回看似正常的本地兜底回答（用户会以为 AI 真在回答）
+    from .model_config import get_active_config, check_config_ready
+    _cfg = get_active_config(db)
+    _ready, _reason = check_config_ready(_cfg)
+    if not _ready:
+        hint = (
+            "问医生需要先配置大模型才能使用。\n"
+            "当前还没有可用的模型配置，请到「设置 → 模型连接设置」中添加并启用一个模型（如 DeepSeek、OpenAI 等）。"
+        )
+        message = ChatMessage(
+            role="assistant",
+            content=hint,
+            evidence_json="[]",
+            member_labels_json="{}",
+            meta_json=json.dumps({"model_not_configured": True, "ready_reason": _reason}, ensure_ascii=False),
+            session_id=session_id,
+        )
+        db.add(message)
+        db.commit()
+        db.refresh(message)
+        return message
+
     all_member_ids = [m.id for m in db.query(Member.id).order_by(Member.id).all()]
     # v5.2 按需裁剪：先判断问题点名的成员；
     #   - 明确点名了某个成员（或上下文里只有一位成员）且数据量偏大 → 降级档：只带该成员指标 + 其他成员最近一次异常；
