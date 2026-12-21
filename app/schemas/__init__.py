@@ -701,6 +701,19 @@ class ModelTestResult(BaseModel):
     latency_ms: int | None = None
 
 
+class ModelListRequest(BaseModel):
+    """按服务商地址查询可用模型清单（填 base_url + 可选 api_key）。"""
+
+    base_url: str
+    api_key: str = ""
+
+
+class ModelListResult(BaseModel):
+    ok: bool
+    models: list[str] = []
+    message: str = ""
+
+
 # ── 参考区间（设置页「参考区间 · 管理」，FR-01/FR-08 支撑）───────────────
 class ReferenceRangeCreate(BaseModel):
     item_code: str = Field(min_length=1, max_length=64)

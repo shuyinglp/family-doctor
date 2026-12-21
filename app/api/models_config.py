@@ -7,6 +7,8 @@ from ..schemas import (
     ModelConfigCreate,
     ModelConfigOut,
     ModelConfigUpdate,
+    ModelListRequest,
+    ModelListResult,
     ModelTestRequest,
     ModelTestResult,
 )
@@ -14,6 +16,7 @@ from ..services.model_config import (
     PROVIDER_PRESETS,
     activate_config,
     check_config_ready,
+    list_models_for_endpoint,
     mask_key,
     seed_default_config,
     test_connection,
@@ -55,6 +58,13 @@ def to_out(config: ModelConfig) -> ModelConfigOut:
 @router.get("/presets")
 def list_presets():
     return PROVIDER_PRESETS
+
+
+@router.post("/list", response_model=ModelListResult)
+def list_provider_models(payload: ModelListRequest):
+    """按服务商地址（base_url + 可选 api_key）查询可用模型清单，用于「模型名称」自动补全。"""
+    models, message = list_models_for_endpoint(payload.base_url, payload.api_key)
+    return ModelListResult(ok=not message, models=models, message=message)
 
 
 @router.get("", response_model=list[ModelConfigOut])

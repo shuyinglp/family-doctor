@@ -1035,6 +1035,8 @@ export default function App() {
   const [modelForm, setModelForm] = useState({ id: 0, name: '', provider: 'deepseek', base_url: '', api_key: '', model: '', temperature: 0.2, reasoning_effort: 'none', enabled: true })
   const [modelEditing, setModelEditing] = useState(false)
   const [modelTest, setModelTest] = useState<ModelTestResult | null>(null)
+  const [modelOptions, setModelOptions] = useState<string[]>([])
+  const [modelFetchMsg, setModelFetchMsg] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -1904,6 +1906,25 @@ export default function App() {
             : await api<ModelTestResult>('/models/test', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key, model: modelForm.model, provider: modelForm.provider })))
       setModelTest(result)
     } catch (err) { setModelTest({ ok: false, message: (err as Error).message, latency_ms: null }) }
+    finally { setBusy('') }
+  }
+
+  // 按服务商地址自动获取可用模型清单（「模型名称」下拉候选）
+  async function fetchModelList() {
+    if (!modelForm.base_url.trim()) { setModelFetchMsg('请先填写服务地址（base_url）'); return }
+    setBusy('model-list')
+    setModelFetchMsg('')
+    setModelOptions([])
+    try {
+      const res = await api<{ ok: boolean; models: string[]; message: string }>('/models/list', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key }))
+      if (res.ok && res.models.length) {
+        setModelOptions(res.models)
+        setModelFetchMsg(`已获取 ${res.models.length} 个模型，请从下拉中选择`)
+        if (!res.models.includes(modelForm.model) && res.models.length === 1) setModelForm((f) => ({ ...f, model: res.models[0] }))
+      } else {
+        setModelFetchMsg(res.message || '未获取到模型列表，请检查服务地址与 API Key')
+      }
+    } catch (err) { setModelFetchMsg((err as Error).message) }
     finally { setBusy('') }
   }
 
@@ -3153,7 +3174,17 @@ export default function App() {
                     <label>预设<select value={modelForm.provider} onChange={(e) => { setModelForm({ ...modelForm, provider: e.target.value }); applyPreset(e.target.value) }}>{modelPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
                     <label>名称<input value={modelForm.name} onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })} required /></label>
                     <label className="full">服务地址<input value={modelForm.base_url} onChange={(e) => setModelForm({ ...modelForm, base_url: e.target.value })} required /></label>
-                    <label>模型名称<input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} required /></label>
+                    <label style={{ alignSelf: 'flex-start' }}>模型名称
+                      <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input value={modelForm.model} onChange={(e) => setModelForm({ ...modelForm, model: e.target.value })} required placeholder="可从下方列表选择" style={{ flex: 1, minWidth: 0 }} />
+                        <button type="button" className="btn sm" onClick={() => void fetchModelList()} disabled={busy === 'model-list'} title="根据服务地址与 API Key 自动查询可用模型">{busy === 'model-list' ? '获取中…' : '获取模型'}</button>
+                      </span>
+                      {modelFetchMsg && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 4 }}>{modelFetchMsg}</span>}
+                      {modelOptions.length > 0 && <select value={modelOptions.includes(modelForm.model) ? modelForm.model : ''} onChange={(e) => { if (e.target.value) setModelForm((f) => ({ ...f, model: e.target.value })) }} style={{ marginTop: 6, width: '100%' }} aria-label="可用模型列表">
+                        <option value="">— 选择可用模型（{modelOptions.length}）—</option>
+                        {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+                      </select>}
+                    </label>
                     <label title="推理型模型（如 deepseek-v4-pro）默认会先「思考」很久再回答；关闭思考可提速数倍">推理强度<select value={modelForm.reasoning_effort} onChange={(e) => setModelForm({ ...modelForm, reasoning_effort: e.target.value })}>
                       <option value="none">关闭（最快，推荐）</option>
                       <option value="">默认（不传，由服务商决定）</option>

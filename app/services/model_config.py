@@ -117,3 +117,42 @@ def test_connection(db: Session, payload) -> tuple[bool, str, int | None]:
     except Exception as exc:
         latency = int((time.perf_counter() - started) * 1000)
         return False, f"连接失败：{type(exc).__name__}: {str(exc)[:160]}", latency
+
+
+def _models_url(base_url: str) -> str:
+    """OpenAI 兼容的模型清单端点：base_url + /models。"""
+    return base_url.rstrip("/") + "/models"
+
+
+def list_models_for_endpoint(base_url: str, api_key: str = "") -> tuple[list[str], str]:
+    """查询服务商有哪些模型（OpenAI 兼容 /models 端点）。
+
+    返回 (模型名列表, 错误信息)。成功时错误信息为空串。
+    """
+    base_url = (base_url or "").strip()
+    if not base_url:
+        return [], "请先填写服务地址（base_url）"
+    headers = {"Authorization": f"Bearer {api_key.strip()}"} if (api_key or "").strip() else {}
+    try:
+        with httpx.Client(timeout=20, trust_env=True) as client:
+            response = client.get(_models_url(base_url), headers=headers)
+        if response.status_code >= 400:
+            return [], f"HTTP {response.status_code}：{response.text[:200]}"
+        data = response.json()
+        items = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            return [], "服务商返回的模型列表格式无法识别"
+        names = []
+        for it in items:
+            if isinstance(it, dict):
+                name = it.get("id") or it.get("name") or it.get("model")
+            else:
+                name = it
+            if name and str(name) not in names:
+                names.append(str(name))
+        names.sort()
+        if not names:
+            return [], "服务商没有返回任何可选模型"
+        return names, ""
+    except Exception as exc:
+        return [], f"获取失败：{type(exc).__name__}: {str(exc)[:160]}"
