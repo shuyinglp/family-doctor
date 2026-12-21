@@ -47,16 +47,16 @@
 ## 界面预览
 
 **问医生** —— 新建对话：机器人小医生开场，按全家档案动态推荐问题，输入框支持多行：
-![问医生](docs/screenshots/ask-doctor.png)
+<img src="snapshots/ask-doctor.png" alt="问医生" width="100%">
 
 **家庭总览** —— 全家健康速览、需要关注、待办、成员卡片与全家时间线：
-![家庭总览](docs/screenshots/dashboard.png)
+<img src="snapshots/dashboard.png" alt="家庭总览" width="100%">
 
 **健康时间线** —— 按年度章节展示全部体检事件，可筛选、展开看摘要与原件：
-![健康时间线](docs/screenshots/timeline.png)
+<img src="snapshots/timeline.png" alt="健康时间线" width="100%">
 
 **综合健康报告** —— 人体健康画像：按部位汇总体检发现（新出现 / 持续存在 / 本次未见），点击部位查看对应指标与原件：
-![综合健康报告](docs/screenshots/report.png)
+<img src="snapshots/report.png" alt="综合健康报告" width="100%">
 
 ---
 
