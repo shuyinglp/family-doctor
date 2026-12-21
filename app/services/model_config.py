@@ -9,8 +9,11 @@ import time
 import httpx
 from sqlalchemy.orm import Session
 
-from ..config import settings
+from ..config import DATA_DIR, settings
 from ..models import ModelConfig
+
+# 首次种子化标记：写入后用户即使把模型配置全部删除，也不会被再次自动加回默认 DeepSeek
+_SEED_MARKER = DATA_DIR / ".models_seeded"
 
 # OpenAI 兼容端点：在 base_url 后直接拼 /chat/completions
 # 因此 base_url 需包含 /v1（若服务商要求）。DeepSeek 可不带 /v1。
@@ -42,8 +45,15 @@ def get_active_config(db: Session) -> ModelConfig | None:
 
 
 def seed_default_config(db: Session) -> None:
-    """首次启动时兼容旧的 .env 配置；已有配置则不改动用户选择。"""
+    """首次启动时兼容旧的 .env 配置；已有配置则不改动用户选择。
+
+    只种子化一次：写过标记文件后，即使用户把模型配置全部删除，
+    也不会再被自动加回默认 DeepSeek（否则用户会觉得"删不掉"）。
+    """
     if db.query(ModelConfig).count() > 0:
+        _SEED_MARKER.touch(exist_ok=True)
+        return
+    if _SEED_MARKER.exists():
         return
     preset = PROVIDER_PRESETS[0]
     db.add(
@@ -59,6 +69,10 @@ def seed_default_config(db: Session) -> None:
         )
     )
     db.commit()
+    try:
+        _SEED_MARKER.touch()
+    except OSError:
+        pass
 
 
 def activate_config(db: Session, config_id: int) -> None:

@@ -247,6 +247,13 @@ a:hover{text-decoration:underline}
 .setting-row .grow{flex:1}
 .setting-label{display:block;font-weight:500}
 .setting-desc{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+/* 模型配置行：文字占满一行，按钮另起一行，避免在窄侧栏里被挤成竖排 */
+.model-row{padding:12px 0;border-bottom:1px solid var(--line)}
+.model-row:last-of-type{border-bottom:0}
+.model-row-main{min-width:0}
+.model-row-main .row-title{display:block;overflow-wrap:anywhere}
+.model-row-main .row-sub{display:block;margin-top:3px;overflow-wrap:anywhere}
+.model-row-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .footer-credit{font-size:12px;color:var(--muted);padding:24px 32px;border-top:1px solid var(--line)}
 
 /* ── v3 additions ──────────────────────────────────────────────── */

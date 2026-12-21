@@ -79,7 +79,7 @@ def list_provider_models(payload: ModelListRequest, db: Session = Depends(get_db
 
 @router.get("", response_model=list[ModelConfigOut])
 def list_models(db: Session = Depends(get_db)):
-    seed_default_config(db)
+    # 不再在读取时种子化：用户删空模型配置后应保持为空（首次种子化只在启动时做一次）
     return [to_out(c) for c in db.query(ModelConfig).order_by(ModelConfig.id).all()]
 
 
