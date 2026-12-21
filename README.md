@@ -109,19 +109,6 @@ docker compose up --build -d                # http://127.0.0.1:8000
 
 ---
 
-## 文档
-
-| 文档 | 内容 |
-| --- | --- |
-| [`docs/需求文档.md`](docs/需求文档.md) | 产品定位、功能需求（编号）、非功能需求与验收标准 |
-| [`docs/系统设计文档.md`](docs/系统设计文档.md) | 架构、数据模型、API、关键流程、前端设计与演进 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更记录 |
-| [`docs/发布流程.md`](docs/发布流程.md) | GitHub Releases 安装包：打 zip、打 tag、发布与验证清单 |
-
-> 后续需求与设计只在上述两份文档内持续更新，不再新增版本化文档。
-
----
-
 ## 目录结构
 
 ```text
@@ -129,8 +116,6 @@ family-doctor/
 ├── app/              # FastAPI 后端（api / models / services）
 ├── frontend/         # React + TypeScript + Vite 前端
 ├── migrations/       # Alembic 迁移
-├── tests/            # 单元测试（python tests/run_tests.py）
-├── docs/             # 需求文档、系统设计文档、CHANGELOG
 ├── data/             # 本机健康数据（不入库）
 └── Dockerfile / docker-compose.yml
 ```
@@ -139,7 +124,6 @@ family-doctor/
 
 ## 开发
 
-- 后端测试：`python tests/run_tests.py`
 - 前端构建：`cd frontend && npm run build`
 - 接口文档：运行后访问 `http://127.0.0.1:8000/docs`
 - 版本号：`app/config.py`、`frontend/package.json` 保持一致；`/api/health` 返回当前版本
