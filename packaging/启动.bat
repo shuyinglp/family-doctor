@@ -25,13 +25,19 @@ echo [1/3] 首次启动：正在创建 Python 环境并安装依赖...
 echo 需要联网，约 2-5 分钟，请耐心等待...
 echo.
 
-rem Detect a real Python (skip Windows Store alias stubs)
+rem Detect a real, WORKING Python (skip Windows Store alias stubs and broken installs missing python311.dll)
 set "LAUNCHER="
-py -3 -c "import sys" >nul 2>nul
+set "PYPROBE=%TEMP%\fd-pyprobe.txt"
+py -3 -c "import sys; print(sys.version)" >"%PYPROBE%" 2>nul
+findstr /r /c:"[0-9]\.[0-9]" "%PYPROBE%" >nul 2>nul
 if not errorlevel 1 set "LAUNCHER=py -3"
+del /q "%PYPROBE%" >nul 2>nul
 if defined LAUNCHER goto :have_python
-python -c "import sys" >nul 2>nul
+python -c "import sys; print(sys.version)" >"%PYPROBE%" 2>nul
+findstr /r /c:"[0-9]\.[0-9]" "%PYPROBE%" >nul 2>nul
 if not errorlevel 1 set "LAUNCHER=python"
+del /q "%PYPROBE%" >nul 2>nul
+if defined LAUNCHER goto :have_python
 :have_python
 if not defined LAUNCHER goto :no_python
 goto :make_venv
@@ -71,6 +77,16 @@ pause
 exit /b 0
 
 :venv_fail
+if defined FD_AUTOINSTALLED goto :venv_fail_real
+set "FD_AUTOINSTALLED=1"
+echo.
+echo [提示] 本机 Python 运行环境异常（可能缺少 python311.dll 等组件），正在自动下载安装一个可用的 Python...
+call "%~dp0install_python.bat"
+if errorlevel 1 goto :venv_fail_real
+if defined PY_EXE set "LAUNCHER=%PY_EXE%"
+goto :make_venv
+
+:venv_fail_real
 echo.
 echo [错误] 已找到 Python，但创建运行环境失败.
 echo 请关闭后重试；若仍失败，请重新安装 Python 3.11+ 并勾选 Add Python to PATH.
