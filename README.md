@@ -64,6 +64,15 @@ cd frontend && npm install && npm run dev   # http://127.0.0.1:5173
 
 也可以由后端统一托管前端：`cd frontend && npm run build`，然后只启动后端，访问 `http://127.0.0.1:8000`。
 
+**桌面版（推荐给非技术用户）**：内置浏览器窗口，双击桌面图标即开，无需输入网址。
+
+```bash
+python desktop.py                 # 启动桌面应用（WebView2 内核，自动起服务）
+python scripts/install_shortcut.py  # 在桌面创建「智能家庭健康管理」图标
+```
+
+> 桌面版依赖 `pywebview`（已含在 `requirements-p1.txt`）。Windows 需要系统带 WebView2 运行时（Win11 自带）。
+
 **Docker**：
 
 ```bash
