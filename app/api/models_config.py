@@ -61,9 +61,19 @@ def list_presets():
 
 
 @router.post("/list", response_model=ModelListResult)
-def list_provider_models(payload: ModelListRequest):
-    """按服务商地址（base_url + 可选 api_key）查询可用模型清单，用于「模型名称」自动补全。"""
-    models, message = list_models_for_endpoint(payload.base_url, payload.api_key)
+def list_provider_models(payload: ModelListRequest, db: Session = Depends(get_db)):
+    """按服务商地址（base_url + 可选 api_key）查询可用模型清单，用于「模型名称」自动补全。
+
+    编辑已保存的配置时 API Key 输入框留空：用 config_id 复用库里已保存的密钥。
+    """
+    api_key = payload.api_key
+    if not api_key and payload.config_id:
+        config = db.get(ModelConfig, payload.config_id)
+        if config is not None:
+            api_key = config.api_key
+    if not api_key and "api.openai.com" in (payload.base_url or ""):
+        return ModelListResult(ok=False, models=[], message="未填写 API Key：OpenAI 需要密钥才能查询模型列表")
+    models, message = list_models_for_endpoint(payload.base_url, api_key)
     return ModelListResult(ok=not message, models=models, message=message)
 
 

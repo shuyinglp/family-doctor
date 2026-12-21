@@ -1916,13 +1916,18 @@ export default function App() {
     setModelFetchMsg('')
     setModelOptions([])
     try {
-      const res = await api<{ ok: boolean; models: string[]; message: string }>('/models/list', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key }))
+      const res = await api<{ ok: boolean; models: string[]; message: string }>('/models/list', jsonInit('POST', { base_url: modelForm.base_url, api_key: modelForm.api_key, config_id: modelForm.id || undefined }))
       if (res.ok && res.models.length) {
         setModelOptions(res.models)
         setModelFetchMsg(`已获取 ${res.models.length} 个模型，请从下拉中选择`)
         if (!res.models.includes(modelForm.model) && res.models.length === 1) setModelForm((f) => ({ ...f, model: res.models[0] }))
       } else {
-        setModelFetchMsg(res.message || '未获取到模型列表，请检查服务地址与 API Key')
+        const raw = res.message || '未获取到模型列表'
+        // 把技术错误翻译成一句人话，避免用户看不懂 ProxyError/401 就像"程序坏了"
+        let hint = raw
+        if (/401|Authentication|authentication/i.test(raw)) hint = 'API Key 未填写或不正确（401）：请确认已填入该服务商的 Key 再点「获取模型」。' + raw
+        else if (/Proxy|Bad Gateway|502|Timeout|timed out|Connect/i.test(raw)) hint = '当前网络无法直连该服务商（' + raw + '）。常见原因：本机开了代理但代理不通，或该服务商需代理才能访问。可先填「模型名称」手动保存，稍后再试。'
+        setModelFetchMsg(hint)
       }
     } catch (err) { setModelFetchMsg((err as Error).message) }
     finally { setBusy('') }

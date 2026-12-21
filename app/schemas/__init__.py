@@ -702,10 +702,14 @@ class ModelTestResult(BaseModel):
 
 
 class ModelListRequest(BaseModel):
-    """按服务商地址查询可用模型清单（填 base_url + 可选 api_key）。"""
+    """按服务商地址查询可用模型清单（填 base_url + 可选 api_key）。
+
+    config_id 用于编辑已保存配置时（API Key 留空）复用库里的密钥。
+    """
 
     base_url: str
     api_key: str = ""
+    config_id: int | None = None
 
 
 class ModelListResult(BaseModel):
