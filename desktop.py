@@ -68,10 +68,25 @@ def _wait_ready(url: str, timeout: float = 30.0) -> bool:
     return False
 
 
+def _hide_console() -> None:
+    """Windows：隐藏控制台窗口（改用 python.exe 启动时避免露出黑框）。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+    except Exception:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="智能家庭健康管理 桌面版")
     parser.add_argument("--port", type=int, default=0, help="指定端口（默认自动）")
     parser.add_argument("--no-gui", action="store_true", help="只启动服务，不打开窗口")
+    parser.add_argument("--hide-console", action="store_true", help="启动后隐藏控制台窗口")
     args = parser.parse_args()
 
     port = args.port or _free_port()
@@ -91,6 +106,9 @@ def main() -> int:
         except KeyboardInterrupt:
             pass
         return 0
+
+    if args.hide_console:
+        _hide_console()
 
     import webview
 

@@ -20,20 +20,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _find_pythonw() -> Path | None:
-    """定位桌面版要用的 pythonw（无控制台窗口）。"""
-    # 1) 发布包 / 本项目里的 .venv
+    """定位桌面版要用的 python（用 python.exe + --hide-console，不用 pythonw）。"""
     for cand in (
-        ROOT / ".venv" / "Scripts" / "pythonw.exe",
         ROOT / ".venv" / "Scripts" / "python.exe",
+        ROOT / ".venv" / "Scripts" / "pythonw.exe",
     ):
         if cand.exists():
             return cand
-    # 2) 当前解释器同目录的 pythonw
     exe = Path(sys.executable)
-    pw = exe.with_name("pythonw.exe")
-    if pw.exists():
-        return pw
-    return exe if exe.exists() else None
+    if exe.exists():
+        return exe
+    return None
 
 
 def _desktop_dir() -> Path | None:
@@ -74,7 +71,7 @@ def main() -> int:
     ps_body = f"""$ws = New-Object -ComObject WScript.Shell
 $sc = $ws.CreateShortcut("{link}")
 $sc.TargetPath = "{python_exe}"
-$sc.Arguments = '"{desktop_py}"'
+$sc.Arguments = '"{desktop_py}" --hide-console'
 $sc.WorkingDirectory = "{ROOT}"
 $sc.Description = "智能家庭健康管理 · 桌面版"
 $sc.IconLocation = "{icon},0"
