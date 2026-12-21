@@ -46,6 +46,8 @@ export interface ReportBrief {
   abnormal_count: number
   observation_count: number
   file_url: string
+  /** 用户体验5：该报告的指标名清单（时间线关键字搜索用） */
+  item_names?: string[]
   summaries: {
     id: number
     summary_type: 'overall' | 'abnormal' | 'followup'

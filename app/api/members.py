@@ -1,12 +1,26 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Member
+from ..models import Member, Observation, Reminder, Report, TimelineNode
 from ..schemas import MemberCreate, MemberOut, MemberUpdate
 from ..services.purge import purge_member
 
 router = APIRouter(prefix="/members", tags=["members"])
+
+
+@router.get("/{member_id}/impact")
+def member_delete_impact(member_id: int, db: Session = Depends(get_db)):
+    """删除成员前的影响范围：列出会被级联清理的各表数量。"""
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    return {
+        "reports": [r[0] for r in db.query(Report.id).filter(Report.member_id == member_id).all()],
+        "observations": [o[0] for o in db.query(Observation.id).filter(Observation.member_id == member_id).all()],
+        "nodes": {"total": db.query(func.count(TimelineNode.id)).filter(TimelineNode.member_id == member_id).scalar() or 0},
+        "reminders": [r[0] for r in db.query(Reminder.id).filter(Reminder.member_id == member_id).all()],
+    }
 
 
 @router.get("", response_model=list[MemberOut])

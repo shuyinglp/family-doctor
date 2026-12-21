@@ -150,6 +150,7 @@ export interface Evidence {
   index: number
   observation_id: number
   report_id: number | null
+  page_no?: number | null
   member_id: number
   label: string
   item_name: string

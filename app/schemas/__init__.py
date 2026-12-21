@@ -212,6 +212,8 @@ class ReportBriefOut(ORMModel):
     abnormal_count: int
     file_url: str
     summaries: list[ReportSummaryOut] = Field(default_factory=list)
+    # 用户体验5：时间线关键字搜索用——该报告的指标名清单
+    item_names: list[str] = Field(default_factory=list)
     # 段内报告清单专用：报告节点自身的日期与精度（供段时间轴渲染）
     node_event_date: date | None = None
     node_date_precision: str | None = None

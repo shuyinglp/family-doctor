@@ -131,6 +131,19 @@ def delete_report(report_id: int, db: Session = Depends(get_db)):
     purge_report(db, report_id)
 
 
+@router.get("/{report_id}/impact")
+def report_delete_impact(report_id: int, db: Session = Depends(get_db)):
+    """删除报告前的影响范围：报告、指标、摘要、时间线节点各多少条会被清理。"""
+    report = db.get(Report, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    return {
+        "observations": db.query(Observation.id).filter(Observation.report_id == report_id).count(),
+        "summaries": db.query(ReportSummary.id).filter(ReportSummary.report_id == report_id).count(),
+        "nodes": db.query(TimelineNode.id).filter(TimelineNode.report_id == report_id).count(),
+    }
+
+
 @router.get("/{report_id}/summaries", response_model=list[ReportSummaryOut])
 def list_report_summaries(report_id: int, db: Session = Depends(get_db)):
     if db.get(Report, report_id) is None:

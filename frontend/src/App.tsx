@@ -296,7 +296,7 @@ const emptyObservation = {
   ref_low: '', ref_high: '', ref_text: '', measured_at: new Date().toISOString().slice(0, 10),
 }
 
-interface AttentionRow { member_id: number; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string }
+interface AttentionRow { member_id: number; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string; severity?: 'high' | 'mild' }
 interface RecentNode {
   id: number; member_id: number; title: string; date: string; end_date: string; kind: string; eventType: string
   report_id: number | null; hospital: string; reportCount: number
@@ -604,17 +604,39 @@ function BodyFigure({ profile, active, selected, onPick }: { profile: HealthProf
 }
 
 /** v5.28 健康摘要卡：AI 生成的长摘要默认折叠（只显示结论摘要一行），展开再看趋势/异常/需关注，避免长文占满成员主页。 */
-function SummaryCard({ summaryInsight, content, manualDates, onTrend, onReports, onImport }: {
+function SummaryCard({ summaryInsight, content, evidence, manualDates, onTrend, onReports, onImport, onCite }: {
   summaryInsight: Insight | null
   content: SummaryContent
+  evidence: Evidence[]
   manualDates: Set<string>
   onTrend: () => void
   onReports: () => void
   onImport: () => void
+  onCite: (index: number) => void
 }) {
   // v5.29：默认展开（不再折叠）——折叠会让左栏变矮、与右栏高度不齐、留下大片空白，失去意义。
   // 内容较长时卡片自然向下延展，由页面整体滚动承载；两栏用 align-items:start 各自贴顶。
   const hasText = !!summaryInsight && (!!content.summary || content.trends.length > 0 || content.attention.length > 0)
+  // 「证据 5、56、68」这类引用：把编号渲染成可点击的页码胶囊，点开原件并定位到对应页
+  const evByIndex = new Map(evidence.map((e) => [e.index, e]))
+  const renderLead = (text: string) => {
+    if (!text.includes('证据')) return text
+    const parts = text.split(/(证据\s*[\d、,，\s]+)/g)
+    return parts.map((part, i) => {
+      if (!/^证据/.test(part)) return <span key={i}>{part}</span>
+      const nums = (part.match(/\d+/g) || []).map(Number).filter((n) => evByIndex.has(n))
+      if (nums.length === 0) return <span key={i}>{part}</span>
+      return <span key={i}>
+        {part.replace(/证据\s*[\d、,，\s]+/, '')}
+        <span className="cite-pill-wrap">证据
+          {nums.map((n, k) => {
+            const ev = evByIndex.get(n)!
+            return <button key={n} className="cite-pill" title={`${ev.item_name} · ${ev.value}${ev.unit} · ${ev.date}${ev.page_no ? ` · 第 ${ev.page_no} 页` : ''}`} onClick={() => onCite(n)}>{n}</button>
+          })}
+        </span>
+      </span>
+    })
+  }
   return <div className="card summary-card">
     <div className="card-head">
       <h2 className="card-title">健康摘要 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· AI 辅助生成，仅供参考</span></h2>
@@ -623,13 +645,13 @@ function SummaryCard({ summaryInsight, content, manualDates, onTrend, onReports,
     </div>
     {!summaryInsight && <div className="empty-guide"><p className="muted">{manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。'}</p><button className="btn sm accent" onClick={onImport}><Icon name="upload" />导入报告</button></div>}
     {summaryInsight && <>
-      {content.summary && <p className="summary-lead">{content.summary}</p>}
+      {content.summary && <p className="summary-lead">{renderLead(content.summary)}</p>}
       {content.trends.length > 0 && <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ')}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onTrend}>1</a>}</div>}
       {content.attention.length > 0 && <div className="summary-block"><div className="summary-label">异常项</div><p style={{ margin: 0 }}>{content.attention.map((t) => t.text).join(' ')}</p><a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onReports}>2</a></div>}
       {content.questions.length > 0 && <div className="summary-block"><div className="summary-label">需关注</div><p style={{ margin: 0 }}>{content.questions.join('；')}</p></div>}
       {!content.summary && content.trends.length === 0 && content.attention.length === 0 && content.questions.length === 0 && <p style={{ margin: 0 }} className="muted">摘要暂无内容。</p>}
     </>}
-    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>摘要基于历史体检报告生成，不含诊断结论；以医生面诊为准。</p>
+    <p className="muted" style={{ fontSize: 11, margin: '10px 0 0' }}>摘要基于历史体检报告生成，不含诊断结论；以医生面诊为准。点击「证据」编号可打开对应报告原件。</p>
   </div>
 }
 
@@ -899,6 +921,7 @@ export default function App() {
   const [tlView, setTlView] = useState<'grouped' | 'flat'>('grouped')
   const [tlYear, setTlYear] = useState('')
   const [tlYears, setTlYears] = useState<string[]>([])
+  const [tlQuery, setTlQuery] = useState('')
   const [tlOpen, setTlOpen] = useState<number[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
   // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
@@ -906,6 +929,7 @@ export default function App() {
   const [hpLoading, setHpLoading] = useState(false)
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
+  const [trendQuery, setTrendQuery] = useState('')
   const [trendRange, setTrendRange] = useState(0)
   const [memberForm, setMemberForm] = useState(emptyMember)
   const [memberEditing, setMemberEditing] = useState(false)
@@ -1014,6 +1038,7 @@ export default function App() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [pageLoading, setPageLoading] = useState(false)
   // F9：摘要生成进度（秒）与失败原因（本地兜底时来自 content.fallback_reason）
   const [summaryElapsed, setSummaryElapsed] = useState(0)
   const [summaryError, setSummaryError] = useState('')
@@ -1034,6 +1059,7 @@ export default function App() {
   async function load(target: Page = page) {
     try {
       setError('')
+      setPageLoading(true)
       const [m, s] = await Promise.all([api<Member[]>('/members'), api<Stats>('/data/stats')])
       setMembers(m)
       setStats(s)
@@ -1049,7 +1075,10 @@ export default function App() {
         const lists = await Promise.all(m.map((x) => api<Observation[]>(`/observations?member_id=${x.id}`).catch(() => [] as Observation[])))
         const rows: AttentionRow[] = lists.flat().filter((o) => o.flag === 'high' || o.flag === 'low').map((o) => ({
           member_id: o.member_id, item_name: o.item_name, value_raw: o.value_raw, unit: o.unit, flag: o.flag, ref_text: o.ref_text, measured_at: o.measured_at,
+          severity: attentionSeverity(o),
         }))
+        // 用户体验7：严重度高的排前面（超出参考区间越多越靠前），轻微偏高放后面
+        rows.sort((a, b) => (a.severity === b.severity ? b.measured_at.localeCompare(a.measured_at) : (a.severity === 'high' ? -1 : 1)))
         setAttentionRows(rows)
       }
       if (target === 'member' && selectedMember) {
@@ -1133,8 +1162,21 @@ export default function App() {
       }
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      setPageLoading(false)
     }
   }
+
+  // 用户体验3：切换成员时清掉上一位成员的数据，避免短暂展示旧成员内容造成误读
+  useEffect(() => {
+    setObservations([])
+    setInsights([])
+    setHealthProfile(null)
+    setRecentNodes([])
+    setRecentTotal(0)
+    setTrend([])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMember])
 
   useEffect(() => { void load(page) }, [page, selectedMember, trendItem])
 
@@ -1377,8 +1419,22 @@ export default function App() {
     } catch (err) { setError((err as Error).message) }
   }
 
+  // 业务功能5：删除前给出明确的二次确认弹窗，逐一列出会被级联清理的内容与数量
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'report' | 'member'; title: string; items: { label: string; count: number }[]; onConfirm: () => void } | null>(null)
+
   async function deleteReport(r: Report) {
-    if (!window.confirm(`确认删除报告「${r.original_name}」及其关联指标与结论？不可恢复。`)) return
+    const impact = await api<{ observations: number; summaries: number; nodes: number }>(`/reports/${r.id}/impact`).catch(() => null)
+    const items = [
+      { label: '报告原件文件与记录', count: 1 },
+      { label: '关联指标（观察值）', count: impact?.observations ?? observations.filter((o) => o.report_id === r.id).length },
+      { label: '报告摘要/结论', count: impact?.summaries ?? 1 },
+      { label: '时间线节点', count: impact?.nodes ?? timelineNodes.filter((n) => n.report_id === r.id).length },
+    ].filter((x) => x.count > 0)
+    setConfirmDelete({ kind: 'report', title: `报告「${r.original_name}」`, items, onConfirm: () => void doDeleteReport(r) })
+  }
+
+  async function doDeleteReport(r: Report) {
+    setConfirmDelete(null)
     try {
       await api(`/reports/${r.id}`, { method: 'DELETE' })
       setNotice('报告及关联数据已删除')
@@ -1388,7 +1444,19 @@ export default function App() {
   }
 
   async function deleteMember(m: Member) {
-    if (!window.confirm(`确认删除成员「${m.name}」及其全部数据？不可恢复。`)) return
+    const after = await api<{ nodes?: { total?: number }; observations?: unknown[]; reports?: Report[]; reminders?: unknown[] }>(`/members/${m.id}/impact`).catch(() => null)
+    const mr = reports.filter((r) => r.member_id === m.id)
+    const items = after ? [
+      { label: '报告（含原件文件）', count: after.reports?.length ?? mr.length },
+      { label: '指标（观察值）', count: after.observations?.length ?? 0 },
+      { label: '时间线节点', count: after.nodes?.total ?? 0 },
+      { label: '复查提醒', count: after.reminders?.length ?? 0 },
+    ].filter((x) => x.count > 0) : [{ label: '全部报告、指标、时间线、提醒与摘要', count: 1 }]
+    setConfirmDelete({ kind: 'member', title: `成员「${m.name}」`, items, onConfirm: () => void doDeleteMember(m) })
+  }
+
+  async function doDeleteMember(m: Member) {
+    setConfirmDelete(null)
     try {
       await api(`/members/${m.id}`, { method: 'DELETE' })
       if (selectedMember === m.id) setSelectedMember(0)
@@ -1922,6 +1990,14 @@ export default function App() {
     return `还有 ${days} 天`
   }
 
+  // 用户体验7：需关注指标按严重度分级——超出参考区间 >10% 记为「明显」，其余（略超/边界）记为「轻微」，轻微项排在后面
+  function attentionSeverity(o: Observation): 'high' | 'mild' {
+    if (o.value_num == null) return 'mild'
+    if (o.flag === 'high' && o.ref_high != null && o.ref_high !== 0) return o.value_num > o.ref_high * 1.1 ? 'high' : 'mild'
+    if (o.flag === 'low' && o.ref_low != null && o.ref_low !== 0) return o.value_num < o.ref_low * 0.9 ? 'high' : 'mild'
+    return 'mild'
+  }
+
   // ── 1. 家庭总览 ──────────────────────────────────────────────
   // v5.3：家庭总览不再重复放「对话界面」（问医生页已有完整对话 + 会话列表）；
   // 首页只保留速览信息，顶部一个「问医生」按钮直达。
@@ -1932,6 +2008,9 @@ export default function App() {
     const openReminders = reminders.filter((r) => r.status !== 'done')
     const recentEvents = recentNodes.slice(0, 4)
     const needCount = attentionRows.length
+    const majorRows = attentionRows.filter((o) => o.severity !== 'mild')
+    const mildRows = attentionRows.filter((o) => o.severity === 'mild')
+    const rowAbnormal = (memberId: number) => attentionRows.filter((o) => o.member_id === memberId).length
     return <>
       {/* v5.27 家庭总览重排：页头 + 关键数字 → 双栏（左：需要关注 / 右：待办与截止提醒）→ 家庭成员 → 全家时间线 */}
       <div className="page-head">
@@ -1950,10 +2029,16 @@ export default function App() {
       <div className="home-grid">
         {/* 左：全家的「需要关注」——最重要，放最上面左侧 */}
         <div className="card focus-card">
-          <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>来自最近一次检查 · 点击直达指标</span><span className="spacer" /><span className="tag neg">{needCount} 项</span></div>
+          <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="muted" style={{ fontSize: 12 }}>按严重度排序 · 明显项在前</span><span className="spacer" /><span className="tag neg">{needCount} 项</span></div>
           <ul className="ul-reset">
-            {attentionRows.slice(0, 5).map((o, i) => <li className="list-row" key={i}>
-              <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
+            {majorRows.slice(0, 5).map((o, i) => <li className="list-row" key={`maj-${i}`}>
+              <span className="dot neg" />
+              <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">明显异常 · 参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
+              <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
+            </li>)}
+            {mildRows.slice(0, Math.max(0, 5 - Math.min(5, majorRows.length))).map((o, i) => <li className="list-row" key={`mild-${i}`}>
+              <span className="dot warn" />
+              <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">轻微偏离 · 参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
               <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
             </li>)}
             {attentionRows.length === 0 && <li className="list-row muted">暂无需关注指标，继续保持。</li>}
@@ -1983,10 +2068,11 @@ export default function App() {
         <div className="grid-members home-members">
           {members.map((m) => {
             const hasReport = reports.some((r) => r.member_id === m.id)
+            const abn = rowAbnormal(m.id)
             return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
               <span className="avatar">{avatarChar(m.name)}</span>
-              <span className="member-meta"><span className="member-name">{m.name} <span className="member-relation">{m.relation || '成员'}</span></span><span className="member-line">{memberInfo(m)}</span>
-                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{hasReport ? '状态平稳' : '待导入报告'}</span></span>
+              <span className="member-meta"><span className="member-name">{m.name} <span className="member-relation">{m.relation || '成员'}</span>{abn > 0 && <span className="tag neg member-abn-badge">{abn} 项需关注</span>}</span><span className="member-line">{memberInfo(m)}</span>
+                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{!hasReport ? '待导入报告' : abn > 0 ? '有异常指标' : '状态平稳'}</span></span>
               </span>
             </button>
           })}
@@ -2062,7 +2148,12 @@ export default function App() {
               })}
             </div>
           </div>
-          <SummaryCard summaryInsight={summaryInsight} content={content} manualDates={manualDates} onTrend={() => setPage('trend')} onReports={() => setPage('reports')} onImport={() => setPage('import')} />
+          <SummaryCard summaryInsight={summaryInsight} content={content} evidence={evid} manualDates={manualDates} onTrend={() => setPage('trend')} onReports={() => setPage('reports')} onImport={() => setPage('import')} onCite={(n) => {
+            const ev = evid.find((e) => e.index === n)
+            if (!ev) return
+            if (ev.report_id) { const r = reports.find((x) => x.id === ev.report_id); if (r) { openViewer(r, ev.page_no ?? null); return } }
+            setNotice(`证据 ${n}：${ev.item_name} ${ev.value}${ev.unit}（${ev.date}）${ev.page_no ? ` · 第 ${ev.page_no} 页` : ''}，该记录来自手动录入或已删除报告，无法打开原件`)
+          }} />
         </div>
         <div className="stack">
           <div className="card member-attention">
@@ -2101,7 +2192,13 @@ export default function App() {
   // ── 3. 健康时间线（严格对齐原型 §550-635）──────────────────────
   function renderTimeline() {
     // v5.32 时间线重排：年度章节（左侧大年份+时间轴）→ 月份 → 普通卡片（时间段与时间点同款，段内报告展开查看）
-    const counts = timelineNodes.reduce<Record<string, number>>((acc, n) => {
+    // 用户体验5：关键字搜索（事件标题/机构/摘要/指标名都可命中），在前端对已加载节点做过滤
+    const tlQ = tlQuery.trim().toLowerCase()
+    const visibleNodes = tlQ ? timelineNodes.filter((n) => {
+      const hay = [n.title, n.summary || '', n.report?.hospital || '', n.location || '', n.event_type || '', n.episode_type || '', ...(n.report?.summaries || []).map((s) => s.text), ...(n.report?.item_names || []), ...(n.reports || []).flatMap((r) => r.item_names || [])].join(' ').toLowerCase()
+      return hay.includes(tlQ)
+    }) : timelineNodes
+    const counts = visibleNodes.reduce<Record<string, number>>((acc, n) => {
       const t = n.event_type || n.episode_type || 'other'
       acc[t] = (acc[t] || 0) + 1
       return acc
@@ -2109,7 +2206,7 @@ export default function App() {
     const MONTH_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
     type TlMonth = { key: string; year: string; month: number; label: string; cross: boolean; nodes: TimelineNode[] }
     const byKey = new Map<string, TlMonth>()
-    for (const n of timelineNodes) {
+    for (const n of visibleNodes) {
       const d = n.event_date || n.start_date || ''
       const year = d ? d.slice(0, 4) : ''
       const m = d ? Number(d.slice(5, 7)) : 0
@@ -2122,7 +2219,7 @@ export default function App() {
       entry.nodes.push(n)
     }
     // 时间段跨月：把所在月份标签写成「8 – 9 月」+ 跨月角标（挂起始月，起始月不存在时用结束月）
-    for (const n of timelineNodes) {
+    for (const n of visibleNodes) {
       if (n.node_kind !== 'episode') continue
       const sd = n.start_date || ''
       const ed = n.end_date || ''
@@ -2226,12 +2323,13 @@ export default function App() {
         <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
       </div>
       <div className="tl-viewbar">
+        <div className="tl-search"><Icon name="search" /><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标" aria-label="搜索时间线" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
         <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件类型</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
         <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
         <select className="field" aria-label="年份" value={tlYear} onChange={(e) => setTlYear(e.target.value)}><option value="">全部年份</option>{tlYears.map((y) => <option key={y} value={y}>{y} 年</option>)}</select>
         <div className="segmented" role="group" aria-label="展示方式"><button className={tlView === 'grouped' ? 'active' : ''} onClick={() => setTlView('grouped')}>聚合</button><button className={tlView === 'flat' ? 'active' : ''} onClick={() => setTlView('flat')}>平铺</button></div>
         <span className="spacer" style={{ flex: 1 }} />
-        <span className="muted" style={{ fontSize: 12 }}>共 {timelineNodes.length} 条 · 由体检报告与手动体检数据自动生成</span>
+        <span className="muted" style={{ fontSize: 12 }}>{tlQ ? `搜索到 ${visibleNodes.length} 条` : `共 ${timelineNodes.length} 条`} · 由体检报告与手动体检数据自动生成</span>
       </div>
       <div className="two-col">
         <div>
@@ -2259,7 +2357,7 @@ export default function App() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">事件分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {timelineNodes.length} 条</span></div>
+            <div className="card-head"><h2 className="card-title">事件分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {visibleNodes.length} 条</span></div>
             <ul className="ul-reset">{Object.entries(counts).map(([t, c]) => <li className="list-row" key={t}><span className="dot accent" /><span className="grow">{EVENT_LABEL[t] || t}</span><span className="num muted">{c}</span></li>)}
               {Object.keys(counts).length === 0 && <li className="list-row muted">暂无事件</li>}
             </ul>
@@ -2306,6 +2404,12 @@ export default function App() {
     const ITEM_LABEL: Record<string, string> = { GLU: '空腹血糖', LDL_C: '低密度脂蛋白胆固醇', TC: '总胆固醇', HGB: '血红蛋白', CREA: '肌酐', UA: '血清尿酸', TG: '甘油三酯', ALT: '谷丙转氨酶', AST: '谷草转氨酶', GGT: 'γ-谷氨酰转肽酶', ALP: '碱性磷酸酶', TBA: '总胆汁酸', LDH: '乳酸脱氢酶', UREA: '血清尿素', CYSC: '胱抑素C', TSH: '促甲状腺激素', FT3: '游离三碘甲状腺原氨酸', FT4: '游离甲状腺素', HDL_C: '高密度脂蛋白', HBA1C: '糖化血红蛋白', LPA: '脂蛋白(a)', WBC: '白细胞计数', RBC: '红细胞计数', HCT: '红细胞比容', MCV: '红细胞平均体积', PLT: '血小板计数', ESR: '红细胞沉降率', CEA: '癌胚抗原', AFP: '甲胎蛋白', SG: '尿比重', PH: '尿酸碱度', BMI: '体重指数', WEIGHT: '体重', HEIGHT: '身高', SBP: '收缩压', DBP: '舒张压', PULSE: '脉搏' }
     const TREND_ITEMS = [['GLU', '空腹血糖'], ['LDL_C', '低密度脂蛋白胆固醇'], ['TC', '总胆固醇'], ['HGB', '血红蛋白'], ['CREA', '肌酐'], ['UA', '血清尿酸']]
     const memberObs = observations.filter((o) => o.member_id === selectedMember && !o.superseded_by_id)
+    // 可选指标 = 常用指标 + 该成员档案里出现过的其他指标（去重，保持常用在前）
+    const trendItemMap = new Map<string, string>(TREND_ITEMS as [string, string][])
+    for (const o of memberObs) if (!trendItemMap.has(o.item_code)) trendItemMap.set(o.item_code, ITEM_LABEL[o.item_code] || o.item_name)
+    const trendItemOptions = [...trendItemMap.entries()].map(([code, label]) => ({ code, label }))
+    const trendQ = trendQuery.trim().toLowerCase()
+    const filteredTrendItems = trendQ ? trendItemOptions.filter((x) => x.label.toLowerCase().includes(trendQ) || x.code.toLowerCase().includes(trendQ)) : trendItemOptions
     const itemObs = memberObs.filter((o) => o.item_code === trendItem)
     const latestObs = itemObs.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at))[0]
     const refObs = itemObs.find((o) => o.ref_low !== null || o.ref_high !== null) ?? latestObs
@@ -2340,6 +2444,22 @@ export default function App() {
       ? points.map((_, i) => i)
       : [0, Math.floor((points.length - 1) / 4), Math.floor((points.length - 1) / 2), Math.floor(3 * (points.length - 1) / 4), points.length - 1]
     const child = members.find((m) => m.birth_date && ageMonths(m.birth_date) < 144)
+    // 业务功能4：趋势文字解读——相对上次变化、是否跨过参考区间、整体方向
+    const fmt = (v: number) => Number(v.toFixed(2)).toString()
+    const latest = points[points.length - 1]
+    const prev = points.length > 1 ? points[points.length - 2] : null
+    const refStatusOf = (v: number): 'high' | 'low' | 'normal' | null => {
+      if (refLow === null && refHigh === null) return null
+      if (refHigh !== null && v > refHigh) return 'high'
+      if (refLow !== null && v < refLow) return 'low'
+      return 'normal'
+    }
+    const statusText = (s: 'high' | 'low' | 'normal' | null) => s === 'high' ? '高' : s === 'low' ? '低' : s === 'normal' ? '正常' : '—'
+    const trendDelta = latest && prev ? ((latest.value - prev.value) / prev.value * 100) : null
+    const firstVsLast = points.length > 1 ? ((latest.value - points[0].value) / points[0].value * 100) : null
+    const curStatus = latest ? refStatusOf(latest.value) : null
+    const prevStatus = prev ? refStatusOf(prev.value) : null
+    const statusChanged = curStatus && prevStatus && curStatus !== prevStatus
     return <>
       <div className="page-head">
         <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}</p></div>
@@ -2358,6 +2478,15 @@ export default function App() {
           <div className="chart-wrap">
             <div className="card-head"><h2 className="card-title">{ITEM_LABEL[trendItem] || trendItem} · {unit || 'mmol/L'}</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>参考区间 {refText}</span></div>
             {blockedCount > 0 && <p className="muted" style={{ margin: '0 0 8px', fontSize: 12 }}>另有 {blockedCount} 条记录单位未识别（{rawUnit || '无单位'}），暂不参与趋势对比。</p>}
+            {points.length > 0 && latest && <div className="trend-verdict">
+              <div className="trend-verdict-head"><span className="summary-label" style={{ margin: 0 }}>变化解读</span><span className="muted" style={{ fontSize: 11 }}>自动计算 · 仅供健康管理参考</span></div>
+              <ul className="ul-reset trend-verdict-list">
+                {prev && trendDelta !== null && <li>较上次（{prev.date}）{trendDelta >= 0 ? '上升' : '下降'} <b>{Math.abs(trendDelta).toFixed(1)}%</b>（{fmt(prev.value)} → {fmt(latest.value)} {unit}）</li>}
+                {!prev && <li>目前仅有 1 次记录，需至少 2 次才能比较变化。</li>}
+                {curStatus && <li>本次结果 <b>{statusText(curStatus)}</b>{curStatus === 'high' ? '（高于参考上限 ' + refHigh + '）' : curStatus === 'low' ? '（低于参考下限 ' + refLow + '）' : '（在参考区间内）'}{statusChanged ? `，较上次由 ${statusText(prevStatus)} 变为 ${statusText(curStatus)}` : ''}</li>}
+                {firstVsLast !== null && firstVsLast !== trendDelta && Math.abs(firstVsLast) > 0.05 && <li>与首测（{points[0].date}）相比{firstVsLast >= 0 ? '上升' : '下降'} {Math.abs(firstVsLast).toFixed(1)}%</li>}
+              </ul>
+            </div>}
             {points.length ? <svg viewBox="0 0 720 300" role="img" aria-label={`${ITEM_LABEL[trendItem] || trendItem}趋势图`} style={{ width: '100%', height: 'auto' }}>
               <line x1="48" y1="40" x2="48" y2="252" stroke="rgba(31,27,22,.12)" />
               <line x1="48" y1="252" x2="700" y2="252" stroke="rgba(31,27,22,.12)" />
@@ -2382,10 +2511,11 @@ export default function App() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">选择指标</h2></div>
-            <div className="state-line" style={{ marginBottom: 12 }}><Icon name="search" /><span className="muted">搜索指标</span></div>
-            <ul className="ul-reset">
-              {TREND_ITEMS.map(([code, label]) => <li className="list-row" key={code} style={{ cursor: 'pointer' }} onClick={() => setTrendItem(code)}><span className={`dot ${code === trendItem ? 'accent' : ''}`} /><span className="grow">{label}</span><span className="num muted">{memberObs.filter((o) => o.item_code === code).length}</span></li>)}
+            <div className="card-head"><h2 className="card-title">选择指标</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {trendItemOptions.length} 项</span></div>
+            <div className="trend-search"><Icon name="search" /><input className="field" value={trendQuery} onChange={(e) => setTrendQuery(e.target.value)} placeholder="搜索指标名称或编码，如 尿酸 / UA" aria-label="搜索指标" /></div>
+            <ul className="ul-reset trend-item-list">
+              {filteredTrendItems.map(({ code, label }) => <li className="list-row" key={code} style={{ cursor: 'pointer' }} onClick={() => setTrendItem(code)}><span className={`dot ${code === trendItem ? 'accent' : ''}`} /><span className="grow">{label}</span><span className="num muted">{memberObs.filter((o) => o.item_code === code).length}</span></li>)}
+              {filteredTrendItems.length === 0 && <li className="list-row muted">没有匹配的指标，换个关键词试试</li>}
             </ul>
           </div>
         </div>
@@ -2589,6 +2719,7 @@ export default function App() {
             </div>
             <div className="proof-tools">
               <button className="btn sm" onClick={() => { setCheckedFields(recognized.map((f) => f.id)); setActivePGroup('ok') }}>全选已识别</button>
+              <button className="btn sm" title="高置信（≥0.85）且非异常的字段自动通过，只保留异常与低置信字段人工确认" onClick={() => { setCheckedFields(proofFields.filter((f) => !f.descriptive && f.confidence >= 0.85 && f.flag !== 'high' && f.flag !== 'low').map((f) => f.id)); setActivePGroup('need') }}>批量通过高置信（≥85%）</button>
               <button className="btn sm" onClick={() => { setCheckedFields(needsConfirm.filter((f) => f.flag !== 'normal').map((f) => f.id)); setActivePGroup('need') }}>仅确认异常</button>
               <span className="proof-progress"><strong id="proof-count">{checkedFields.length}</strong> / {proofFields.filter((f) => !f.descriptive).length} 已勾选</span>
             </div>
@@ -3092,12 +3223,16 @@ export default function App() {
         {/* v5.4：顶栏头像组 = 全局「当前查看成员」切换，只切人、不跳页；有成员维度的页面原地刷新。
             问医生是全家级对话（医生掌握全家，可点名提问），不按单个成员过滤，因此该页不显示成员切换。
             上传报告有自己「归属成员」选择；设置在成员列表里管理，也不显示。 */}
-        {page !== 'ai' && page !== 'import' && page !== 'settings' && <div className="member-switch" role="group" aria-label="切换当前成员">{members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}</div>}
+        {page !== 'ai' && page !== 'import' && page !== 'settings' && <div className="member-switch" role="group" aria-label="切换当前查看的成员">
+          <span className="member-switch-label">当前查看：{members.find((m) => m.id === selectedMember)?.name ?? '—'} ▾</span>
+          {members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}
+        </div>}
         <span className="spacer" />
       </header>
       <main className="page active">
         {error && <div className="error">{error}</div>}
         {notice && <div className="disclaimer" style={{ marginBottom: 16 }}>{notice}</div>}
+        {pageLoading && <div className="page-loading" role="status" aria-live="polite"><span className="page-loading-spinner" />正在加载…</div>}
         {RENDERERS[page]()}
       </main>
       <div className="footer-credit">设计参考：unslop · 数据仅保存在本机，仅供健康管理参考，不构成医疗诊断</div>
@@ -3108,6 +3243,28 @@ export default function App() {
       showGotoProof={!!previewDoc?.reportId}
       onGotoProof={gotoProofFromViewer}
     />
+    {confirmDelete && <div className="drawer-backdrop" onClick={() => setConfirmDelete(null)}>
+      <div className="drawer member-drawer" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <strong>{confirmDelete.kind === 'report' ? '删除报告' : '删除家庭成员'}</strong>
+            <div className="muted" style={{ fontSize: 12 }}>此操作不可恢复，请确认影响范围</div>
+          </div>
+          <div className="drawer-actions"><button className="btn sm" onClick={() => setConfirmDelete(null)}>取消</button></div>
+        </div>
+        <div className="member-form">
+          <p style={{ margin: '0 0 8px' }}>将删除{confirmDelete.title}及其关联数据：</p>
+          <ul className="ul-reset" style={{ margin: '0 0 12px', padding: 0 }}>
+            {confirmDelete.items.map((it, i) => <li key={i} className="list-row" style={{ minHeight: 34, padding: '6px 0' }}><span className="grow">{it.label}</span><span className="num tag neg">{it.count}</span></li>)}
+          </ul>
+          <div className="disclaimer" style={{ marginBottom: 12 }}>删除后时间线、综合报告、趋势与提醒中的相关记录会同步移除；参考区间与模型配置不受影响。</div>
+          <div className="member-form-actions">
+            <button className="btn sm danger" autoFocus onClick={() => confirmDelete.onConfirm()}><Icon name="trash" />确认删除</button>
+            <button className="btn sm" type="button" onClick={() => setConfirmDelete(null)}>取消</button>
+          </div>
+        </div>
+      </div>
+    </div>}
     {memberModalOpen && <div className="drawer-backdrop" onClick={closeMemberModal}>
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">

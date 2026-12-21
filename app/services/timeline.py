@@ -325,6 +325,20 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
         stats[row[0]] = (int(row[1] or 0), int(row[2] or 0))
 
     summary_map: dict[int, list[dict[str, Any]]] = {rid: [] for rid in ids}
+    # 用户体验5：时间线按指标名搜索——把每份报告的指标名一并带上（去重、截断），前端据此过滤
+    item_names_map: dict[int, list[str]] = {rid: [] for rid in ids}
+    for row in db.execute(
+        select(Observation.report_id, Observation.item_name)
+        .where(
+            Observation.report_id.in_(ids),
+            Observation.superseded_by_id.is_(None),
+            Observation.item_name.is_not(None),
+        )
+        .order_by(Observation.id)
+    ).all():
+        names = item_names_map.setdefault(row[0], [])
+        if row[1] and row[1] not in names:
+            names.append(row[1])
     summary_order = {"overall": 0, "abnormal": 1, "followup": 2}
     for row in db.execute(select(ReportSummary).where(ReportSummary.report_id.in_(ids))).scalars().all():
         summary_map[row.report_id].append({
@@ -359,6 +373,7 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
             "observation_count": observation_count,
             "file_url": f"/api/reports/{report.id}/file",
             "summaries": summary_map.get(report.id, []),
+            "item_names": item_names_map.get(report.id, []),
         }
     return briefs
 
