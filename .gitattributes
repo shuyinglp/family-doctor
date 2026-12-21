@@ -1,0 +1,3 @@
+# 启动脚本的换行约定（Windows 批处理必须 CRLF；shell 脚本必须 LF）
+packaging/*.bat text eol=crlf
+*.command text eol=lf

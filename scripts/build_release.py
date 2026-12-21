@@ -72,12 +72,15 @@ def _copy_assets(pkg: Path) -> None:
 
 
 def _ensure_wrappers(pkg: Path, version: str, saved: dict[str, bytes]) -> None:
-    """确保一键启动脚本存在（发布目录里手工维护的那几个随包复制）。"""
+    """确保一键启动脚本存在：优先取仓库 packaging/（版本可追溯），再取发布目录里的旧文件。"""
     for name in ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "start.command", "使用说明.txt"):
-        if name in saved:
+        cand = ROOT / "packaging" / name
+        if cand.exists():
+            shutil.copy2(cand, pkg / name)
+        elif name in saved:
             (pkg / name).write_bytes(saved[name])
         else:
-            raise SystemExit(f"缺少启动脚本 {name}，请先准备发布目录 dist-package/family-doctor-v{version}")
+            raise SystemExit(f"缺少启动脚本 {name}：请在 packaging/ 下准备（或发布目录 dist-package/family-doctor-v{version}）")
 
 
 def _make_data_dirs(pkg: Path) -> None:
@@ -89,7 +92,7 @@ def main() -> int:
     version = _read_version()
     pkg = ROOT / "dist-package" / f"family-doctor-v{version}"
 
-    # 先把手工维护的启动脚本读进内存，再重建目录（避免把自己删掉）
+    # 先把发布目录里已有的启动脚本读进内存，再重建目录（避免把自己删掉）
     names = ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "start.command", "使用说明.txt")
     saved: dict[str, bytes] = {}
     for n in names:
