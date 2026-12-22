@@ -139,11 +139,13 @@ async def chat(
         ids = [int(x) for x in json.loads(member_ids or "[]")]
     except Exception:
         ids = []
-    if not ids:
-        raise HTTPException(status_code=422, detail="member_ids 不能为空")
-    existing = db.query(Member.id).filter(Member.id.in_(ids)).all()
-    if len(existing) != len(set(ids)):
-        raise HTTPException(status_code=404, detail="成员不存在")
+    if ids:
+        existing = db.query(Member.id).filter(Member.id.in_(ids)).all()
+        if len(existing) != len(set(ids)):
+            raise HTTPException(status_code=404, detail="成员不存在")
+    else:
+        # 家庭成员为空时也允许提问（例如用户还没添加成员）：自动取当前全部成员（可能为空）
+        ids = [row[0] for row in db.query(Member.id).order_by(Member.id).all()]
     q = (question or "").strip()
     attachment_text = ""
     att_name = attachment_name.strip()

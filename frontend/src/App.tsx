@@ -1634,13 +1634,14 @@ export default function App() {
     }
   }
 
-  async function sendChat(e?: FormEvent) {
+  async function sendChat(e?: FormEvent, textOverride?: string) {
     e?.preventDefault()
     const allIds = members.map((m) => m.id)
-    if (!chatInput.trim() && !chatFile) { setError('请输入问题'); return }
+    const rawInput = (textOverride ?? chatInput).trim()
+    if (!rawInput && !chatFile) { setError('请输入问题'); return }
     if (chatBusy) { setNotice('当前会话还在等待医生回答，可以等它结束，或开启新对话并发提问'); return }
     setChatPending((p) => ({ ...p, [chatSessionId]: true }))
-    const question = chatInput.trim()
+    const question = rawInput
     setChatInput('')
     const taEl = document.querySelector('.doc-textarea') as HTMLTextAreaElement | null
     if (taEl) taEl.style.height = '38px'
@@ -2932,6 +2933,15 @@ export default function App() {
                 {(meta.actions || []).length > 0 && <div className="doc-actions doc-actions-done">
                   {meta.actions!.map((a, i) => <span key={i} className={a.ok ? 'doc-action-done' : 'doc-action-fail'} title={a.message}>
                     <Icon name={a.ok ? 'check' : 'alert'} />{a.message}
+                  </span>)}
+                </div>}
+                {/* P1：智能医生的结构化待补信息 —— 点选项/填日期直接补全，无需打字 */}
+                {(meta.needed || []).length > 0 && <div className="doc-actions doc-needed">
+                  {meta.needed!.map((n, i) => <span className="doc-needed-item" key={i}>
+                    <span className="doc-needed-q">{n.question}</span>
+                    {(n.options || []).map((opt) => <button key={opt} type="button" className="btn sm" onClick={() => void sendChat(undefined, `${n.question} ${opt}`)}>{opt}</button>)}
+                    {!n.options && n.type === 'date' && <button type="button" className="btn sm" onClick={() => { const raw = window.prompt(n.question || '请填写日期'); if (raw && raw.trim()) void sendChat(undefined, `${n.question} ${raw.trim()}`) }}>选择日期</button>}
+                    {!n.options && n.type !== 'date' && <button type="button" className="btn sm" onClick={() => { const raw = window.prompt(n.question || '请补充信息'); if (raw && raw.trim()) void sendChat(undefined, `${n.question} ${raw.trim()}`) }}>填写</button>}
                   </span>)}
                 </div>}
                 {/* v5.15：医生从口述整理出的测量数据 —— 未保存则给「一键录入」；已保存则显示已录入 */}

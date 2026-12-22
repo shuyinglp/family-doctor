@@ -39,7 +39,13 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - 调整参考区间（用户说某指标参考范围应该改成多少）：{"type":"set_reference_range","item_code 或 item_name":"...","low":数值,"high":数值,"text":"..."}；
    - 生成就诊摘要：{"type":"visit_digest","member":"成员A"}。
    规则：能对得上就用代称（成员A/B/C）；不确定成员是哪一个、或缺少必要字段（日期/数值）时，不要瞎填，改为在回答里反问确认。**事件/数据类型只能按用户明确说的来，不要自己推断编造**（用户只说「体检」就归体检，不要说成「生长测量」；不确定属于体检/复查/检验/就诊中的哪一类时，在回答里反问用户确认，不要替用户定类型）。系统会执行并回执，你不需要在回答里说“已执行”。
-输出严格 JSON：{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false,"actions":[]}"""
+9. 如果档案里**还没有任何家庭成员**（数据里 members 为空）：先用一句话说明「现在还没有家庭成员」，然后主动邀请用户添加——告诉用户把「姓名、性别、年龄或出生日期、关系（本人/父亲/母亲/子女等）」告诉我即可，我会帮你建好档案（用户也可去「设置」里添加）。用户给出信息后，用 actions 里的 {"type":"add_member","name":"...","relation":"...","gender":"male|female","birth_date":"YYYY-MM-DD"} 直接创建（只给了年龄没给出生日期时，可请用户补充出生年份，或按合理估算并说明是估算，不要瞎编）；创建后告诉用户已添加、还需要什么（如导入体检报告）。不要在还没添加成员时就编造成员健康数据。
+10. 当用户想执行操作但缺少关键信息时（比如没说给谁、没说日期、没说性别/关系），不要只在回答里口头反问——请在输出的 needed 数组里给出**结构化的待补字段**，让界面做成可点击的补全项：{"field":"member","question":"这是谁的数据？","options":["成员A","成员B"],"type":"choice"} 或 {"field":"date","question":"是哪天测量的？","type":"date"}。field 用有意义的短标识（member/date/gender/relation/value 等），有明确候选就带 options（如成员姓名、男/女、本人/父亲/母亲/子女），日期用 type:"date"。通常 1~3 个待补字段即可。用户补齐后再执行原来的操作。
+输出必须是一个 JSON 对象。
+- 若要「多步操作」，在 steps 数组里按顺序写清要做哪些动作（每个步骤里的 action 结构与 actions 元素相同，如 {"action":{"type":"set_location",...}}），系统会逐步执行并回填结果；不需要多步时 steps 为 []。
+- actions 是这一轮要执行的原子动作（旧格式，兼容）。
+- needed 是待用户补充的结构化信息，没有则 []。
+{"answer":"中文回答","evidence":[],"reminders":[{"member":"成员A","content":"复查事项","interval_months":6}],"need_ingest":false,"measurements":[{"member":"成员A","date":"2026-08-01","name":"体重","value":8.65,"unit":"kg"}],"save_measurements":false,"actions":[],"needed":[],"steps":[]}"""
 
 
 def build_context(db: Session, member_ids: list[int], start: date | None = None, end: date | None = None,
@@ -592,13 +598,52 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
                 history.append({"role": m.role, "text": txt[:limit]})
         if history:
             payload["history"] = history
-        user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
-        raw, _ = call_llm(CHAT_SYSTEM, user)
-        data = _parse_json(raw)
-        if not isinstance(data, dict) or not data.get("answer"):
-            raise ValueError("模型返回格式不符合预期")
+        # ── 多步 Agent 循环（P0，最多 3 轮）─────────────────────────────
+        # 第 1 轮：正常提问（带上下文）；拿到 data 后执行 actions/steps，
+        # 把「已执行的动作 + 回执」回填给模型（第 2/3 轮由模型决定下一步或收尾）。
+        from .assistant_actions import execute_actions as _exec_actions
+        _base_user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
+        data = None
+        _loop_receipts: list[dict] = []
+        _executed_notes: list[dict] = []
+        for _step in range(3):
+            _user_msg = _base_user
+            if _executed_notes:
+                _user_msg += (
+                    "\n已执行的步骤与结果：" + json.dumps(_executed_notes, ensure_ascii=False) +
+                    "\n请基于以上执行结果判断：如果任务已完成，请在 answer 里简短总结，并把 actions/steps 置为空；"
+                    "如果还需要下一步，请在 actions 或 steps 里给出下一步动作。"
+                )
+            raw, _ = call_llm(CHAT_SYSTEM, _user_msg)
+            data = _parse_json(raw)
+            if not isinstance(data, dict) or not data.get("answer"):
+                raise ValueError("模型返回格式不符合预期")
+            _acts: list[dict] = []
+            if isinstance(data.get("actions"), list):
+                _acts.extend([a for a in data["actions"] if isinstance(a, dict)])
+            if isinstance(data.get("steps"), list):
+                for st in data["steps"]:
+                    if isinstance(st, dict) and isinstance(st.get("action"), dict):
+                        _acts.append(st["action"])
+            if not _acts:
+                break  # 这一轮没有动作 → 终态回答
+            try:
+                _rec = _exec_actions(
+                    db, _acts, name_map=context.get("name_map") or {},
+                    member_names=list(context.get("name_map").keys()),
+                    default_member=(named[0] if named else ""), today=date.today(),
+                )
+            except Exception:
+                _rec = []
+            _loop_receipts.extend(_rec)
+            for r in _rec:
+                _executed_notes.append({"type": r.get("type"), "ok": r.get("ok"), "message": r.get("message")})
+            if all(not r.get("ok") for r in _rec):
+                break  # 本轮动作全失败 → 不再空转
+        _agent_receipts = _loop_receipts
     except Exception:
         data = _fallback_answer(safe_question, context)
+        _agent_receipts = []
 
     # K1：答案与当前上下文矛盾 → 不采用模型文案，退回本地事实兜底
     conflict = _check_answer_against_context(str(data.get("answer", "")), context)
@@ -659,17 +704,8 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         need_ingest = False
     # v5.16：可执行动作 —— 用户在对话里表达的意图（录入数据/提醒/改成员信息/加成员/参考区间/就诊摘要）
     # 由模型在 actions 里给出，这里校验并执行，回执放进 meta.actions，前端展示「已执行 / 失败原因」。
-    action_receipts: list[dict] = []
-    try:
-        from .assistant_actions import execute_actions
-        raw_actions = data.get("actions") if isinstance(data, dict) else None
-        if isinstance(raw_actions, list) and raw_actions:
-            action_receipts = execute_actions(
-                db, raw_actions, name_map=context.get("name_map") or {}, member_names=member_names,
-                default_member=default_member, today=date.today(),
-            )
-    except Exception:
-        action_receipts = []
+    # 多步 Agent 循环已在上面执行并收集了回执；直接使用
+    action_receipts: list[dict] = list(_agent_receipts) if _agent_receipts else []
 
     # v5.15：用户口述的测量数据 → 结构化 measurements（体重/身高/头围/血压/血糖等），
     # 用户明确要求「录入/记录」时直接落库（Observation，report_id=None，来源=手动录入），否则只给前端「一键录入」按钮。
@@ -693,9 +729,32 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
             history_count = min(6, max(0, db.query(ChatMessage).filter(ChatMessage.session_id == session_id).count() - 1))
         except Exception:
             history_count = 0
+    # P1：结构化待补信息（缺成员/日期/性别等时由模型给出，前端做成可点击补全项）
+    needed: list[dict] = []
+    try:
+        _raw_needed = data.get("needed") if isinstance(data, dict) else None
+        if isinstance(_raw_needed, list):
+            for _n in _raw_needed:
+                if not isinstance(_n, dict):
+                    continue
+                _field = str(_n.get("field") or "").strip()
+                _q = str(_n.get("question") or "").strip()
+                if not _field and not _q:
+                    continue
+                _item = {"field": _field, "question": _q}
+                _opts = _n.get("options")
+                if isinstance(_opts, list) and _opts:
+                    _item["options"] = [str(o) for o in _opts][:12]
+                if _n.get("type"):
+                    _item["type"] = str(_n["type"])
+                needed.append(_item)
+    except Exception:
+        needed = []
+
     meta = {
         "reminders": reminders,
         "need_ingest": need_ingest,
+        "needed": needed,
         "sources": sources,
         "suggested_member": default_member or None,
         "measurements": measurements,

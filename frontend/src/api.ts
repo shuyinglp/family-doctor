@@ -239,6 +239,8 @@ export interface ChatMeta {
   /** v5.2：该轮回答对应的附件（文件哈希），用于「导入到档案」 */
   attachment_file?: string
   attachment_name?: string
+  /** P1：结构化待补信息（缺成员/日期等时给出，前端做成可点击补全项） */
+  needed?: { field?: string; question?: string; options?: string[]; type?: string }[]
 }
 
 export interface ChatMessage {

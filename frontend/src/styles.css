@@ -729,6 +729,9 @@ label.full{flex-basis:100%}
 .gc-chart .gc-svg{width:100%;height:auto;display:block;margin:2px 0 0}
 .gc-chart-empty{margin:0 2px 4px;font-size:11px;color:var(--text-3,#9a948a)}
 .doc-actions-done{gap:6px 10px}
+.doc-needed{gap:8px 12px;align-items:flex-start}
+.doc-needed-item{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--raised);border:1px dashed var(--line);border-radius:10px;padding:6px 10px}
+.doc-needed-q{font-size:12px;color:var(--text-2)}
 .doc-action-fail{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#b7791f}
 
 /* v5.21：生长曲线测量点悬停提示与热区 */
