@@ -19,9 +19,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _shared_venv_dir() -> Path:
+    """与版本无关的固定环境目录：%LOCALAPPDATA%\\family-doctor\\venv（Windows）。"""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "family-doctor" / "venv"
+
+
 def _find_pythonw() -> Path | None:
-    """定位桌面版要用的 python（用 python.exe + --hide-console，不用 pythonw）。"""
+    """定位桌面版要用的 python（用 python.exe + --hide-console，不用 pythonw）。
+
+    优先级：固定共享目录的 venv → 本目录 .venv（旧版本布局）→ 当前解释器。
+    """
     for cand in (
+        _shared_venv_dir() / "Scripts" / "python.exe",
+        _shared_venv_dir() / "Scripts" / "pythonw.exe",
         ROOT / ".venv" / "Scripts" / "python.exe",
         ROOT / ".venv" / "Scripts" / "pythonw.exe",
     ):

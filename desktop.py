@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -22,6 +23,47 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+def _fixed_data_dir() -> Path:
+    """用户级固定数据目录（与安装包版本无关，升级不丢数据）。
+
+    Windows: %LOCALAPPDATA%\\family-doctor\\data
+    macOS/Linux: ~/.local/share/family-doctor/data
+    可用环境变量 FAMILY_DOCTOR_DATA_DIR 覆盖。
+    """
+    env = os.environ.get("FAMILY_DOCTOR_DATA_DIR", "").strip()
+    if env:
+        return Path(env).expanduser()
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "family-doctor" / "data"
+    return Path.home() / ".local" / "share" / "family-doctor" / "data"
+
+
+def _prepare_data_dir() -> None:
+    """设置并创建固定数据目录，供后端读取（必须在 import app 之前设置环境变量）。"""
+    target = _fixed_data_dir()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    os.environ.setdefault("FAMILY_DOCTOR_DATA_DIR", str(target))
+    # 老用户兼容：固定目录里还没有数据库、但旧版本目录（本目录 data/）里有 → 提示一次自动迁移
+    old_db = ROOT / "data" / "db.sqlite3"
+    new_db = target / "db.sqlite3"
+    if old_db.exists() and not new_db.exists():
+        try:
+            import shutil
+
+            for item in (ROOT / "data").iterdir():
+                dst = target / item.name
+                if item.is_dir():
+                    shutil.copytree(item, dst, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, dst)
+        except Exception:
+            pass
 
 
 def _free_port(preferred: int = 8000) -> int:
@@ -89,6 +131,7 @@ def main() -> int:
     parser.add_argument("--hide-console", action="store_true", help="启动后隐藏控制台窗口")
     args = parser.parse_args()
 
+    _prepare_data_dir()
     port = args.port or _free_port()
     url = f"http://127.0.0.1:{port}"
     print(f"[family-doctor] 启动服务 {url} ...", flush=True)

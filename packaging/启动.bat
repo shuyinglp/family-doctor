@@ -10,7 +10,9 @@ echo  ============================================
 echo.
 
 set "ROOT=%~dp0"
-set "VENV=%ROOT%.venv"
+set "APPDIR=%LOCALAPPDATA%\family-doctor"
+if not defined LOCALAPPDATA set "APPDIR=%USERPROFILE%\AppData\Local\family-doctor"
+set "VENV=%APPDIR%\venv"
 set "PY=%VENV%\Scripts\python.exe"
 set "PORT=8000"
 
@@ -20,6 +22,11 @@ for /f "usebackq tokens=1,* delims==" %%a in ("%ROOT%.env") do (
 )
 
 if exist "%PY%" goto :run
+if exist "%ROOT%.venv\Scripts\python.exe" (
+  set "VENV=%ROOT%.venv"
+  set "PY=%VENV%\Scripts\python.exe"
+  goto :run
+)
 
 echo [1/3] 首次启动：正在创建 Python 环境并安装依赖...
 echo 需要联网，约 2-5 分钟，请耐心等待...

@@ -9,12 +9,22 @@ echo "    智能家庭健康管理 Agent  v0.2.2"
 echo "  ============================================"
 echo
 
-VENV=".venv"
+# 与版本无关的固定环境目录（升级不重装依赖）
+SHARED="$HOME/.local/share/family-doctor/venv"
+if [ -x "$SHARED/bin/python" ]; then
+  VENV="$SHARED"
+else
+  VENV=".venv"
+fi
 PY="$VENV/bin/python"
 
 if [ ! -x "$PY" ]; then
   echo "  [1/3] 未检测到 Python 环境，正在创建虚拟环境并安装依赖..."
   echo "        首次启动可能需要 2-5 分钟，请耐心等待..."
+  # 固定环境目录（跨版本复用）
+  mkdir -p "$(dirname "$SHARED")"
+  VENV="$SHARED"
+  PY="$VENV/bin/python"
   if command -v python3.11 >/dev/null 2>&1; then
     python3.11 -m venv "$VENV"
   else

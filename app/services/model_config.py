@@ -101,6 +101,25 @@ def check_config_ready(config) -> tuple[bool, str]:
     return True, ""
 
 
+
+
+def _explain_http_error(status: int, body: str) -> str:
+    """把测试连接的 HTTP 失败翻译成中文可读提示（保留原始摘要便于排障）。"""
+    low = (body or "").lower()
+    if status == 401 or "invalid_api_key" in low or "incorrect api key" in low or "authentication" in low:
+        return "API Key 不正确或已失效：请确认填的是该服务商的 Key（注意别带空格、别混用中转站的 Key）"
+    if status == 429 or "insufficient_quota" in low or "no credits" in low or "exceeded" in low:
+        return "账号额度不足（OpenAI 等为预付费，需到服务商控制台充值 / 检查配额）"
+    if status == 400 and ("model" in low or "does not exist" in low or "not found" in low):
+        return "模型名称不被该服务商支持：请用「获取模型」下拉里选一个，或核对服务商给的模型名"
+    if status == 404:
+        return "接口地址不对：服务地址（base_url）通常需要带 /v1 结尾（如 https://api.openai.com/v1）"
+    if status == 403:
+        return "无权访问（403）：可能该 Key 没有权限访问此模型/接口，或账号/组织受限"
+    if status >= 500:
+        return "服务商接口异常（服务器错误），稍后再试或换一个服务商地址"
+    return f"请求被拒绝（HTTP {status}），请检查服务地址、模型名称与参数"
+
 def test_connection(db: Session, payload) -> tuple[bool, str, int | None]:
     """用给定参数发一个最小请求验证连通性，不写入数据库。"""
     base_url = (payload.base_url or "").strip()
@@ -123,14 +142,26 @@ def test_connection(db: Session, payload) -> tuple[bool, str, int | None]:
             response = client.post(chat_url(base_url), headers=headers, json=body)
         latency = int((time.perf_counter() - started) * 1000)
         if response.status_code >= 400:
-            detail = response.text[:200]
-            return False, f"HTTP {response.status_code}：{detail}", latency
+            hint = _explain_http_error(response.status_code, response.text)
+            detail = response.text[:160].replace("\n", " ")
+            return False, f"{hint}（HTTP {response.status_code}：{detail}）", latency
         data = response.json()
         content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
         return True, f"连接成功：{str(content)[:40] or '模型已响应'}", latency
     except Exception as exc:
         latency = int((time.perf_counter() - started) * 1000)
-        return False, f"连接失败：{type(exc).__name__}: {str(exc)[:160]}", latency
+        name = type(exc).__name__
+        detail = str(exc)[:160]
+        low = detail.lower()
+        if "proxy" in name.lower() or "proxy" in low or "502" in low or "bad gateway" in low:
+            hint = "网络/代理不通：当前网络无法访问该服务商（可检查代理是否开启，或改用国内可访问的中转地址）"
+        elif "timeout" in name.lower() or "timed out" in low:
+            hint = "请求超时：网络较慢或服务商无响应，稍后再试"
+        elif "connect" in name.lower() or "connection" in low:
+            hint = "连不上该地址：请检查服务地址是否写错，或当前网络能否访问该服务商"
+        else:
+            hint = "请求失败，请检查服务地址、模型名称与网络"
+        return False, f"{hint}（{name}: {detail}）", latency
 
 
 def _models_url(base_url: str) -> str:

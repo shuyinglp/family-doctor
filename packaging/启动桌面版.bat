@@ -10,15 +10,23 @@ echo  ============================================
 echo.
 
 set "ROOT=%~dp0"
-set "VENV=%ROOT%.venv"
-set "PYW=%VENV%\Scripts\python.exe"
+rem Fixed env dir shared across versions: %LOCALAPPDATA%\family-doctor\venv
+set "APPDIR=%LOCALAPPDATA%\family-doctor"
+if not defined LOCALAPPDATA set "APPDIR=%USERPROFILE%\AppData\Local\family-doctor"
+set "VENV=%APPDIR%\venv"
 set "PY=%VENV%\Scripts\python.exe"
 set "LAUNCHER="
 
+rem Legacy (older versions): a .venv next to this bat - reuse it if the shared one does not exist
 if exist "%PY%" goto :run
+if exist "%ROOT%.venv\Scripts\python.exe" (
+  set "VENV=%ROOT%.venv"
+  set "PY=%VENV%\Scripts\python.exe"
+  goto :run
+)
 
-echo [1/2] 首次使用：正在准备 Python 环境并安装依赖...
-echo 需要联网，约 2-5 分钟，请耐心等待...
+echo [1/2] First use: preparing the Python environment and installing dependencies...
+echo This needs internet access (about 2-5 minutes).
 echo.
 
 rem Detect a real, WORKING Python (skip Windows Store alias stubs and broken installs missing python311.dll)
@@ -64,7 +72,7 @@ if errorlevel 1 goto :pip_fail
 :run
 if not exist "%ROOT%.env" copy "%ROOT%.env.example" "%ROOT%.env" >nul 2>nul
 echo [2/2] 正在打开桌面应用...
-start "" /D "%~dp0" "%~dp0.venv\Scripts\python.exe" "%~dp0desktop.py" --hide-console
+start "" /D "%~dp0" "%PY%" "%~dp0desktop.py" --hide-console
 exit /b 0
 
 :venv_fail
