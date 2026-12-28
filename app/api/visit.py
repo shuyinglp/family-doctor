@@ -24,6 +24,18 @@ DIGEST_SYSTEM = """你是家庭健康档案的就诊摘要助手。只基于提�
 输出严格 JSON：{"digest":"摘要全文（分点纯文本）","questions":["建议向医生提出的问题"],"department":""}"""
 
 
+def _chronic_names(db: Session, member_id: int) -> list[str]:
+    """v0.3.0 方案 C：慢性病以「长期性疾病」健康记录为准（HealthRecord kind=chronic）。"""
+    from ..models import HealthRecord
+    rows = (
+        db.query(HealthRecord.title)
+        .filter(HealthRecord.member_id == member_id, HealthRecord.kind == "chronic")
+        .order_by(HealthRecord.id)
+        .all()
+    )
+    return [t[0] for t in rows if t[0]]
+
+
 def _normalize_questions(raw) -> list[str]:
     out: list[str] = []
     for q in raw or []:
@@ -84,10 +96,40 @@ def prepare_visit(payload: VisitRequest, db: Session = Depends(get_db)):
             merged.append(q)
     merged = merged[:10]
 
+    # v0.3.0：当前用药（长期用药 + 正在进行的生病用药）——医生第一句常问“现在吃什么药”
+    try:
+        from ..models import Medication, MedicationCourse
+        meds = (
+            db.query(Medication)
+            .filter(Medication.member_id == payload.member_id, Medication.status == "ongoing")
+            .order_by(Medication.start_date.desc().nullslast(), Medication.id.desc())
+            .all()
+        )
+        medications = []
+        for m in meds:
+            c = db.get(MedicationCourse, m.course_id)
+            medications.append({
+                "id": m.id, "name": m.name, "dose": m.dose, "freq": m.freq,
+                "days": m.days,
+                "start": m.start_date.isoformat() if m.start_date else None,
+                "kind": c.kind if c else "",
+                "course": (c.title or c.symptoms) if c else "",
+            })
+        # FR-MED-12：显式分成两组——长期用药（慢病）与进行中的生病用药
+        long_term = [x for x in medications if x["kind"] == "chronic"]
+        sick_now = [x for x in medications if x["kind"] != "chronic"]
+    except Exception:
+        medications = []
+        long_term = []
+        sick_now = []
+
     return {
         "member_name": member.name,
         "visit_date": (payload.visit_date or date.today() + timedelta(days=7)).isoformat(),
         "department": payload.department,
+        "medications": medications,
+        "long_term_medications": long_term,
+        "sick_medications": sick_now,
         "reports": [
             {"id": r.id, "name": r.original_name, "type": r.report_type, "date": r.report_date.isoformat() if r.report_date else None}
             for r in reports
@@ -147,13 +189,14 @@ def digest_from_chat(payload: VisitRequest, db: Session = Depends(get_db)):
         last_answer = ""
 
     knowledge = _member_knowledge(db, member.id)
+    chronic_names = _chronic_names(db, member.id)
     data: dict = {}
     try:
         user_payload = {
             "member": {
                 "name": "本人", "relation": member.relation, "gender": member.gender,
                 "birth_date": member.birth_date.isoformat() if member.birth_date else None,
-                "allergies": member.allergies, "chronic_conditions": member.chronic_conditions,
+                "allergies": member.allergies, "chronic_conditions": "、".join(chronic_names),
                 "past_surgeries": member.past_surgeries,
             },
             "abnormal": [
@@ -186,8 +229,8 @@ def digest_from_chat(payload: VisitRequest, db: Session = Depends(get_db)):
         lines = [f"【基本信息】{member.name} · {member.relation or '家庭成员'}"]
         if member.allergies:
             lines.append(f"过敏史：{member.allergies}")
-        if member.chronic_conditions:
-            lines.append(f"慢性病：{member.chronic_conditions}")
+        if chronic_names:
+            lines.append(f"慢性病：{'、'.join(chronic_names)}")
         if member.past_surgeries:
             lines.append(f"既往手术：{member.past_surgeries}")
         if abnormal:

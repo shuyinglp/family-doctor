@@ -94,11 +94,11 @@ export default function NodeCreateDialog({ members, initialKind, editing, defaul
     finally { setBusy(false) }
   }
 
-  return <div className="drawer-backdrop" onClick={onCancel}>
+  return <div className="drawer-backdrop">
     <div className="dialog" onClick={(e) => e.stopPropagation()}>
       <div className="drawer-head">
         <strong>{editing ? '编辑节点' : kind === 'point' ? '新建时间点事件' : '新建时间段事件'}</strong>
-        <button className="btn sm" onClick={onCancel}>关闭</button>
+        <button className="drawer-x" onClick={onCancel} aria-label="关闭">×</button>
       </div>
       <div className="dialog-body">
         {!editing && <div className="form-row">

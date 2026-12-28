@@ -45,7 +45,8 @@ def update_member(member_id: int, payload: MemberUpdate, db: Session = Depends(g
     member = db.get(Member, member_id)
     if member is None:
         raise HTTPException(status_code=404, detail="成员不存在")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    for key, value in changes.items():
         setattr(member, key, value)
     db.commit()
     db.refresh(member)

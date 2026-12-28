@@ -138,8 +138,12 @@ def call_llm(
         # 单次回答要 15~45s；传 reasoning_effort=none 可关闭思考，实测同一问题从 17.1s 降到 4.3s。
         # 非推理模型（deepseek-chat / gpt-4o 等）不认识该参数，传了会被忽略（OpenAI 兼容接口），保持安全。
         effort = (getattr(config, "reasoning_effort", "") or "").strip().lower()
+        # 不再硬截 24000：截断会让排在后面的健康记录/用药/附件/历史与提问本身被砍掉；
+        # 上下文压缩由 ai.py 按需裁剪控制（超过 23000 会先压 observations/knowledge）。
+        # 保留 60000 兜底上限，防止极端输入撑爆模型上下文。
+        user_full = (user or "")[:60000]
         cache_key = hashlib.sha256(
-            f"{config.model}\x00{temp}\x00{effort}\x00{system}\x00{user[:24000]}".encode("utf-8", "ignore")
+            f"{config.model}\x00{temp}\x00{effort}\x00{system}\x00{user_full}".encode("utf-8", "ignore")
         ).hexdigest()
         cached = _llm_cache_get(cache_key)
         if cached is not None:
@@ -151,7 +155,7 @@ def call_llm(
             "model": config.model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user[:24000]},
+                {"role": "user", "content": user_full},
             ],
             "temperature": temp,
             "response_format": {"type": "json_object"},

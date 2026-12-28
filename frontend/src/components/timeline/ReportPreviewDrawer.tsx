@@ -9,20 +9,13 @@ interface Props {
 
 /** 原生文件预览抽屉：PDF 用 iframe 跳 #page=N，图片用 img；文件缺失不阻塞。 */
 export default function ReportPreviewDrawer({ report, page, onClose }: Props) {
-  useEffect(() => {
-    if (!report) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [report, onClose])
-
   if (!report) return null
   const isPdf = report.original_name.toLowerCase().endsWith('.pdf')
   const src = isPdf
     ? `${report.file_url}${page ? `#page=${page}` : ''}`
     : report.file_url
 
-  return <div className="drawer-backdrop" onClick={onClose}>
+  return <div className="drawer-backdrop">
     <div className="drawer" onClick={(e) => e.stopPropagation()}>
       <div className="drawer-head">
         <div>
@@ -34,8 +27,8 @@ export default function ReportPreviewDrawer({ report, page, onClose }: Props) {
         </div>
         <div className="drawer-actions">
           <span className="tag">系统内查看</span>
-          <button className="btn sm" onClick={onClose}>关闭</button>
         </div>
+        <button className="drawer-x" onClick={onClose} aria-label="关闭">×</button>
       </div>
       <div className="drawer-body">
         {isPdf

@@ -2,6 +2,10 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import TimelineBoard from './components/timeline/TimelineBoard'
 import ReportViewer from './components/ReportViewer'
+import MedicationPanel from './components/MedicationPanel'
+import HealthRecordModal from './components/HealthRecordModal'
+import CheckupUploadModal from './components/CheckupUploadModal'
+import HealthDataManage from './components/HealthDataManage'
 import type { ViewDoc } from './components/ReportViewer'
 import {
   api,
@@ -20,6 +24,17 @@ import {
   type GrowthPoint,
   type Insight,
   type Member,
+  type Medication,
+  type MedicationCourse,
+  type MedicationParseResult,
+  parseMedicationPhoto,
+  uploadCheckupReport,
+  importBackup,
+  listMedications,
+  createMedicationsBatch,
+  updateMedication,
+  stopMedication,
+  deleteMedication,
   type ModelConfig,
   type ModelPreset,
   type ModelTestResult,
@@ -40,10 +55,11 @@ import {
   type VisitDigest,
   type VisitPlan,
   type WearableReading,
-} from './api'
+  deleteHealthRecord,
+  getHealthRecord,} from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
-type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings'
+type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings' | 'healthdata'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -58,6 +74,7 @@ const ICONS: Record<string, ReactNode> = {
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M5.7 5.7l1.4 1.4M16.9 16.9l1.4 1.4M18.3 5.7l-1.4 1.4M7.1 16.9l-1.4 1.4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   edit: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m14 6 4 4" /></>,
+  database: <><ellipse cx="12" cy="6" rx="7.5" ry="3" /><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6" /><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" /></>,
   download: <><path d="M12 4v11" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M4 19h16" /></>,
   trash: <><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" /><path d="M10 11v5M14 11v5" /></>,
   alert: <><path d="M12 4 2.5 20h19z" /><path d="M12 10v4.5M12 17.5v.5" /></>,
@@ -253,6 +270,9 @@ function DocMascot({ thinking }: { thinking?: boolean }) {
 }
 
 
+// 需要「当前查看成员」的页面（顶栏成员切换只在这几个页面显示）
+const TOP_MEMBER_PAGES: Page[] = ['member', 'timeline', 'report', 'trend', 'visit', 'reports']
+
 const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: string }[] }[] = [
   { label: '智能医生', items: [
     { id: 'ai', label: '问医生', icon: 'message' },
@@ -262,11 +282,11 @@ const NAV_GROUPS: { label: string; items: { id: Page; label: string; icon: strin
     { id: 'member', label: '成员主页', icon: 'users' },
     { id: 'timeline', label: '健康时间线', icon: 'clock' },
     { id: 'report', label: '综合报告', icon: 'chart' },
-  ] },
-  { label: '报告与工具', items: [
-    { id: 'import', label: '上传报告', icon: 'upload' },
-    { id: 'reports', label: '报告与校对', icon: 'file' },
     { id: 'visit', label: '就诊准备', icon: 'calendar' },
+  ] },
+  { label: '数据管理', items: [
+    { id: 'healthdata', label: '健康记录管理', icon: 'database' },
+    { id: 'reports', label: '报告与校对', icon: 'file' },
     { id: 'settings', label: '设置', icon: 'settings' },
   ] },
 ]
@@ -277,7 +297,8 @@ const PAGE_META: Record<Page, [string, string]> = {
   timeline: ['健康时间线', '全量节点 · 按事件类型与日期筛选'],
   trend: ['指标趋势', '同一指标的历次结果变化 · 儿科使用独立区间'],
   report: ['综合健康报告', '异常提醒 + 关键指标变化 + 人体健康画像 · 由历史报告自动汇总'],
-  import: ['上传报告', 'PDF 与照片导入后自动识别，结果需人工确认才入库'],
+  import: ['常规体检', '非生病的常规体检：上传体检报告，自动识别并直接记入健康时间线'],
+  healthdata: ['健康记录管理', '集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术）'],
   reports: ['报告与校对', '核对识别结果，未确认的字段不会进入时间线'],
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
   ai: ['问医生', '基于个人时间线的历史报告做对比 · 结论均附来源，可点击回到指标或报告'],
@@ -290,7 +311,7 @@ const EVENT_LABEL: Record<string, string> = { checkup: '体检', lab: '检验', 
 // FR-13：7 大类报告类型（与后端 report_type.REPORT_TYPES 一致；旧文案「影像报告」已统一为「检查影像」）
 const REPORT_TYPE_OPTIONS = ['体检报告', '检验单', '检查影像', '病理报告', '出院小结', '门诊病历', '其他']
 
-const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '', chronic_conditions: '', past_surgeries: '', note: '' }
+const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '', past_surgeries: '', note: '' }
 const emptyObservation = {
   item_code: '', item_name: '', category: '', value_raw: '', unit: '',
   ref_low: '', ref_high: '', ref_text: '', measured_at: new Date().toISOString().slice(0, 10),
@@ -302,6 +323,8 @@ interface RecentNode {
   report_id: number | null; hospital: string; reportCount: number
   // v5.25：与时间线卡片结构对齐（摘要/机构/指标数/异常数），手动录入的体检也有
   summary: string; location: string; observation_count: number; abnormal_count: number
+  /** v0.3.0：统一记录类型 sick / checkup / chronic（长期性疾病） */
+  record_kind?: string | null
 }
 
 
@@ -643,7 +666,7 @@ function SummaryCard({ summaryInsight, content, evidence, manualDates, onTrend, 
       <span className="spacer" />
       <span className="muted" style={{ fontSize: 12 }}>{summaryInsight ? summaryInsight.created_at.slice(0, 10) : '尚未生成'}</span>
     </div>
-    {!summaryInsight && <div className="empty-guide"><p className="muted">{manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。'}</p><button className="btn sm accent" onClick={onImport}><Icon name="upload" />导入报告</button></div>}
+    {!summaryInsight && <div className="empty-guide"><p className="muted">{manualDates.size ? `暂无报告型摘要——该成员已有 ${manualDates.size} 次手动录入的体检测量记录（生长曲线 / 关键指标已经可用）；导入体检报告后会生成完整摘要。` : '还没有摘要——当前成员还没有可用的历史报告指标。'}</p><button className="btn sm accent" onClick={onImport}><Icon name="upload" />常规体检</button></div>}
     {summaryInsight && <>
       {content.summary && <p className="summary-lead">{renderLead(content.summary)}</p>}
       {content.trends.length > 0 && <div className="summary-block"><div className="summary-label">趋势</div><p style={{ margin: 0 }}>{content.trends.map((t) => t.text).join(' ')}</p>{content.trends[0]?.evidence?.[0] && <a className="cite" style={{ marginTop: 8, cursor: 'pointer' }} onClick={onTrend}>1</a>}</div>}
@@ -696,7 +719,7 @@ function BodyProfileCard({ profile, onView, onPick }: { profile: HealthProfile; 
       <span className="spacer" />
       <span className="tag accent">{profile.member_name} · {profile.age_text || '—'}</span>
     </div>
-    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检数据，导入报告或让智能医生录入体检数据后，这里会出现体检发现。</p>}
+    {!hasData && <p className="muted" style={{ margin: 0 }}>还没有体检数据，上传体检报告或用智能医生录入体检数据后，这里会出现体检发现。</p>}
     {hasData && <div className="hp-body-grid">
       {/* 左：人体图 */}
       <div className="hp-body-figure">
@@ -916,12 +939,34 @@ export default function App() {
   const [recentNodes, setRecentNodes] = useState<RecentNode[]>([])
   const [recentTotal, setRecentTotal] = useState(0)
   const [timelineNodes, setTimelineNodes] = useState<TimelineNode[]>([])
-  const [tlEventType, setTlEventType] = useState('')
-  const [tlNodeKind, setTlNodeKind] = useState('')
-  const [tlView, setTlView] = useState<'grouped' | 'flat'>('grouped')
+  // v0.3.0：时间线统一筛选——主轴只展示健康记录（日常生病/常规体检），另外可按子类标签（住院/用药/手术/报告）快筛
+  const [tlKind, setTlKind] = useState<'' | 'sick' | 'checkup' | 'chronic'>('')
+  const [tlTags, setTlTags] = useState<string[]>([])
   const [tlYear, setTlYear] = useState('')
   const [tlYears, setTlYears] = useState<string[]>([])
   const [tlQuery, setTlQuery] = useState('')
+  // 服务端已按 q 过滤后返回的节点（前端不再二次过滤，避免只过滤已加载的 200 条）
+  const [tlQueryApplied, setTlQueryApplied] = useState('')
+  // v0.3.0 用药记录：当前成员用药列表 + 录入弹窗
+  const [medications, setMedications] = useState<Medication[]>([])
+  // v0.3.0：健康记录总入口弹窗（时间线页头「＋ 增加健康记录」/ 段卡片「继续添加」）
+  const [hrModalOpen, setHrModalOpen] = useState(false)
+  const [hrPreselect, setHrPreselect] = useState<number | null>(null)
+  const [hrEditId, setHrEditId] = useState<number | null>(null)
+  // v0.3.0：「＋ 常规体检」快车道弹窗
+  const [ckModalOpen, setCkModalOpen] = useState(false)
+  // v0.3.0：数据备份/恢复
+  const backupFileRef = useRef<HTMLInputElement | null>(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [medModalOpen, setMedModalOpen] = useState(false)
+  const [medParsing, setMedParsing] = useState(false)
+  const [medDraft, setMedDraft] = useState<{ name: string; spec: string; form: string; dose: string; freq: string; days: string }[]>([])
+  const [medPhotoHash, setMedPhotoHash] = useState('')
+  const [medKind, setMedKind] = useState<'sick' | 'chronic'>('sick')
+  const [medCourseTitle, setMedCourseTitle] = useState('')
+  const [medSymptoms, setMedSymptoms] = useState('')
+  const [medStartDate, setMedStartDate] = useState('')
+  const [medSaving, setMedSaving] = useState(false)
   const [tlOpen, setTlOpen] = useState<number[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
   // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
@@ -942,13 +987,6 @@ export default function App() {
     return n ? n[n.length - 1] : '?'
   }
 
-  useEffect(() => {
-    if (!memberModalOpen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeMemberModal() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [memberModalOpen, page])
-  const [deletePicker, setDeletePicker] = useState('')
   const [reportForm, setReportForm] = useState({ member_id: 0, report_type: '自动判断', hospital: '', report_date: '', file: null as File | null })
   const [obsForm, setObsForm] = useState(emptyObservation)
   const [proofReport, setProofReport] = useState<Report | null>(null)
@@ -1046,7 +1084,6 @@ export default function App() {
   const [summaryError, setSummaryError] = useState('')
 
   const memberName = (id: number) => members.find((m) => m.id === id)?.name ?? '未指定'
-  const familyName = members.length ? `${members[0].name.replace(/.$/, '')}家的健康档案` : '我家的健康档案'
   const activeNav = page === 'proof' ? 'reports' : page
 
   // v5.24：问医生推荐问题——按当前档案动态生成（成员/体检/异常/提醒变化后自动更新）
@@ -1071,7 +1108,7 @@ export default function App() {
         // v5.3：家庭总览不再放对话界面（对话在「问医生」页），这里不再拉会话列表
         const res = await listTimeline({ limit: 8 })
         setRecentTotal(res.total ?? res.nodes.length)
-        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0 })))
+        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0, record_kind: n.record_kind || null })))
         setReports(await api<Report[]>('/reports'))
         setReminders(await api<Reminder[]>('/reminders'))
         const lists = await Promise.all(m.map((x) => api<Observation[]>(`/observations?member_id=${x.id}`).catch(() => [] as Observation[])))
@@ -1090,7 +1127,8 @@ export default function App() {
         setReminders(await api<Reminder[]>('/reminders'))
         const res = await listTimeline({ member_id: selectedMember, limit: 200 })
         setRecentTotal(res.total ?? res.nodes.length)
-        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0 })))
+        setRecentNodes(res.nodes.map((n) => ({ id: n.id, member_id: n.member_id, title: n.title, date: n.event_date || n.start_date || '', end_date: n.end_date || '', kind: n.node_kind, eventType: n.event_type || n.episode_type || '', report_id: n.report_id ?? null, hospital: n.report?.hospital || '', reportCount: n.report_count || 0, summary: n.summary || '', location: n.location || '', observation_count: n.observation_count || 0, abnormal_count: n.abnormal_count || 0, record_kind: n.record_kind || null })))
+        setMedications(await listMedications({ member_id: selectedMember }).catch(() => [] as Medication[]))
         await loadHealthProfile()
       }
       if (target === 'timeline') await loadTimeline()
@@ -1149,12 +1187,17 @@ export default function App() {
         setError('')
       }
       if (target === 'visit' && selectedMember) {
-        const [obs, reportList] = await Promise.all([
+        const [obs, reportList, meds] = await Promise.all([
           api<Observation[]>(`/observations?member_id=${selectedMember}`),
           api<Report[]>('/reports'),
+          listMedications({ member_id: selectedMember }).catch(() => [] as Medication[]),
         ])
         setObservations(obs)
         setReports(reportList)
+        setMedications(meds)
+      }
+      if (target === 'healthdata') {
+        setReports(await api<Report[]>('/reports'))
       }
       if (target === 'settings') {
         const [configs, presets] = await Promise.all([api<ModelConfig[]>('/models'), api<ModelPreset[]>('/models/presets')])
@@ -1188,14 +1231,6 @@ export default function App() {
     void loadQuickQuestions()
   }, [page, members.length, stats.observations, stats.attention, observations.length, reminders.length, selectedMember])
 
-  // ESC 关闭参考区间弹窗（与成员弹窗、原件查看器一致）
-  useEffect(() => {
-    if (!rangeModal) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRangeModal(null) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [rangeModal])
-
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 4000)
@@ -1216,11 +1251,11 @@ export default function App() {
       const [res, reportList, all] = await Promise.all([
         listTimeline({
           member_id: selectedMember || undefined,
-          event_type: tlEventType || undefined,
-          node_kind: tlNodeKind || undefined,
+          record_kind: tlKind || undefined,
+          tags: tlTags.length ? tlTags.join(',') : undefined,
+          q: tlQuery.trim() || undefined,
           date_from: tlYear ? `${tlYear}-01-01` : undefined,
           date_to: tlYear ? `${tlYear}-12-31` : undefined,
-          view: tlView,
           limit: 200,
         }),
         api<Report[]>('/reports').catch(() => [] as Report[]),
@@ -1228,6 +1263,7 @@ export default function App() {
         tlYear ? Promise.resolve(null) : listTimeline({ member_id: selectedMember || undefined, limit: 1000 }).catch(() => null),
       ])
       setTimelineNodes(res.nodes)
+      setTlQueryApplied(tlQuery.trim())
       if (all) {
         const ys = [...new Set(all.nodes.map((n) => (n.event_date || n.start_date || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))]
         ys.sort((a, b) => b.localeCompare(a))
@@ -1238,7 +1274,11 @@ export default function App() {
     } catch (e) { setError((e as Error).message) }
   }
 
-  useEffect(() => { if (page === 'timeline') void loadTimeline() }, [page, selectedMember, tlEventType, tlNodeKind, tlView, tlYear])
+  useEffect(() => {
+    if (page !== 'timeline') return
+    const t = setTimeout(() => { void loadTimeline() }, 250)
+    return () => clearTimeout(t)
+  }, [page, selectedMember, tlKind, tlTags.join(','), tlYear, tlQuery])
 
   useEffect(() => { if (page === 'visit' && selectedMember) void prepareVisit() }, [page, selectedMember])
   useEffect(() => {
@@ -1359,7 +1399,6 @@ export default function App() {
       birth_date: m.birth_date || '',
       blood_type: m.blood_type || '',
       allergies: m.allergies || '',
-      chronic_conditions: m.chronic_conditions || '',
       past_surgeries: m.past_surgeries || '',
       note: m.note || '',
     })
@@ -1440,7 +1479,6 @@ export default function App() {
     try {
       await api(`/reports/${r.id}`, { method: 'DELETE' })
       setNotice('报告及关联数据已删除')
-      setDeletePicker('')
       await load()
     } catch (err) { setError((err as Error).message) }
   }
@@ -1463,9 +1501,19 @@ export default function App() {
       await api(`/members/${m.id}`, { method: 'DELETE' })
       if (selectedMember === m.id) setSelectedMember(0)
       setNotice('成员及全部数据已删除')
-      setDeletePicker('')
       await load()
     } catch (err) { setError((err as Error).message) }
+  }
+
+  async function doImportBackup(file: File) {
+    if (!window.confirm('导入备份会清空当前全部健康数据，并用备份文件还原。此操作不可撤销，确认继续？')) return
+    setBackupBusy(true); setError(''); setNotice('')
+    try {
+      const res = await importBackup(file)
+      const total = Object.values(res.restored || {}).reduce((a, b) => a + b, 0)
+      setNotice(`备份已恢复：共 ${total} 条记录、${res.uploaded_files || 0} 个原始报告文件`)
+      await load(page)
+    } catch (err) { setError((err as Error).message) } finally { setBackupBusy(false) }
   }
 
   async function uploadReportWith(file: File, memberId: number, reportType: string) {
@@ -1475,9 +1523,13 @@ export default function App() {
     data.append('report_type', reportType === '自动判断' ? '' : reportType)
     data.append('file', file)
     try {
-      await api('/reports', { method: 'POST', body: data })
-      setNotice('报告已上传，解析完成前不会进入时间线')
-      await load('import')
+      // v0.3.0：常规体检快车道——服务端解析并自动确认入库（跳过校对），返回 record/warnings
+      const res = await uploadCheckupReport(memberId, file)
+      if (res.warnings.length) setError(res.warnings.join('；'))
+      else setNotice(`已记入：${res.record?.title || '常规体检'}${res.inserted ? ` · 入库 ${res.inserted} 项指标` : ''}`)
+      // 体检记录已入库：刷新当前页面数据（弹窗内上传不依赖 import 页）
+      if (page === 'dashboard' || page === 'timeline' || page === 'member') await load(page)
+      else await load('member')
     } catch (err) { setError((err as Error).message) }
   }
 
@@ -2048,7 +2100,7 @@ export default function App() {
         <div><h1 className="page-title">家庭总览</h1><p className="page-sub">{memberCount} 位成员 · 最近更新 {latestUpdate || '暂无报告'} · 全家健康档案速览</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />问医生</button>
-        <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
+        <button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button>
       </div>
       <div className="stat-row">
         <div className="stat"><span className="stat-label">家庭成员</span><span className="stat-value num">{stats.members}</span><span className="stat-note">成人与儿童</span></div>
@@ -2103,7 +2155,7 @@ export default function App() {
             return <button key={m.id} className="member-card" onClick={() => { setSelectedMember(m.id); setPage('member') }}>
               <span className="avatar">{avatarChar(m.name)}</span>
               <span className="member-meta"><span className="member-name">{m.name} <span className="member-relation">{m.relation || '成员'}</span>{abn > 0 && <span className="tag neg member-abn-badge">{abn} 项需关注</span>}</span><span className="member-line">{memberInfo(m)}</span>
-                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{!hasReport ? '待导入报告' : abn > 0 ? '有异常指标' : '状态平稳'}</span></span>
+                <span className="member-foot"><span className="muted" style={{ fontSize: 12 }}>最近报告 {latestReport(m.id) || '—'}</span><span className={`tag ${hasReport ? '' : 'warn'}`}>{!hasReport ? '待上传体检报告' : abn > 0 ? '有异常指标' : '状态平稳'}</span></span>
               </span>
             </button>
           })}
@@ -2114,7 +2166,7 @@ export default function App() {
         <div className="card home-timeline">
           <div className="card-head"><h2 className="card-title">全家健康时间线</h2><span className="muted" style={{ fontSize: 12 }}>最近 {recentEvents.length} 条</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('timeline')}>进入时间线 →</button></div>
           <ul className="ul-reset">
-            {recentEvents.length === 0 && <li className="list-row muted">还没有健康事件，导入报告后自动生成</li>}
+            {recentEvents.length === 0 && <li className="list-row muted">还没有健康事件，导入体检报告或增加健康记录后自动生成</li>}
             {recentEvents.map((n) => <li className="list-row" key={n.id}><span className="dot accent" /><span className="grow"><span className="row-title">{memberName(n.member_id)} · {n.title}</span><span className="row-sub">{n.date || '日期待确认'} · {n.kind === 'episode' ? '时间段' : '时间点'}{n.hospital ? ` · ${n.hospital}` : n.location ? ` · ${n.location}` : ''}</span></span>
               {n.report_id ? <a className="link-view" onClick={() => { const r = reports.find((x) => x.id === n.report_id); if (r) openViewer(r) }}>原件</a> : null}
             </li>)}
@@ -2136,19 +2188,22 @@ export default function App() {
     const myReminders = reminders.filter((r) => r.member_id === selectedMember).sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date))
     const openReminders = myReminders.filter((r) => r.status !== 'done')
     const blockCount = (recentTotal || recentNodes.length)
+    // v0.3.0 方案 C：慢性病以「时间线顶部长期性疾病」为准（HealthRecord kind=chronic）
+    const myChronic = recentNodes.filter((n) => n.record_kind === 'chronic').map((n) => n.title)
+    const chronicLabel = Array.from(new Set(myChronic.filter(Boolean)))
     return <>
       <div className="page-head">
         <div><h1 className="page-title">{current?.name ?? '成员'}</h1><p className="page-sub">
           {current ? <>
             {current.relation || '成员'} · {current.gender === 'male' ? '男' : current.gender === 'female' ? '女' : '性别未填'} · {current.birth_date ? ageText(current.birth_date) : '年龄未填'} · {current.blood_type ? <><span className="num">{current.blood_type}</span> 型</> : '血型未填'}
             {current.allergies ? <> · <span className="tag">{current.allergies}</span></> : ''}
-            {current.chronic_conditions ? <span className="tag">{current.chronic_conditions}</span> : <span className="tag">无慢性病</span>}
+            {chronicLabel.length > 0 ? <span className="tag">{chronicLabel.join(' · ')}</span> : <span className="tag">无慢性病</span>}
           </> : '请先在设置中添加成员'}
         </p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${current?.name || '这位成员'}健康档案里的问题，哪些最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
         <button className="btn sm" onClick={() => { if (current) editMember(current); else setPage('settings') }}><Icon name="edit" />编辑档案</button>
-        <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
+        <button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button>
       </div>
       <div className="archive-strip">
         <span className="dot accent" /><span><strong>个人健康档案</strong> · 由 {blockCount} 次体检汇聚（报告 {reportCount} 份{manualDates.size ? ` + 手动录入 ${manualDates.size} 次` : ''}）</span><span className="spacer" />
@@ -2161,7 +2216,7 @@ export default function App() {
           <div className="card">
             <div className="card-head"><h2 className="card-title">健康历程 <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>· 概览，只列最近的关键节点</span></h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>最近 {Math.min(4, recentNodes.length)} 条 · 共 {blockCount} 条 · <button className="link-view" onClick={() => setPage('timeline')} style={{ border: 0, background: 'none', padding: 0, font: 'inherit' }}>查看全部时间线 →</button></span></div>
             <div className="archive-tl">
-              {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有体检/健康事件，导入报告或用智能医生录入体检数据后自动生成。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
+              {recentNodes.length === 0 && <div className="empty-guide"><p className="muted">还没有体检/健康事件，上传体检报告或用智能医生录入体检数据后自动生成。</p><button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button></div>}
               {recentNodes.slice(0, 4).map((n, i) => {
                 const heading = monthHeading(n)
                 const previous = i > 0 ? monthHeading(recentNodes[i - 1]) : ''
@@ -2179,7 +2234,7 @@ export default function App() {
               })}
             </div>
           </div>
-          <SummaryCard summaryInsight={summaryInsight} content={content} evidence={evid} manualDates={manualDates} onTrend={() => setPage('trend')} onReports={() => setPage('reports')} onImport={() => setPage('import')} onCite={(n) => {
+          <SummaryCard summaryInsight={summaryInsight} content={content} evidence={evid} manualDates={manualDates} onTrend={() => setPage('trend')} onReports={() => setPage('reports')} onImport={() => setCkModalOpen(true)} onCite={(n) => {
             const ev = evid.find((e) => e.index === n)
             if (!ev) return
             if (ev.report_id) { const r = reports.find((x) => x.id === ev.report_id); if (r) { openViewer(r, ev.page_no ?? null); return } }
@@ -2206,6 +2261,7 @@ export default function App() {
               {myReminders.length === 0 && <li className="list-row muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</li>}
             </ul>
           </div>
+          <MedicationPanel memberId={selectedMember} memberName={current?.name ?? '成员'} medications={medications} onChanged={() => { void load('member') }} readOnly />
         </div>
       </div>
 
@@ -2213,7 +2269,7 @@ export default function App() {
         <div className="card-head"><h2 className="card-title">关键指标</h2><span className="muted" style={{ fontSize: 12 }}>最近记录（按日期倒序）</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('trend')}>查看全部</button></div>
         <table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th><th>位置</th><th className="r">来源</th></tr></thead><tbody>
           {observations.slice().sort((a, b) => b.measured_at.localeCompare(a.measured_at) || ((b.flag === 'high' || b.flag === 'low') ? 1 : 0) - ((a.flag === 'high' || a.flag === 'low') ? 1 : 0)).slice(0, 6).map((o) => <tr key={o.id}><td>{o.item_name}</td><td><span className="num">{o.value_raw}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="r"><a className="link-view" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>趋势</a></td></tr>)}
-          {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标——<a className="link-view" onClick={() => setPage('import')}>导入报告</a>并完成校对后会显示在这里</td></tr>}
+          {observations.length === 0 && <tr><td colSpan={5} className="muted">还没有入库指标——<a className="link-view" onClick={() => setCkModalOpen(true)}>常规体检</a>并完成校对后会显示在这里</td></tr>}
         </tbody></table>
       </div>
     </>
@@ -2222,22 +2278,43 @@ export default function App() {
   // ── 3. 健康时间线 ────────────────────────────────────────────
   // ── 3. 健康时间线（严格对齐原型 §550-635）──────────────────────
   function renderTimeline() {
-    // v5.32 时间线重排：年度章节（左侧大年份+时间轴）→ 月份 → 普通卡片（时间段与时间点同款，段内报告展开查看）
-    // 用户体验5：关键字搜索（事件标题/机构/摘要/指标名都可命中），在前端对已加载节点做过滤
+    // v0.3.0：时间线统一展示——主轴只放「健康记录」（一次日常生病 / 一次常规体检），
+    // 两类卡片同款（日期列 + 类型标签 + 标题 + 副标题 + 可展开子记录），子记录（报告/用药/手术）收在卡片里不占主轴。
+    // 类型筛选（全部健康记录 / 日常生病 / 常规体检）、子类标签筛选（住院 / 用药 / 手术 / 报告）
+    // 与关键字搜索（标题/机构/摘要/指标名/药名/手术名）都走服务端（q 参数），不再只过滤已加载的 200 条。
     const tlQ = tlQuery.trim().toLowerCase()
-    const visibleNodes = tlQ ? timelineNodes.filter((n) => {
-      const hay = [n.title, n.summary || '', n.report?.hospital || '', n.location || '', n.event_type || '', n.episode_type || '', ...(n.report?.summaries || []).map((s) => s.text), ...(n.report?.item_names || []), ...(n.reports || []).flatMap((r) => r.item_names || [])].join(' ').toLowerCase()
-      return hay.includes(tlQ)
-    }) : timelineNodes
-    const counts = visibleNodes.reduce<Record<string, number>>((acc, n) => {
-      const t = n.event_type || n.episode_type || 'other'
+    const nodeTags = (n: TimelineNode): string[] => {
+      if (n.tags && n.tags.length) return n.tags
+      // 兜底：旧接口不返回 tags 时，按字段派生
+      const t: string[] = []
+      if (n.is_hospitalized || n.episode_type === 'hospitalization') t.push('hospitalized')
+      if ((n.medications && n.medications.length) || (n.med_names && n.med_names.length)) t.push('medication')
+      if ((n.procedures && n.procedures.length) || (n.event_type === 'surgery')) t.push('procedure')
+      if (n.report_id != null || (n.reports && n.reports.length) || n.report) t.push('report')
+      return t
+    }
+    // 服务端已按 q 过滤；这里只在「输入了但请求还没回来」时保留原样展示，避免列表闪空
+    const visibleNodes = timelineNodes
+    const mainNodes = visibleNodes
+    // 方案 C：长期性疾病不按月份铺开——固定在时间线顶部「长期 / 持续中」区展示
+    const chronicNodes = mainNodes.filter((n) => recordKindOf(n) === 'chronic')
+    const datedNodes = mainNodes.filter((n) => recordKindOf(n) !== 'chronic')
+    const counts = mainNodes.reduce<Record<string, number>>((acc, n) => {
+      const t = n.record_kind || (n.node_kind === 'episode' ? 'sick' : 'checkup')
       acc[t] = (acc[t] || 0) + 1
       return acc
     }, {})
+    // 子类标签统计（用于筛选条展示「住院 1 / 用药 2」这类数量）
+    const tagCounts = mainNodes.reduce<Record<string, number>>((acc, n) => {
+      for (const t of nodeTags(n)) acc[t] = (acc[t] || 0) + 1
+      return acc
+    }, {} as Record<string, number>)
+    const TAG_LABEL: Record<string, string> = { hospitalized: '住院', medication: '用药', procedure: '手术', report: '报告' }
+    const toggleTag = (t: string) => setTlTags((cur) => cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t])
     const MONTH_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
     type TlMonth = { key: string; year: string; month: number; label: string; cross: boolean; nodes: TimelineNode[] }
     const byKey = new Map<string, TlMonth>()
-    for (const n of visibleNodes) {
+    for (const n of datedNodes) {
       const d = n.event_date || n.start_date || ''
       const year = d ? d.slice(0, 4) : ''
       const m = d ? Number(d.slice(5, 7)) : 0
@@ -2250,7 +2327,7 @@ export default function App() {
       entry.nodes.push(n)
     }
     // 时间段跨月：把所在月份标签写成「8 – 9 月」+ 跨月角标（挂起始月，起始月不存在时用结束月）
-    for (const n of visibleNodes) {
+    for (const n of datedNodes) {
       if (n.node_kind !== 'episode') continue
       const sd = n.start_date || ''
       const ed = n.end_date || ''
@@ -2273,98 +2350,156 @@ export default function App() {
     }
     const yearList = [...years.entries()].sort((a, b) => (a[0] === '日期待确认' ? 1 : 0) - (b[0] === '日期待确认' ? 1 : 0) || b[0].localeCompare(a[0]))
 
-    function episodeLabel(n: TimelineNode) {
-      const t = n.episode_type || 'other'
-      if (t === 'hospitalization') return '住院'
-      if (t === 'illness') return n.end_status === 'ongoing' ? '病程 · 进行中' : '病程 · 已结束'
-      if (t === 'rehab') return '康复'
-      return '时间段'
-    }
-    function episodeTagClass(n: TimelineNode) {
-      if (n.episode_type === 'hospitalization') return 'neg'
-      if (n.end_status === 'ongoing') return 'warn'
-      return ''
+    // v0.3.0：统一健康记录卡片——日常生病(episode 段) 与 常规体检(时间点) 同款
+    function recordKindOf(n: TimelineNode): 'sick' | 'checkup' | 'chronic' {
+      if (n.record_kind === 'sick' || n.record_kind === 'checkup' || n.record_kind === 'chronic') return n.record_kind
+      return n.node_kind === 'episode' ? 'sick' : 'checkup'
     }
     function episodeRange(n: TimelineNode) {
+      if (recordKindOf(n) === 'chronic') {
+        return `${(n.start_date || '').slice(0, 10) || '待确认'} 起 · 长期`
+      }
       const s = (n.start_date || '').slice(5)
       const e = n.end_status === 'ongoing' ? '至今' : n.end_date ? n.end_date.slice(5) : '结束日期未知'
       const days = n.span_days != null ? ` · ${n.span_days} 天` : ''
       return `${s || '待确认'} ～ ${e}${days}`
     }
+    function kindLabel(n: TimelineNode): string {
+      const kind = recordKindOf(n)
+      if (kind === 'checkup') return '常规体检'
+      if (kind === 'chronic') return '长期性疾病'
+      return n.end_status === 'ongoing' ? '日常生病 · 进行中' : '日常生病'
+    }
+    function kindTagClass(n: TimelineNode): string {
+      const kind = recordKindOf(n)
+      if (kind === 'checkup') return 'accent'
+      if (kind === 'chronic') return 'accent'
+      if (n.end_status === 'ongoing') return 'warn'
+      return 'neg'
+    }
+    function subLine(n: TimelineNode): string {
+      const kind = recordKindOf(n)
+      const parts: string[] = []
+      if (kind === 'chronic') {
+        if (n.summary) parts.push(n.summary)
+        if (n.start_date) parts.push(`自 ${n.start_date.slice(0, 10)} 起 · 长期`)
+        if (n.medications?.length) parts.push(`长期用药 ${n.medications.length} 种`)
+        if (n.reports?.length || n.report_count) parts.push(`报告 ${n.report_count || (n.reports || []).length} 份`)
+        if (n.location) parts.push(n.location)
+        return parts.filter(Boolean).join(' · ') || '长期性疾病，点开查看长期用药'
+      }
+      if (kind === 'sick') {
+        if (n.summary) parts.push(n.summary)
+        if (n.start_date && n.end_date) parts.push(`${n.start_date.slice(5)} ～ ${n.end_date.slice(5)}`)
+        else if (n.start_date) parts.push(`自 ${n.start_date.slice(5)} 起`)
+        if (n.report_count) parts.push(`报告 ${n.report_count} 份`)
+        if (n.medications?.length) parts.push(`用药 ${n.medications.length} 种`)
+        if (n.procedures?.length) parts.push(`手术 ${n.procedures.length} 项`)
+        if (n.reports?.[0]?.hospital) parts.push(n.reports[0].hospital)
+      } else {
+        if (n.report?.hospital || n.location) parts.push(n.report?.hospital || n.location || '')
+        if (n.observation_count) parts.push(`${n.observation_count} 项指标`)
+        if (n.abnormal_count > 0) parts.push(`${n.abnormal_count} 项异常`)
+        else if (n.summary) parts.push(n.summary)
+      }
+      return parts.filter(Boolean).join(' · ') || '暂无明细，点开查看'
+    }
 
-    function renderNodeCard(n: TimelineNode) {
+    function renderNodeCard(n: TimelineNode, withYear = false) {
       const open = tlOpen.includes(n.id)
       const isEpisode = n.node_kind === 'episode'
-      const date = (n.event_date || n.start_date || '').slice(5)
+      const kind = recordKindOf(n)
       const toggle = () => setTlOpen((ids) => open ? ids.filter((x) => x !== n.id) : [...ids, n.id])
-      if (isEpisode) {
-        const ongoing = n.end_status === 'ongoing'
-        return <div className="tl-item" key={n.id}>
-          <button className={`tl-card episode-card ${ongoing ? 'ongoing' : ''}`} onClick={toggle}>
-            <span className="tl-date tl-date-epi num">
-              <b>{(n.end_date ? n.end_date.slice(5) : n.start_date ? n.start_date.slice(5) : '待确认')}</b>
-              <i>{ongoing ? '至今' : n.end_status === 'ended_unknown' ? '未知结束' : '结束'}</i>
-            </span>
-            <span className="tl-body">
-              <span className="row-title">
-                <span className={`tag ${episodeTagClass(n)}`}>{episodeLabel(n)}</span> {n.title}
-                <span className="episode-span">{episodeRange(n)}</span>
-              </span>
-              <span className="row-sub">{`段内 ${n.report_count} 份报告`}{n.reports?.[0]?.hospital ? ` · ${n.reports[0].hospital}` : ''}</span>
-            </span>
-            <Icon name="down" />
-          </button>
-          <div className={`tl-detail ${open ? 'open' : ''}`}>
-            <div className="episode-inner">
-              <div className="epi-note">系统按日期相近自动归为一个病程段，无需手动拼接 · 段内报告均可调阅原件</div>
-              {(n.reports || []).map((r) => <div className="episode-report" key={r.id}>
-                <span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span>
-                <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span>
-                <a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
-              </div>)}
-            </div>
-          </div>
-        </div>
-      }
+      // 长期区不在年份章节里，卡片日期要带年份（2026-12-28），否则不知道是哪一年开始的
+      const _dateRaw = isEpisode ? (n.end_date || n.start_date || '') : (n.event_date || '')
+      const dateTop = _dateRaw
+        ? (withYear ? _dateRaw.slice(0, 10) : _dateRaw.slice(5))
+        : '待确认'
+      const dateSub = isEpisode
+        ? (kind === 'chronic' ? '长期' : n.end_status === 'ongoing' ? '至今' : n.end_status === 'ended_unknown' ? '未知结束' : '结束')
+        : '体检'
       return <div className={`tl-item ${n.abnormal_count > 0 ? 'accent' : ''}`} key={n.id}>
-        <button className="tl-card" onClick={toggle}>
-          <span className="tl-date num">{date || '待确认'}</span>
+        <button className={`tl-card ${isEpisode && n.end_status === 'ongoing' ? 'ongoing' : ''}`} onClick={toggle}>
+          <span className={`tl-date num ${isEpisode ? 'tl-date-epi' : ''}`}>
+            {isEpisode ? <><b>{dateTop}</b><i>{dateSub}</i></> : dateTop}
+          </span>
           <span className="tl-body">
-            <span className="row-title">{n.title}{(n.report?.hospital || n.location) ? ` · ${n.report?.hospital || n.location}` : ''}{tlView === 'flat' && n.parent_episode_id != null && <span className="flat-badge">时间段内</span>}</span>
-            <span className="row-sub">{n.report_id == null && n.summary ? <>{EVENT_LABEL[n.event_type || ''] || '体检'} · {n.summary}</> : <>{EVENT_LABEL[n.event_type || ''] || '事件'} · {n.observation_count} 项指标{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</>}</span>
+            <span className="row-title">
+              <span className={`tag ${kindTagClass(n)}`}>{kindLabel(n)}</span> {n.title}
+              {isEpisode && <span className="episode-span">{episodeRange(n)}</span>}
+              {n.is_hospitalized && <span className="tag neg" style={{ marginLeft: 6 }}>住院</span>}
+            </span>
+            <span className="row-sub">{subLine(n)}{n.date_uncertain && ' · 日期待确认'}</span>
           </span>
           {n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}
           <Icon name="down" />
         </button>
         <div className={`tl-detail ${open ? 'open' : ''}`}>
-          <p style={{ margin: 0, fontSize: 13 }}>{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}{n.date_uncertain && ' · 日期待确认'}</p>
-          {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
-            <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
-            <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>
-          </div>)}
-          {n.report && <p style={{ margin: '10px 0 0' }}><a className="link-view" onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' })}>查看报告原件</a></p>}
+          <div className="episode-inner">
+            <div className="epi-note">{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}</div>
+            {(n.reports || []).map((r) => <div className="episode-report" key={r.id}>
+              <span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span>
+              <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span>
+              <a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
+            </div>)}
+            {n.report && !(n.reports || []).some((r) => r.id === n.report!.id) && <div className="episode-report">
+              <span className="tl-date num">{(n.report.report_date || '').slice(5)}</span>
+              <span className="grow"><span className="row-title">{n.report.report_type} · {n.report.original_name}</span><span className="row-sub">{n.report.hospital}{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</span></span>
+              <a className="link-view" onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
+            </div>}
+            {(n.medications || []).map((m) => <div className="episode-report" key={`med-${m.id}`}>
+              <span className="tl-date num">{(m.start_date || '').slice(5)}</span>
+              <span className="grow"><span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'} · {m.source === 'prescription' ? '处方' : m.source === 'pharmacy' ? '药店自购' : '手动'}</span></span>
+            </div>)}
+            {(n.procedures || []).map((p) => <div className="episode-report" key={`proc-${p.id}`}>
+              <span className="tl-date num">{(p.procedure_date || '').slice(5)}</span>
+              <span className="grow"><span className="row-title"><span className="tag">手术</span> {p.name}</span><span className="row-sub">{[p.approach, p.hospital].filter(Boolean).join(' · ') || '手术'}</span></span>
+            </div>)}
+            {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
+              <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
+              <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>
+            </div>)}
+            {n.report_id != null && n.record_id == null && <p style={{ margin: '10px 0 0' }}><a className="link-view" onClick={() => setPage('reports')}>去报告与校对</a></p>}
+            {isEpisode && n.record_id != null && <button className="episode-add" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（检测报告 / 用药 / 手术）</button>}
+            {kind === 'sick' && n.record_id == null && <div className="epi-note">旧病程段（早期数据）· 可在「健康记录管理」里整理</div>}
+          </div>
         </div>
       </div>
     }
 
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 全量事件节点 · 按类型与日期筛选</p></div>
+        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 日常生病 / 常规体检 / 长期性疾病统一记录 · 按类型 / 标签 / 年份筛选</p></div>
         <span className="spacer" />
-        <button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button>
+        <button className="btn sm accent hr-add-btn" onClick={() => { setHrPreselect(null); setHrEditId(null); setHrModalOpen(true) }}><Icon name="plus" />增加健康记录</button>
       </div>
       <div className="tl-viewbar">
-        <div className="tl-search"><Icon name="search" /><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标" aria-label="搜索时间线" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
-        <select className="field" aria-label="事件类型" value={tlEventType} onChange={(e) => setTlEventType(e.target.value)}><option value="">全部事件类型</option><option value="checkup">体检</option><option value="lab">检验</option><option value="visit">就诊</option><option value="imaging">影像</option><option value="medication">用药</option><option value="vaccine">疫苗</option><option value="surgery">手术</option></select>
-        <select className="field" aria-label="节点类型" value={tlNodeKind} onChange={(e) => setTlNodeKind(e.target.value)}><option value="">全部节点</option><option value="point">仅时间点</option><option value="episode">仅时间段</option></select>
+        <div className="tl-search"><Icon name="search" /><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标、药名" aria-label="搜索时间线" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
+        <select className="field" aria-label="健康记录类型" value={tlKind} onChange={(e) => setTlKind(e.target.value as '' | 'sick' | 'checkup' | 'chronic')}>
+          <option value="">全部健康记录</option>
+          <option value="sick">日常生病</option>
+          <option value="checkup">常规体检</option>
+          <option value="chronic">长期性疾病</option>
+        </select>
         <select className="field" aria-label="年份" value={tlYear} onChange={(e) => setTlYear(e.target.value)}><option value="">全部年份</option>{tlYears.map((y) => <option key={y} value={y}>{y} 年</option>)}</select>
-        <div className="segmented" role="group" aria-label="展示方式"><button className={tlView === 'grouped' ? 'active' : ''} onClick={() => setTlView('grouped')}>聚合</button><button className={tlView === 'flat' ? 'active' : ''} onClick={() => setTlView('flat')}>平铺</button></div>
+        <span className="tl-tagbar" role="group" aria-label="按标签快速筛选">
+          {(['hospitalized', 'medication', 'procedure', 'report'] as const).map((t) => (
+            <button key={t} type="button" className={`tl-tagchip ${tlTags.includes(t) ? 'on' : ''}`} onClick={() => toggleTag(t)} aria-pressed={tlTags.includes(t)}>
+              {TAG_LABEL[t]}{!tlQuery && !tlKind && (tagCounts[t] || 0) > 0 ? <i>{tagCounts[t]}</i> : null}
+            </button>
+          ))}
+          {tlTags.length > 0 && <button type="button" className="tl-tagclear" onClick={() => setTlTags([])}>清空标签</button>}
+        </span>
         <span className="spacer" style={{ flex: 1 }} />
-        <span className="muted" style={{ fontSize: 12 }}>{tlQ ? `搜索到 ${visibleNodes.length} 条` : `共 ${timelineNodes.length} 条`} · 由体检报告与手动体检数据自动生成</span>
+        <span className="muted" style={{ fontSize: 12 }}>{tlQ ? `搜索到 ${mainNodes.length} 条` : `共 ${mainNodes.length} 条健康记录`}{tlTags.length > 0 && ` · 标签：${tlTags.map((t) => TAG_LABEL[t]).join(' + ')}`} · 日常生病 / 常规体检 / 长期性疾病统一展示</span>
       </div>
       <div className="two-col">
         <div>
-          {yearList.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无事件；时间线由报告自动生成，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>导入报告</button> 后即可看到</p></div>}
+          {chronicNodes.length > 0 && <div className="tl-chronic">
+            <div className="tl-chronic-head"><b>长期 / 持续中</b><span>{chronicNodes.length} 项</span><i>长期性疾病，不按月份铺开</i></div>
+            <div className="tl-chronic-list">{chronicNodes.map((n) => renderNodeCard(n, true))}</div>
+          </div>}
+          {yearList.length === 0 && chronicNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无健康记录；点右上角「增加健康记录」记录一次日常生病 / 常规体检，或 <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setCkModalOpen(true)}>常规体检</button> 快速上传体检报告</p></div>}
           {yearList.map(([year, months]) => {
             const total = months.reduce((a, m) => a + m.nodes.length, 0)
             return <div className="tl-year" key={year}>
@@ -2388,15 +2523,18 @@ export default function App() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">事件分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {visibleNodes.length} 条</span></div>
-            <ul className="ul-reset">{Object.entries(counts).map(([t, c]) => <li className="list-row" key={t}><span className="dot accent" /><span className="grow">{EVENT_LABEL[t] || t}</span><span className="num muted">{c}</span></li>)}
-              {Object.keys(counts).length === 0 && <li className="list-row muted">暂无事件</li>}
+            <div className="card-head"><h2 className="card-title">健康记录分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {mainNodes.length} 条</span></div>
+            <ul className="ul-reset">
+              <li className="list-row"><span className="dot accent" /><span className="grow">日常生病</span><span className="num muted">{counts.sick || 0}</span></li>
+              <li className="list-row"><span className="dot accent" /><span className="grow">常规体检</span><span className="num muted">{counts.checkup || 0}</span></li>
+              <li className="list-row"><span className="dot accent" /><span className="grow">长期性疾病</span><span className="num muted">{counts.chronic || 0}</span></li>
             </ul>
+            <div className="tl-tagmini">{Object.entries(TAG_LABEL).map(([t, label]) => <span key={t} className={`tl-tagchip sm ${tlTags.includes(t) ? 'on' : ''}`} role="button" tabIndex={0} onClick={() => toggleTag(t)}>{label} {tagCounts[t] || 0}</span>)}</div>
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">报告原件</h2><span className="spacer" /><span className="num muted" style={{ fontSize: 12 }}>{reports.filter((r) => r.member_id === selectedMember).length} 份</span></div>
-            <p style={{ margin: '0 0 4px', fontSize: 13 }}>点任一节点展开，可在<strong>系统内直接查看</strong>原件（翻页 · 缩放，不下载）。</p>
-            <p className="muted" style={{ margin: 0, fontSize: 12 }}>时间线由体检报告与手动体检数据自动生成，不提供手动新建；可在问医生里口述录入。</p>
+            <p style={{ margin: '0 0 4px', fontSize: 13 }}>点任一卡片展开，可在<strong>系统内直接查看</strong>原件（翻页 · 缩放，不下载）。</p>
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>时间线只展示「健康记录」（一次日常生病 / 一次常规体检），报告、用药、手术作为子记录收在卡片里；新增/修改请用页头「增加健康记录」或去「健康记录管理」。</p>
           </div>
         </div>
       </div>
@@ -2421,7 +2559,7 @@ export default function App() {
         return isChild ? <div style={{ marginBottom: 16 }}><GrowthCurveCard bundle={growthBundle} /></div> : null
       })()}
       {!healthProfile && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
-      {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div></div>}
+      {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button></div></div>}
       {/* v5.28b 回退两栏：恢复上一版整宽纵向布局（异常提醒 → 关键指标变化 → 人体健康画像） */}
       {km && km.rows.length > 0 && <>
         <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
@@ -2528,7 +2666,7 @@ export default function App() {
               </g>
               <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" />
               {points.map((p, i) => <circle key={p.observation_id} cx={x(i)} cy={y(p.value)} r="4" fill="#fdfbf7" stroke={p.flag === 'high' || p.flag === 'low' || p.flag === 'borderline' ? 'var(--negative)' : 'var(--accent)'} strokeWidth="2" />)}
-            </svg> : <div className="empty-guide"><p className="muted">暂无趋势数据，先在同一指标下入库多次结果。</p><button className="btn sm accent" onClick={() => setPage('import')}><Icon name="upload" />导入报告</button></div>}
+            </svg> : <div className="empty-guide"><p className="muted">暂无趋势数据，先在同一指标下入库多次结果。</p><button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button></div>}
             <div className="chart-legend"><span><i className="chart-key" />测量值</span><span><i className="chart-key band" />参考区间</span><span><i className="chart-key abn" />异常点</span></div>
           </div>
           <div className="card">
@@ -2556,42 +2694,64 @@ export default function App() {
 
   // ── 5. 报告导入（严格对齐原型 §701-730）────────────────────────
   function renderImport() {
+    // v0.3.0：「＋ 常规体检」快车道页——非生病的体检报告一键上传，自动识别并直接入库（跳过校对）
     const importMemberId = reportForm.member_id || selectedMember
+    const checkupRecords = reports.filter((r) => r.member_id === importMemberId && r.parse_status === 'indexed')
+      .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))
+      .slice(0, 8)
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">报告导入</h1><p className="page-sub">PDF 与照片导入后自动识别，结果需人工确认才入库</p></div>
+        <div><h1 className="page-title">常规体检</h1><p className="page-sub">非生病的常规体检：上传体检报告，自动识别日期、机构与检查结果，直接记入健康时间线</p></div>
       </div>
       <div className="two-col">
         <div className="stack">
-          <div className="dropzone" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) { setReportForm((r) => ({ ...r, file: f })); void uploadReportWith(f, importMemberId, reportForm.report_type) } }}>
-            <Icon name="upload" />
-            <p>把报告文件拖到这里</p>
-            <p className="muted">支持 PDF、JPG、PNG，可一次选择多份</p>
-            <label className="btn accent" style={{ marginTop: 16 }}>选择文件<input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setReportForm((r) => ({ ...r, file: f })); void uploadReportWith(f, importMemberId, reportForm.report_type) } e.target.value = '' }} /></label>
+          <div className="card ck-quick">
+            <div className="card-head"><h2 className="card-title">上传体检报告</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>归属成员：{memberName(importMemberId)}</span></div>
+            <label className="dropzone ck-drop" onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void uploadReportWith(f, importMemberId, '体检报告') }}>
+              <Icon name="upload" />
+              <p>把体检报告拖到这里，或点击选择文件</p>
+              <p className="muted">支持 PDF、JPG、PNG · 识别后自动入库（跳过校对）</p>
+              <label className="btn accent" style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}>选择文件
+                <input type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }}
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadReportWith(f, importMemberId, '体检报告'); e.target.value = '' }} />
+              </label>
+            </label>
+            <div className="ck-member-pick">
+              <span className="muted" style={{ fontSize: 12 }}>给谁记：</span>
+              {members.map((m) => <button key={m.id} className={`seg-btn ${importMemberId === m.id ? 'on' : ''}`} onClick={() => setReportForm((r) => ({ ...r, member_id: m.id }))}>{m.name}</button>)}
+            </div>
+            <p className="ck-tip">
+              生病/住院期间的报告（出院小结、检验单、门诊病历等）<b>不要</b>在这里传——请到
+              <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('healthdata')}>健康记录管理</button> → 选一条日常生病 → ＋ 添加检测报告。
+            </p>
           </div>
           <div className="card">
-            <div className="card-head"><h2 className="card-title">本次导入</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>归属成员：{memberName(importMemberId)}</span></div>
-            {reports.length === 0 && <p className="muted" style={{ margin: 0 }}>还没有导入的报告，先在上方选择文件</p>}
-            {reports.map((r) => {
-              const parsing = r.parse_status === 'queued' || r.parse_status === 'running'
-              const ready = r.parse_status === 'awaiting_review' || r.parse_status === 'indexed'
-              return <div className="list-row" key={r.id}>
+            <div className="card-head"><h2 className="card-title">已记入的体检</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>归属成员：{memberName(importMemberId)}</span></div>
+            {checkupRecords.length === 0 && <p className="muted" style={{ margin: 0 }}>还没有常规体检记录，先在上方选择一份体检报告</p>}
+            {checkupRecords.map((r) => (
+              <div className="list-row" key={r.id}>
                 <Icon name="file" />
-                <span className="grow"><span className="row-title">{r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {memberName(r.member_id)}{parsing ? ' · 解析中' : ''}</span>
-                  {parsing && <span className="progress" style={{ marginTop: 8, display: 'block' }}><span style={{ width: '68%' }} /></span>}
-                </span>
-                <span className={`tag ${ready ? 'warn' : ''}`}>{ready ? '待校对' : parsing ? '解析中' : r.parse_status}</span>
-                <button className="btn sm" onClick={() => { setSelectedMember(r.member_id); setPage('reports') }}>去校对</button>
+                <span className="grow"><span className="row-title">{r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {r.hospital || memberName(r.member_id)}</span></span>
+                <span className="tag">已入库</span>
+                <button className="btn sm" onClick={() => { setSelectedMember(r.member_id); setPage('reports') }}>查看</button>
               </div>
-            })}
+            ))}
           </div>
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">导入设置</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">归属成员</span><span className="setting-desc">必填，导入后可在校对页修改</span></span><select className="field" value={importMemberId} onChange={(e) => setReportForm((r) => ({ ...r, member_id: Number(e.target.value) }))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">报告类型</span><span className="setting-desc">默认自动识别；也可手动指定</span></span><select className="field" value={reportForm.report_type} onChange={(e) => setReportForm((r) => ({ ...r, report_type: e.target.value }))}><option>自动判断</option><option>体检报告</option><option>检验单</option><option>检查影像</option><option>病理报告</option><option>出院小结</option><option>门诊病历</option></select></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">重复报告</span><span className="setting-desc">按医院、日期与文件哈希判断</span></span><span className="tag">提示后由我决定</span></div>
+            <div className="card-head"><h2 className="card-title">它是怎么记的</h2></div>
+            <ul className="ck-howto">
+              <li><b>1. 选成员 + 上传体检报告</b><span>PDF 或拍照都可以</span></li>
+              <li><b>2. 自动识别</b><span>日期、体检机构、检查项目与结果</span></li>
+              <li><b>3. 自动入库</b><span>生成一条「常规体检」健康记录，挂在健康时间线</span></li>
+            </ul>
+          </div>
+          <div className="card">
+            <div className="card-head"><h2 className="card-title">其他入口</h2></div>
+            <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>要记录一次<b>日常生病</b>（以及它的用药、检测报告、手术），或给体检补名称/备注：请到「健康记录管理」。</p>
+            <button className="btn sm accent" onClick={() => setPage('healthdata')}><Icon name="plus" />去健康记录管理</button>
           </div>
           <div className="disclaimer">原始文件保留在本机；调用模型前会剥离姓名、证件号与医院名称</div>
         </div>
@@ -2604,7 +2764,7 @@ export default function App() {
     const list = reports.filter((r) => r.member_id === selectedMember)
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">报告与校对</h1><p className="page-sub">请核对识别结果，未确认的字段不会进入时间线</p></div>
+        <div><h1 className="page-title">报告与校对</h1><p className="page-sub">{memberName(selectedMember)} 的报告 · 请核对识别结果，未确认的字段不会进入时间线</p></div>
         <span className="spacer" />
       </div>
       {page === 'reports' ? <div className="card"><table className="table"><thead><tr><th>报告</th><th>类型</th><th>日期</th><th>指标数</th><th>状态</th><th className="r">操作</th></tr></thead><tbody>
@@ -2614,10 +2774,10 @@ export default function App() {
             <td>{r.original_name}</td><td>{r.report_type}{r.report_type_source === 'auto' || r.report_type_source === 'llm' ? <span className="muted" style={{ fontSize: 11 }}> · 自动</span> : r.report_type_source === 'manual' ? <span className="muted" style={{ fontSize: 11 }}> · 人工</span> : null}{r.report_type === '其他' && <span className="tag warn" style={{ marginLeft: 4 }}>待确认</span>}</td><td className="num">{r.report_date || '—'}</td>
             <td className="num">{observations.filter((o) => o.report_id === r.id).length}</td>
             <td>{r.parse_status === 'indexed' ? <span className="tag">已入库</span> : <span className="tag warn">{pendingCount} 项待确认</span>}</td>
-            <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button></td>
+            <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button> <button className="btn sm danger" onClick={() => deleteReport(r)}>删除</button></td>
           </tr>
         })}
-        {list.length === 0 && <tr><td colSpan={6} className="muted">还没有报告，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('import')}>去「上传报告」</button></td></tr>}
+        {list.length === 0 && <tr><td colSpan={6} className="muted">还没有报告，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setCkModalOpen(true)}>去「常规体检」</button></td></tr>}
       </tbody></table></div> : renderProof()}
     </>
   }
@@ -2833,6 +2993,10 @@ export default function App() {
     // v5.5：点「开启新对话」= 开一个新对话窗口，不受任何正在思考的会话影响
     const newChat = () => { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setChatInput(''); setError(''); setLastAttachmentMeta(null); const el = document.getElementById('chat-form') as HTMLFormElement | null; el?.querySelector('textarea')?.focus() }
     return <>
+      <div className="page-head">
+        <div><h1 className="page-title">问医生</h1><p className="page-sub">基于全家健康档案回答 · 结论附来源，可点击回到指标或报告</p></div>
+        <span className="spacer" />
+      </div>
       <div className="doc-shell">
         {/* 左侧：会话列表 */}
         <aside className="doc-side">
@@ -3045,6 +3209,9 @@ export default function App() {
       {printSheet && visitPlan && <div className="card print-sheet" style={{ marginBottom: 16 }}>
         <div className="print-head"><h3>就诊准备单 · {visitPlan.member_name}</h3><div>{visitPlan.department || '科室未填'} · {visitPlan.visit_date} · 共 {visitPlan.changes.length} 项需关注指标 · 数据来源：本人健康档案</div></div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+          {(visitPlan.medications || []).length > 0 && <div style={{ gridColumn: '1 / -1' }}><h4 style={{ fontSize: 13, fontWeight: 500, margin: '0 0 8px' }}>当前用药（请医生核对）</h4><table className="table"><thead><tr><th>药名</th><th>剂量 / 频次</th><th>起止</th><th>类别 / 归属</th></tr></thead><tbody>
+            {(visitPlan.medications || []).map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''}</td><td>{m.start || '—'} ~ {m.kind === 'chronic' ? '至今' : '进行中'}</td><td>{m.kind === 'chronic' ? `长期 · ${m.course || '慢病'}` : (m.course || '生病期间')}</td></tr>)}
+          </tbody></table></div>}
           <div><h4 style={{ fontSize: 13, fontWeight: 500, margin: '0 0 8px' }}>需关注指标</h4><table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th></tr></thead><tbody>{changeRows.map(({ c }, i) => {
             const code = FIELD_CODES[c.item] || c.item
             const ref = observations.find((o) => o.item_code === code || o.item_name === c.item)?.ref_text || '—'
@@ -3073,6 +3240,27 @@ export default function App() {
           </div>
         </div>
         <div className="stack">
+          {(visitPlan.medications || []).length > 0 && <div className="card">
+            <div className="card-head"><h2 className="card-title">当前用药（请医生核对）</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{visitPlan.medications!.length} 种</span></div>
+            {(visitPlan.long_term_medications || []).length > 0 && <div className="vmed-group">
+              <div className="vmed-group-title">长期用药（慢病，请医生核对是否继续）</div>
+              <ul className="ul-reset">
+                {(visitPlan.long_term_medications || []).map((m) => <li className="list-row" key={m.id}>
+                  <span className="dot pos" />
+                  <span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · 长期 · {m.course || '慢病'} · 自 {m.start || '—'}</span></span>
+                </li>)}
+              </ul>
+            </div>}
+            {(visitPlan.sick_medications || []).length > 0 && <div className="vmed-group">
+              <div className="vmed-group-title">进行中的生病用药</div>
+              <ul className="ul-reset">
+                {(visitPlan.sick_medications || []).map((m) => <li className="list-row" key={m.id}>
+                  <span className="dot warn" />
+                  <span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.course || '生病期间'}{m.start ? ` · 自 ${m.start}` : ''}</span></span>
+                </li>)}
+              </ul>
+            </div>}
+          </div>}
           <div className="card">
             <div className="card-head"><h2 className="card-title">近期指标变化</h2></div>
             <ul className="ul-reset">{changeRows.map(({ c, first, last, direction, months }, i) => <li className="list-row" key={i}><span className="grow"><span className="row-title">{c.item}</span><span className="row-sub">{first && last ? `${first.value_raw} → ${last.value_raw} ${c.unit || last.unit} · 近 ${months} 个月` : `${c.value} ${c.unit} · ${c.date}`}</span></span><span className={`tag ${direction === '上升' ? 'warn' : ''}`}>{direction}</span></li>)}
@@ -3141,7 +3329,7 @@ export default function App() {
         <div className="stack">
           <div className="card">
             <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
-            <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{memberInfo(m)} · {m.relation || '成员'}</span></span><button className="btn sm" onClick={() => editMember(m)}><Icon name="edit" /></button></li>)}
+            <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{memberInfo(m)} · {m.relation || '成员'}</span></span><button className="btn sm danger" onClick={() => void deleteMember(m)} title="删除成员" aria-label="删除成员"><Icon name="trash" /></button><button className="btn sm" onClick={() => editMember(m)} title="编辑档案" aria-label="编辑档案"><Icon name="edit" /></button></li>)}
               {members.length === 0 && <li className="list-row muted">还没有成员</li>}
             </ul>
           </div>
@@ -3154,21 +3342,13 @@ export default function App() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-head"><h2 className="card-title">数据</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">导出全部数据</span><span className="setting-desc">结构化数据与原报告打包</span></span><a className="btn sm" href="/api/data/export"><Icon name="download" />导出</a></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">删除单份报告</span><span className="setting-desc">同时清除关联指标与结论</span></span><button className="btn sm" onClick={() => setDeletePicker('report')}>选择</button></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">删除家庭成员</span><span className="setting-desc">需二次确认，不可恢复</span></span><button className="btn sm" onClick={() => setDeletePicker('member')}>选择</button></div>
-            {deletePicker === 'report' && <div className="proof-note" style={{ marginTop: 12 }}>
-              <div style={{ marginBottom: 8 }}>选择要删除的报告（同时清除关联指标与结论）：</div>
-              {reports.map((r) => <div className="list-row" key={r.id}><span className="grow"><span className="row-title">{r.original_name}</span><span className="row-sub">{memberName(r.member_id)} · {r.report_date || '日期待确认'}</span></span><button className="btn sm danger" onClick={() => deleteReport(r)}>删除</button></div>)}
-              {reports.length === 0 && <span className="muted">暂无报告</span>}
-              <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setDeletePicker('')}>收起</button>
-            </div>}
-            {deletePicker === 'member' && <div className="proof-note" style={{ marginTop: 12 }}>
-              <div style={{ marginBottom: 8 }}>选择要删除的家庭成员（需二次确认，不可恢复）：</div>
-              {members.map((m) => <div className="list-row" key={m.id}><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.relation || '成员'}</span></span><button className="btn sm danger" onClick={() => deleteMember(m)}>删除</button></div>)}
-              <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setDeletePicker('')}>收起</button>
-            </div>}
+            <div className="card-head"><h2 className="card-title">数据备份</h2></div>
+            <div className="setting-row"><span className="grow"><span className="setting-label">导出备份</span><span className="setting-desc">把全部健康数据与原始报告打包成 zip，用于备份 / 换电脑迁移</span></span><a className="btn sm" href="/api/data/export"><Icon name="download" />导出 zip</a></div>
+            <div className="setting-row"><span className="grow"><span className="setting-label">导入备份（恢复）</span><span className="setting-desc">上传之前导出的 zip，<b>清空当前数据并还原</b>（不可撤销）</span></span>
+              <button className="btn sm" onClick={() => backupFileRef.current?.click()}><Icon name="upload" />选择备份文件</button>
+              <input ref={backupFileRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void doImportBackup(f) }} />
+            </div>
+            {backupBusy && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>正在恢复备份，请稍候…</p>}
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">模型配置</h2></div>
@@ -3194,6 +3374,26 @@ export default function App() {
     </>
   }
 
+  function renderHealthData() {
+    const focus = hrEditId
+    return <HealthDataManage
+      members={members.map((m) => ({ id: m.id, name: m.name }))}
+      focusRecordId={focus}
+      onChanged={() => { void load(page) }}
+      onGoReports={() => setPage('reports')}
+      onGoProof={(reportId) => {
+        const rep = reports.find((x) => x.id === reportId)
+        if (rep) openProof(rep)
+        else void api<Report[]>('/reports').then((list) => { const f = list.find((x) => x.id === reportId); if (f) openProof(f) })
+      }}
+      onViewReport={(reportId) => {
+        const rep = reports.find((x) => x.id === reportId)
+        if (rep) openViewer(rep)
+        else void api<Report[]>('/reports').then((list) => { const f = list.find((x) => x.id === reportId); if (f) openViewer(f) })
+      }}
+    />
+  }
+
   const RENDERERS: Record<Page, () => ReactNode> = {
     dashboard: renderDashboard,
     member: renderMember,
@@ -3206,6 +3406,7 @@ export default function App() {
     ai: renderAI,
     visit: renderVisit,
     settings: renderSettings,
+    healthdata: renderHealthData,
   }
 
   return <div className="app">
@@ -3232,22 +3433,21 @@ export default function App() {
       </div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
-        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
+        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } if (n.id === 'healthdata') { setHrEditId(null); setHrPreselect(null) } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
       </div>)}
       <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
     <div className="main">
-      <header className="topbar">
-        <span className="family-name">{familyName}</span>
-        {/* v5.4：顶栏头像组 = 全局「当前查看成员」切换，只切人、不跳页；有成员维度的页面原地刷新。
-            问医生是全家级对话（医生掌握全家，可点名提问），不按单个成员过滤，因此该页不显示成员切换。
-            上传报告有自己「归属成员」选择；设置在成员列表里管理，也不显示。 */}
-        {page !== 'ai' && page !== 'import' && page !== 'settings' && <div className="member-switch" role="group" aria-label="切换当前查看的成员">
+      {/* v0.3.0：设置页不显示顶栏（无成员切换需求，顶栏留白无意义） */}
+      {/* 顶栏只在需要“切换当前查看成员”的页面显示（成员主页 / 健康时间线 / 综合报告 / 指标趋势 / 就诊准备）；
+          问医生、上传/常规体检、健康记录管理、设置、报告与校对 不依赖当前成员（各自有筛选或全家级），不显示顶栏 */}
+      {TOP_MEMBER_PAGES.includes(page) && <header className="topbar">
+        <div className="member-switch" role="group" aria-label="切换当前查看的成员">
           <span className="member-switch-label">当前查看：{members.find((m) => m.id === selectedMember)?.name ?? '—'} ▾</span>
           {members.map((m) => <button key={m.id} className={`avatar ${selectedMember === m.id ? 'accent' : ''}`} title={`切换到 ${m.name}`} aria-pressed={selectedMember === m.id} onClick={() => setSelectedMember(m.id)}>{avatarChar(m.name)}</button>)}
-        </div>}
+        </div>
         <span className="spacer" />
-      </header>
+      </header>}
       <main className="page active">
         {error && <div className="error">{error}</div>}
         {notice && <div className="disclaimer" style={{ marginBottom: 16 }}>{notice}</div>}
@@ -3262,14 +3462,29 @@ export default function App() {
       showGotoProof={!!previewDoc?.reportId}
       onGotoProof={gotoProofFromViewer}
     />
-    {confirmDelete && <div className="drawer-backdrop" onClick={() => setConfirmDelete(null)}>
+    <CheckupUploadModal
+      open={ckModalOpen}
+      defaultMemberId={selectedMember}
+      members={members.map((m) => ({ id: m.id, name: m.name }))}
+      onClose={() => setCkModalOpen(false)}
+      onDone={() => { void load(page === 'import' ? 'import' : page === 'dashboard' ? 'dashboard' : page === 'timeline' ? 'timeline' : 'member') }}
+    />
+    <HealthRecordModal
+      open={hrModalOpen}
+      memberId={selectedMember}
+      memberName={members.find((m) => m.id === selectedMember)?.name ?? '成员'}
+      preselectRecordId={hrPreselect}
+      onClose={() => { setHrModalOpen(false); setHrPreselect(null); setHrEditId(null) }}
+      onDone={() => { void load(page === 'member' ? 'member' : 'timeline') }}
+    />
+    {confirmDelete && <div className="drawer-backdrop">
       <div className="drawer member-drawer" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
             <strong>{confirmDelete.kind === 'report' ? '删除报告' : '删除家庭成员'}</strong>
             <div className="muted" style={{ fontSize: 12 }}>此操作不可恢复，请确认影响范围</div>
           </div>
-          <div className="drawer-actions"><button className="btn sm" onClick={() => setConfirmDelete(null)}>取消</button></div>
+          <button className="drawer-x" onClick={() => setConfirmDelete(null)} aria-label="关闭">×</button>
         </div>
         <div className="member-form">
           <p style={{ margin: '0 0 8px' }}>将删除{confirmDelete.title}及其关联数据：</p>
@@ -3284,14 +3499,14 @@ export default function App() {
         </div>
       </div>
     </div>}
-    {memberModalOpen && <div className="drawer-backdrop" onClick={closeMemberModal}>
+    {memberModalOpen && <div className="drawer-backdrop">
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
             <strong>{memberEditId ? '编辑档案' : '添加成员'}</strong>
             <div className="muted" style={{ fontSize: 12 }}>{memberEditId ? '修改成员基本资料，保存后所有页面同步' : '新增家庭成员档案'}</div>
           </div>
-          <div className="drawer-actions"><button className="btn sm" onClick={closeMemberModal}>关闭</button></div>
+          <button className="drawer-x" onClick={closeMemberModal} aria-label="关闭">×</button>
         </div>
         <form className="member-form" onSubmit={saveMember}>
           <div className="member-form-grid">
@@ -3301,7 +3516,6 @@ export default function App() {
             <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
             <label>血型<input value={memberForm.blood_type} onChange={(e) => setMemberForm({ ...memberForm, blood_type: e.target.value })} placeholder="A / B / AB / O" /></label>
             <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} placeholder="如 青霉素" /></label>
-            <label>慢性病<input value={memberForm.chronic_conditions} onChange={(e) => setMemberForm({ ...memberForm, chronic_conditions: e.target.value })} placeholder="如 高血压" /></label>
             <label>既往手术史<input value={memberForm.past_surgeries} onChange={(e) => setMemberForm({ ...memberForm, past_surgeries: e.target.value })} /></label>
             <label style={{ gridColumn: '1 / -1' }}>备注<input value={memberForm.note} onChange={(e) => setMemberForm({ ...memberForm, note: e.target.value })} /></label>
           </div>
@@ -3312,14 +3526,14 @@ export default function App() {
         </form>
       </div>
     </div>}
-    {modelModalOpen && <div className="drawer-backdrop" onClick={() => setModelModalOpen(false)}>
+    {modelModalOpen && <div className="drawer-backdrop">
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
             <strong>{modelForm.id ? '编辑模型' : '新增模型'}</strong>
             <div className="muted" style={{ fontSize: 12 }}>{modelForm.id ? '修改模型连接配置，保存后立即生效' : '添加一个大模型连接配置（OpenAI 兼容接口）'}</div>
           </div>
-          <div className="drawer-actions"><button className="btn sm" onClick={() => setModelModalOpen(false)}>关闭</button></div>
+          <button className="drawer-x" onClick={() => setModelModalOpen(false)} aria-label="关闭">×</button>
         </div>
         <form className="member-form" onSubmit={saveModel}>
           <div className="member-form-grid">
@@ -3356,14 +3570,14 @@ export default function App() {
         </form>
       </div>
     </div>}
-    {rangeModal && <div className="drawer-backdrop" onClick={() => setRangeModal(null)}>
+    {rangeModal && <div className="drawer-backdrop">
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
             <strong>{rangeModal === 'child' ? '儿科参考区间' : '成人参考区间'}</strong>
             <div className="muted" style={{ fontSize: 12 }}>{rangeModal === 'child' ? '适用于儿童（年龄上限 ≤ 143 月龄）' : '适用于成人（144 月龄以上）'} · 修改只影响后续判定，不改已入库指标原值</div>
           </div>
-          <div className="drawer-actions"><button className="btn sm" onClick={() => setRangeModal(null)}>关闭</button></div>
+          <button className="drawer-x" onClick={() => setRangeModal(null)} aria-label="关闭">×</button>
         </div>
         <div className="member-form">
           <div>

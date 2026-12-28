@@ -43,6 +43,13 @@ export default function EpisodeCard({ node, onOpenReport, onEdit, onDelete }: Pr
           <div className="tl-empty">该时间段暂无报告。可在下方导入报告并关联到本段。</div>
         ) : <>
           <div className="tl-subhead">段内时间轴</div>
+          {(node.medications || []).map((m) => <div key={`med-${m.id}`} className="tl-inline-report">
+            <span className="num muted">{(m.start_date || '').slice(5)}</span>
+            <span>用药 · {m.name}{m.spec ? ` ${m.spec}` : ''}</span>
+            <span className="muted">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''}</span>
+            <span className="spacer" />
+            <span className="tag">{m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'}</span>
+          </div>)}
           {node.reports.map((r) => <div key={r.node_id} className="tl-inline-report">
             <span className="num muted">{formatDate(r.node_event_date, r.node_date_precision)}</span>
             <span>{r.report_type} · {r.original_name}</span>

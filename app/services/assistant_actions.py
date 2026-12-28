@@ -172,6 +172,111 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         return {"type": typ, "ok": True,
                 "message": f"已把 {member.name} 的体检机构记为「{location}」（报告 {report_changed} 份、测量节点 {max(growth_changed, 0)} 个）"}
 
+    if typ == "add_medication":
+        # v0.3.0：对话录入用药（用药不单独存在，必须带生病/慢病归属）
+        member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
+        name = str(raw.get("name") or "").strip()
+        if member is None:
+            return {"type": typ, "ok": False, "message": "找不到对应的家庭成员"}
+        if not name:
+            return {"type": typ, "ok": False, "message": "缺少药名（name）"}
+        course_kind = str(raw.get("kind") or "sick").strip() or "sick"
+        if course_kind not in ("sick", "chronic"):
+            course_kind = "sick"
+        course_title = str(raw.get("course_title") or raw.get("disease") or "").strip()
+        symptoms = str(raw.get("symptoms") or "").strip()
+        episode_id = raw.get("episode_id")
+        try:
+            episode_id = int(episode_id) if episode_id not in (None, "") else None
+        except Exception:
+            episode_id = None
+        if not course_title and not symptoms and episode_id is None:
+            return {"type": typ, "ok": False,
+                    "message": "用药必须归属于一次生病或慢病（请说明是感冒/喉咙痛/住院，还是长期高血压/糖尿病）"}
+        start = _parse_date(str(raw.get("start_date") or "")) or today
+        end = _parse_date(str(raw.get("end_date") or "")) if raw.get("end_date") else None
+        days = raw.get("days")
+        try:
+            days = int(days) if days not in (None, "") else None
+        except Exception:
+            days = None
+        try:
+            from ..models import Medication
+            from . import medication as med_svc
+
+            course = med_svc.get_or_create_course(
+                db, member.id, course_kind, title=course_title, symptoms=symptoms,
+                start_date=start, end_date=end, episode_id=episode_id,
+            )
+            # v0.3.0 健康记录：对话录入用药 = 给一次生病/慢病追加子记录
+            rec = None
+            try:
+                from ..models import HealthRecord
+                rec = db.query(HealthRecord).filter(
+                    HealthRecord.member_id == member.id, HealthRecord.kind == course_kind,
+                    HealthRecord.title == (course_title or symptoms),
+                ).first()
+                if rec is None and course_kind in ("sick", "chronic"):
+                    rec = HealthRecord(
+                        member_id=member.id, kind=("sick" if course_kind == "sick" else "checkup"),
+                        title=(course_title or symptoms or "生病"), symptoms=symptoms,
+                        start_date=start, end_status="ongoing", source="manual",
+                    )
+                    db.add(rec); db.flush()
+                    from .health_record import _ensure_record_node
+                    node = _ensure_record_node(db, rec, start)
+                    rec.timeline_node_id = node.id
+                    db.flush()
+            except Exception:
+                rec = None
+            med = Medication(
+                member_id=member.id, course_id=course.id,
+                record_id=(rec.id if rec is not None else None),
+                name=name,
+                spec=str(raw.get("spec") or ""), form=str(raw.get("form") or ""),
+                dose=str(raw.get("dose") or ""), freq=str(raw.get("freq") or ""),
+                route=str(raw.get("route") or ""), days=days,
+                start_date=start, end_date=end,
+                status="ongoing", source=str(raw.get("source") or "manual"),
+                note=str(raw.get("note") or ""),
+            )
+            db.add(med)
+            db.flush()
+            med_svc.sync_medication_node(db, med)
+            db.commit()
+            db.refresh(med)
+            return {"type": typ, "ok": True,
+                    "message": f"已为 {member.name} 记录用药：{name}（{course_kind == 'chronic' and '长期' or '生病期间'} · {course_title or symptoms}）",
+                    "medication_id": med.id}
+        except Exception as exc:
+            db.rollback()
+            return {"type": typ, "ok": False, "message": f"记录用药失败：{str(exc)[:100]}"}
+
+    if typ == "stop_medication":
+        member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            return {"type": typ, "ok": False, "message": "缺少要停用的药名"}
+        try:
+            from ..models import Medication
+            q = db.query(Medication).filter(Medication.name.ilike(f"%{name}%"))
+            if member is not None:
+                q = q.filter(Medication.member_id == member.id)
+            med = q.order_by(Medication.id.desc()).first()
+            if med is None:
+                return {"type": typ, "ok": False, "message": f"档案里没有找到「{name}」这条用药记录"}
+            med.status = str(raw.get("status") or "stopped")
+            med.stop_reason = str(raw.get("reason") or "")
+            med.end_date = _parse_date(str(raw.get("date") or "")) or today
+            db.commit()
+            who = member.name if member else ""
+            return {"type": typ, "ok": True,
+                    "message": f"已把 {who} 的「{med.name}」标记为{'已完成' if med.status == 'finished' else '已停用'}（不删历史）",
+                    "medication_id": med.id}
+        except Exception as exc:
+            db.rollback()
+            return {"type": typ, "ok": False, "message": f"停用用药失败：{str(exc)[:100]}"}
+
     if typ == "add_reminder":
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
         content = str(raw.get("content") or "").strip()
@@ -233,7 +338,7 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
         if member is None:
             return {"type": typ, "ok": False, "message": "找不到对应的家庭成员"}
-        allowed = {"relation", "gender", "birth_date", "blood_type", "allergies", "chronic_conditions",
+        allowed = {"relation", "gender", "birth_date", "blood_type", "allergies",
                    "past_surgeries", "note"}
         changed: list[str] = []
         for k, v in fields.items():

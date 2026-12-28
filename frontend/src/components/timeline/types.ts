@@ -95,6 +95,40 @@ export interface TimelineNode {
   reports: ReportBrief[]
   // U3 日期待确认
   date_uncertain: boolean
+  /** v0.3.0：用药节点明细（用药不单独存在，挂在生病段/长期名下） */
+  medications?: MedicationSummary[]
+  med_names?: string[]
+  /** v0.3.0：健康记录（一次生病/一次体检） */
+  record_id?: number | null
+  /** 统一记录类型：sick=日常生病 / checkup=常规体检 / chronic=长期性疾病 */
+  record_kind?: 'sick' | 'checkup' | 'chronic' | null
+  /** 子类标签：hospitalized / medication / procedure / report */
+  tags?: string[]
+  is_hospitalized?: boolean
+  procedures?: ProcedureSummary[]
+}
+
+export interface ProcedureSummary {
+  id: number
+  name: string
+  procedure_date: string | null
+  hospital: string
+  approach: string
+}
+
+export interface MedicationSummary {
+  id: number
+  name: string
+  spec: string
+  form: string
+  dose: string
+  freq: string
+  days: number | null
+  start_date: string | null
+  end_date: string | null
+  status: string
+  source: string
+  course_id: number
 }
 
 export interface TimelineList {
@@ -104,6 +138,10 @@ export interface TimelineList {
 
 export interface TimelineQuery {
   member_id?: number
+  /** 统一记录类型筛选：sick / checkup（不传=全部健康记录） */
+  record_kind?: string
+  /** 子类标签筛选：hospitalized / medication / procedure / report（逗号分隔） */
+  tags?: string
   event_type?: string
   episode_type?: string
   node_kind?: string

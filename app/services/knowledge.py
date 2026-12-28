@@ -21,7 +21,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ..models import Member, Report, ReportFinding, ReportSummary
+from ..models import HealthRecord, Member, Report, ReportFinding, ReportSummary
 
 
 def _age(birth: date | None) -> str:
@@ -36,6 +36,16 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
     """按成员聚合「非数值」的健康档案信息，供聊天时作为知识库。"""
     members = db.query(Member).filter(Member.id.in_(member_ids)).order_by(Member.id).all() if member_ids else []
     report_ids = [r.id for r in db.query(Report).filter(Report.member_id.in_(member_ids)).all()] if member_ids else []
+    # v0.3.0 方案 C：慢性病以「长期性疾病」健康记录为准
+    chronic_by_member: dict[int, list[HealthRecord]] = {}
+    if member_ids:
+        for hr in (
+            db.query(HealthRecord)
+            .filter(HealthRecord.member_id.in_(member_ids), HealthRecord.kind == "chronic")
+            .order_by(HealthRecord.id)
+            .all()
+        ):
+            chronic_by_member.setdefault(hr.member_id, []).append(hr)
 
     findings: dict[int, list[dict]] = {}
     if report_ids:
@@ -93,7 +103,10 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
             "gender": m.gender or "",
             "blood_type": m.blood_type or "",
             "allergies": m.allergies or "",
-            "chronic_conditions": m.chronic_conditions or "",
+            # v0.3.0 方案 C：慢性病以「长期性疾病」健康记录为准（HealthRecord kind=chronic）
+            "chronic_conditions": "、".join(
+                (hr.title or "") for hr in chronic_by_member.get(m.id, []) if hr.title
+            ),
             "past_surgeries": m.past_surgeries or "",
             "note": m.note or "",
             "report_dates": sorted(dates.get(m.id, [])),

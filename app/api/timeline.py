@@ -40,20 +40,33 @@ def _node_out(db: Session, node_id: int) -> TimelineNodeOut:
 @router.get("", response_model=TimelineListOut)
 def list_events(
     member_id: int | None = None,
+    record_kind: str | None = None,
+    tags: str | None = None,
     event_type: str | None = None,
     episode_type: str | None = None,
     node_kind: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    q: str | None = None,
     view: str = "grouped",
     limit: int = 200,
     db: Session = Depends(get_db),
 ):
-    """时间线列表：一次返回两类节点 + 段内聚合 + 报告摘要 + 原件 URL。"""
+    """时间线列表：一次返回两类节点 + 段内聚合 + 报告摘要 + 原件 URL。
+
+    record_kind: 统一记录类型 sick（日常生病）/ checkup（常规体检）/ chronic（长期性疾病），不传=全部健康记录；
+    tags: 子类标签过滤，逗号分隔（hospitalized/medication/procedure/report），任一命中即保留。
+    """
     if member_id is not None and db.get(Member, member_id) is None:
         raise HTTPException(status_code=404, detail="成员不存在")
     if node_kind is not None and node_kind not in ("point", "episode"):
         raise HTTPException(status_code=422, detail="node_kind: 必须是 point 或 episode")
+    if record_kind is not None and record_kind not in ("sick", "checkup", "chronic"):
+        raise HTTPException(status_code=422, detail="record_kind: 必须是 sick / checkup / chronic")
+    tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
+    invalid = [t for t in tag_list if t not in ("hospitalized", "medication", "procedure", "report")]
+    if invalid:
+        raise HTTPException(status_code=422, detail=f"tags: 不支持的标签 {invalid}")
     if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(status_code=422, detail="date_from 不能晚于 date_to")
     if limit < 1 or limit > 1000:
@@ -63,11 +76,14 @@ def list_events(
         db,
         {
             "member_id": member_id,
+            "record_kind": record_kind,
+            "tags": tag_list,
             "event_type": event_type,
             "episode_type": episode_type,
             "node_kind": node_kind,
             "date_from": date_from,
             "date_to": date_to,
+            "q": q,
             "limit": limit,
         },
     )

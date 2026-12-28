@@ -20,7 +20,7 @@ from sqlalchemy import and_, case, event, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import engine as _app_engine
-from ..models import Episode, Member, Observation, PointEvent, Report, ReportSummary, TimelineNode
+from ..models import Episode, Medication, MedicationCourse, Member, Observation, PointEvent, Report, ReportSummary, TimelineNode
 from ..schemas import TimelineNodeOut
 
 # ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
@@ -246,7 +246,12 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
 
     existing = (
         db.query(PointEvent)
-        .filter(PointEvent.event_type.in_((_GROWTH_TYPE, _LEGACY_GROWTH_TYPE)), PointEvent.report_id.is_(None))
+        .filter(
+            PointEvent.event_type.in_((_GROWTH_TYPE, _LEGACY_GROWTH_TYPE)),
+            PointEvent.report_id.is_(None),
+            # v0.3.0：健康记录节点（生病/体检）不是手动测量派生的，不参与清理
+            PointEvent.record_id.is_(None),
+        )
     )
     if member_id is not None:
         existing = existing.filter(PointEvent.member_id == member_id)
@@ -301,6 +306,24 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
         if key not in grouped:
             db.delete(node)
     db.flush()
+
+
+def _med_item(m: Medication) -> dict[str, Any]:
+    """时间线里的一条用药明细。"""
+    return {
+        "id": m.id,
+        "name": m.name,
+        "spec": m.spec,
+        "form": m.form,
+        "dose": m.dose,
+        "freq": m.freq,
+        "days": m.days,
+        "start_date": m.start_date.isoformat() if m.start_date else None,
+        "end_date": m.end_date.isoformat() if m.end_date else None,
+        "status": m.status,
+        "source": m.source,
+        "course_id": m.course_id,
+    }
 
 
 def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
@@ -421,8 +444,11 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     node_kind = filters.get("node_kind")
     if node_kind:
         conditions.append(TimelineNode.node_kind == node_kind)
+    # v0.3.0：统一主语是健康记录（一次生病 / 一次体检），record_kind 在内存里按统一口径过滤（见下）
+    # event_type 仅保留兼容（旧调用方传入）；时间线主筛选不再暴露旧的 7 类 event_type。
+    record_kind = filters.get("record_kind")
     event_type = filters.get("event_type")
-    if event_type:
+    if event_type and not record_kind:
         conditions.append(
             and_(TimelineNode.node_kind == "point", TimelineNode.event_type == event_type)
         )
@@ -464,6 +490,15 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     # v5.20：同时把历史「生长测量」(growth) 迁移为「体检」(checkup)
     try:
         sync_growth_nodes(db, filters.get("member_id"))
+        try:
+            from .medication import migrate_chronic_records, migrate_orphan_sick_medications
+            migrate_orphan_sick_medications(db, filters.get("member_id"))
+            # 方案 C：旧长期用药归到 chronic 健康记录下（幂等）
+            migrate_chronic_records(db, filters.get("member_id"))
+            from .reports_fixup import fixup_checkup_node_report_id
+            fixup_checkup_node_report_id(db)
+        except Exception:
+            pass
         db.commit()
     except Exception:
         db.rollback()
@@ -474,8 +509,165 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     children_by_parent = _reverse_aggregate(db, episodes)
     all_children = [child for children in children_by_parent.values() for child in children]
 
-    report_ids = {n.report_id for n in nodes + all_children if n.report_id is not None}
+    # v0.3.0：主轴只保留「健康记录」= 健康记录节点（record_id 非空 / episode 段 / 体检时间点）
+    # + 独立的旧手动节点（体温等）。子记录节点（用药 / 手术 / 挂在病程段或健康记录下的检查报告点）
+    # 一律收进所属健康记录卡片，不占主轴——只按节点形态判定，避免依赖 record_id 残留成孤点。
+    child_episode_ids = {n.id for n in nodes if n.node_kind == "episode"}
+
+    # 带 report_id 的节点是“报告节点”，它若已挂在某条健康记录下（owner 记录的 timeline_node_id 指向它）
+    # 就不再单独占主轴——否则一条体检记录会同时显示成「常规体检」+「体检报告记录」两张卡。
+    from ..models import HealthRecord as _HealthRecord
+    _hr_node_ids = {
+        r.timeline_node_id
+        for r in db.query(_HealthRecord).filter(_HealthRecord.timeline_node_id.is_not(None)).all()
+    }
+
+    def _is_main_node(n: TimelineNode) -> bool:
+        if n.node_kind == "episode":
+            return True
+        # 报告节点若本身就是某条健康记录的主节点（record.timeline_node_id == n.id）→ 主轴保留，由记录卡片代表
+        if n.id in _hr_node_ids:
+            return True
+        if n.record_id is not None and n.report_id is None:
+            return True
+        if n.node_kind == "point" and n.report_id is not None:
+            # 报告节点但不是任何健康记录的主节点：挂在病程段下 / 挂在某条健康记录下（record_id 指向别的记录）→ 子记录
+            if n.parent_episode_id in child_episode_ids:
+                return False
+            if n.record_id is not None:
+                return False
+        if n.event_type in ("medication", "surgery"):
+            return False
+        return True
+
+    nodes = [n for n in nodes if _is_main_node(n)]
+    report_ids = {n.report_id for n in nodes if n.report_id is not None}
+    child_episode_ids = {n.id for n in nodes if n.node_kind == "episode"}
+    children_by_parent = {eid: kids for eid, kids in children_by_parent.items() if eid in child_episode_ids}
+    all_children = [child for kids in children_by_parent.values() for child in kids]
+    # 段内报告节点（挂在病程段下的报告点）的简报也要取，供卡片「段内报告」展示
+    report_ids |= {c.report_id for c in all_children if c.report_id is not None}
     briefs = _report_brief(db, report_ids)
+
+    # v0.3.0：用药聚合（生病段内用药 + point 节点用药），以及按药名搜索用
+    meds_by_node: dict[int, list[dict[str, Any]]] = {}
+    meds_by_episode: dict[int, list[dict[str, Any]]] = {}
+    med_names_by_node: dict[int, list[str]] = {}
+    med_names_by_episode: dict[int, list[str]] = {}
+    node_ids = [n.id for n in nodes]
+    episode_ids_all = [n.id for n in nodes if n.node_kind == "episode"]
+    if node_ids:
+        for m in db.query(Medication).filter(Medication.timeline_node_id.in_(node_ids)).all():
+            item = _med_item(m)
+            meds_by_node.setdefault(m.timeline_node_id, []).append(item)
+            if m.name:
+                med_names_by_node.setdefault(m.timeline_node_id, []).append(m.name)
+    if episode_ids_all:
+        # 段内用药：通过 course.episode_id 关联，或用药节点 parent_episode_id 指向该段
+        child_med_node_ids = [c.id for c in all_children if c.node_kind == "point"]
+        for m in db.query(Medication).filter(Medication.timeline_node_id.in_(child_med_node_ids or [-1])).all():
+            node_to_ep = {c.id: c.parent_episode_id for c in all_children if c.node_kind == "point"}
+            ep_id = node_to_ep.get(m.timeline_node_id)
+            if ep_id:
+                meds_by_episode.setdefault(ep_id, []).append(_med_item(m))
+                if m.name:
+                    med_names_by_episode.setdefault(ep_id, []).append(m.name)
+        for course in db.query(MedicationCourse).filter(MedicationCourse.episode_id.in_(episode_ids_all)).all():
+            for m in db.query(Medication).filter(Medication.course_id == course.id).all():
+                ep_id = course.episode_id
+                existing_ids = {x["id"] for x in meds_by_episode.get(ep_id, [])}
+                if m.id not in existing_ids:
+                    meds_by_episode.setdefault(ep_id, []).append(_med_item(m))
+                    if m.name:
+                        med_names_by_episode.setdefault(ep_id, []).append(m.name)
+
+    # v0.3.0：健康记录聚合（主轴节点 → 健康记录；子记录：手术 + 绑定 record 的用药）
+    from ..models import HealthRecord, Procedure
+    hr_by_node: dict[int, HealthRecord] = {}
+    procs_by_record: dict[int, list[dict]] = {}
+    meds_by_record: dict[int, list[dict]] = {}
+    node_ids_all = [n.id for n in nodes]
+    if node_ids_all:
+        for hr in db.query(HealthRecord).filter(HealthRecord.timeline_node_id.in_(node_ids_all)).all():
+            hr_by_node[hr.timeline_node_id] = hr
+        hr_ids = [hr.id for hr in hr_by_node.values()]
+        if hr_ids:
+            for p in db.query(Procedure).filter(Procedure.record_id.in_(hr_ids)).all():
+                procs_by_record.setdefault(p.record_id, []).append({
+                    "id": p.id, "name": p.name,
+                    "procedure_date": p.procedure_date.isoformat() if p.procedure_date else None,
+                    "hospital": p.hospital, "approach": p.approach,
+                })
+            for m in db.query(Medication).filter(Medication.record_id.in_(hr_ids)).all():
+                meds_by_record.setdefault(m.record_id, []).append(_med_item(m))
+
+    # v0.3.0：统一记录类型（record_kind）与子类标签（tags）过滤。
+    # 主轴只保留「健康记录」：有 HealthRecord 用其 kind（sick/checkup）；旧数据按节点形态归类
+    # （episode / illness·hospitalization 段 → sick；其余 report/手动体检时间点 → checkup）。
+    # 兼容：旧 event_type 过滤仍按原语义生效。
+    def _record_kind(node: TimelineNode) -> str:
+        hr = hr_by_node.get(node.id)
+        if hr is not None:
+            return hr.kind or "sick"
+        if node.node_kind == "episode":
+            # 方案 C：长期性疾病病程段（episode_type=other 且 ongoing 无结束日）→ chronic
+            if node.episode_type == "other" and node.start_date is not None and node.end_status == "ongoing":
+                return "chronic"
+            return "sick"
+        if node.event_type == "checkup":
+            return "checkup"
+        return "sick" if node.event_type in ("visit", "medication", "surgery", "lab", "imaging", "vaccine") else "checkup"
+
+    def _node_tags(node: TimelineNode) -> set[str]:
+        """节点具备的子类标签：住院 / 用药 / 手术 / 报告。"""
+        tags: set[str] = set()
+        hr = hr_by_node.get(node.id)
+        if hr is not None and hr.is_hospitalized:
+            tags.add("hospitalized")
+        if node.node_kind == "episode" and node.episode_type == "hospitalization":
+            tags.add("hospitalized")
+        if meds_by_node.get(node.id) or meds_by_episode.get(node.id):
+            tags.add("medication")
+        if hr is not None and meds_by_record.get(hr.id):
+            tags.add("medication")
+        if procs_by_record.get(hr.id if hr is not None else -1):
+            tags.add("procedure")
+        if node.node_kind == "point" and node.event_type == "surgery":
+            tags.add("procedure")
+        if node.report_id is not None or any(c.report_id is not None for c in children_by_parent.get(node.id, [])):
+            tags.add("report")
+        return tags
+
+    # 关键字搜索：q 命中标题/摘要/药名/指标名
+    q = filters.get("q")
+    if q:
+        ql = str(q).strip().lower()
+        def _hit(node: TimelineNode) -> bool:
+            hay = [node.title or "", node.summary or "", node.location or ""]
+            if node.node_kind == "point" and node.report_id is not None:
+                b = briefs.get(node.report_id) or {}
+                hay += [b.get("hospital") or "", b.get("original_name") or "", b.get("report_type") or ""]
+                hay += [x for x in (b.get("item_names") or [])]
+            hay += med_names_by_node.get(node.id, [])
+            hay += med_names_by_episode.get(node.id, [])
+            _hr = hr_by_node.get(node.id)
+            if _hr is not None:
+                hay += [_hr.title or "", _hr.symptoms or "", _hr.hospital or ""]
+                hay += [x.get("name") or "" for x in procs_by_record.get(_hr.id, [])]
+                hay += [m.get("name") or "" for m in meds_by_record.get(_hr.id, [])]
+            return ql in " ".join(str(x) for x in hay).lower()
+        nodes = [n for n in nodes if _hit(n)]
+
+    # 统一筛选放在 q 之后：保证 q + record_kind + tags 叠加生效
+    if record_kind in ("sick", "checkup", "chronic"):
+        nodes = [n for n in nodes if _record_kind(n) == record_kind]
+    tag_filter = filters.get("tags")
+    if isinstance(tag_filter, str):
+        tag_filter = [tag_filter]
+    tag_filter = [t for t in (tag_filter or []) if t]
+    if tag_filter:
+        wanted = set(tag_filter)
+        nodes = [n for n in nodes if wanted & _node_tags(n)]
 
     report_to_node: dict[int, int] = {}
     for item in nodes + all_children:
@@ -487,6 +679,12 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     results: list[TimelineNodeOut] = []
     for node in nodes:
         payload: dict[str, Any] = {field: getattr(node, field) for field in _COMMON_FIELDS}
+        hr = hr_by_node.get(node.id)
+        payload["record_id"] = hr.id if hr is not None else None
+        payload["record_kind"] = _record_kind(node)
+        payload["tags"] = sorted(_node_tags(node))
+        payload["is_hospitalized"] = bool(hr.is_hospitalized) if hr is not None else False
+        payload["procedures"] = procs_by_record.get(hr.id, []) if hr is not None else []
         if node.node_kind == "point":
             payload.update({field: getattr(node, field) for field in _POINT_FIELDS})
             brief = dict(briefs[node.report_id]) if node.report_id in briefs else None
@@ -497,6 +695,15 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
             payload["date_uncertain"] = bool(
                 brief is not None and brief.get("report_date") is None
             )
+            p_meds = list(meds_by_node.get(node.id, []))
+            if hr is not None:
+                seen_p = {m["id"] for m in p_meds}
+                for m in meds_by_record.get(hr.id, []):
+                    if m["id"] not in seen_p:
+                        p_meds.append(m)
+                        seen_p.add(m["id"])
+            payload["medications"] = p_meds
+            payload["med_names"] = [m["name"] for m in p_meds if m.get("name")]
         else:
             payload.update({field: getattr(node, field) for field in _EPISODE_FIELDS})
             children = children_by_parent.get(node.id, [])
@@ -516,6 +723,20 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
             )
             payload["span_days"] = _span_days(node)
             payload["date_uncertain"] = False
+            ep_meds = list(meds_by_episode.get(node.id, []))
+            if hr is not None:
+                extra = meds_by_record.get(hr.id, [])
+                seen = {m["id"] for m in ep_meds}
+                for m in extra:
+                    if m["id"] not in seen:
+                        ep_meds.append(m)
+                        seen.add(m["id"])
+            names = list(med_names_by_episode.get(node.id, []))
+            for m in ep_meds:
+                if m.get("name") and m["name"] not in names:
+                    names.append(m["name"])
+            payload["medications"] = ep_meds
+            payload["med_names"] = names
         results.append(TimelineNodeOut(**payload))
     return results
 

@@ -30,7 +30,6 @@ class Member(Base):
     birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     blood_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
     allergies: Mapped[str | None] = mapped_column(Text, nullable=True)
-    chronic_conditions: Mapped[str | None] = mapped_column(Text, nullable=True)
     past_surgeries: Mapped[str | None] = mapped_column(Text, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -55,6 +54,10 @@ class Report(Base):
     page_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     parse_status: Mapped[str] = mapped_column(String(32), default="uploaded", nullable=False)
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # v0.3.0：所属健康记录（检测报告是健康记录的子记录）；为空=尚未归类
+    record_id: Mapped[int | None] = mapped_column(
+        ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now, nullable=False)
 
@@ -296,6 +299,10 @@ class TimelineNode(Base):
     summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # v5.18：体检机构/地点（手动录入的测量没有 Report，地点单独存在节点上）
     location: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # v0.3.0：主轴节点所属健康记录（健康记录 = 一次生病/一次体检），子记录节点为空
+    record_id: Mapped[int | None] = mapped_column(
+        ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     source: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -472,3 +479,200 @@ class ReportFinding(Base):
 
     member: Mapped[Member] = relationship()
     report: Mapped[Report] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# v0.3.0：用药记录（FR-MED）
+#   - 用药不单独存在：每一条 Medication 必须归属于一个 MedicationCourse
+#     （kind='sick' 生病事件 / 'chronic' 慢病长期用药），不允许孤点。
+#   - 长期用药挂在 chronic 课程下，可关联一个慢病名称（chronic_key）；
+#     生病期间用药挂在 sick 课程下，可关联时间线病程段（episode_id）。
+# ---------------------------------------------------------------------------
+
+
+class MedicationCourse(Base):
+    """一次生病 / 一个慢病：用药的归属容器，也是时间线用药节点的依据。"""
+
+    __tablename__ = "medication_courses"
+    __table_args__ = (
+        Index("ix_mc_member", "member_id"),
+        Index("ix_mc_episode", "episode_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    # sick = 一次生病（可大病住院 / 小病感冒发烧 / 药店自购）；chronic = 慢病长期用药
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="sick")
+    title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # 症状/主诉（如「喉咙痛 · 低烧」），小病往往没有报告，靠它表达“为什么吃这个药”
+    symptoms: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # 慢病名称（仅 chronic）或生病标准名（sick 也可复用），用于展示与去重
+    chronic_key: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # ongoing / ended_dated / ended_unknown（与时间线段一致语义）
+    end_status: Mapped[str] = mapped_column(String(16), default="ongoing", nullable=False)
+    # 关联时间线病程段（sick 大病用）；SET NULL 与时间线段一致
+    episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    # 关联门诊/处方报告（可选），保留“这次生病看了哪张单子”
+    report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
+    source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )
+
+    member: Mapped[Member] = relationship()
+    medications: Mapped[list["Medication"]] = relationship(
+        back_populates="course", cascade="all, delete-orphan"
+    )
+
+
+class Medication(Base):
+    """一条用药：药名 + 剂量/频次 + 疗程 + 状态 + 出处。"""
+
+    __tablename__ = "medications"
+    __table_args__ = (
+        Index("ix_med_member", "member_id"),
+        Index("ix_med_course", "course_id"),
+        Index("ix_med_name", "name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    # 非空：用药必须归属于某次生病/慢病（FR-MED-2 用药不单独存在）
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("medication_courses.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)      # 药名（通用名）
+    spec: Mapped[str] = mapped_column(String(128), default="", nullable=False)  # 规格
+    form: Mapped[str] = mapped_column(String(32), default="", nullable=False)   # 剂型
+    dose: Mapped[str] = mapped_column(String(64), default="", nullable=False)   # 单次剂量
+    freq: Mapped[str] = mapped_column(String(64), default="", nullable=False)   # 频次
+    route: Mapped[str] = mapped_column(String(32), default="", nullable=False)  # 服用方式
+    days: Mapped[int | None] = mapped_column(Integer, nullable=True)            # 疗程天数
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # ongoing（在吃）/ finished（已吃完）/ stopped（已停用）
+    status: Mapped[str] = mapped_column(String(16), default="ongoing", nullable=False)
+    stop_reason: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # prescription（处方识别）/ pharmacy（药店自购）/ manual（手动）
+    source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    # 原图出处（uploads 下的相对路径 hash），保留可追溯
+    photo_hash: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # 时间线节点（长期用药 = 开始日一个点；生病期间由 course.episode_id 归属）
+    timeline_node_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    # v0.3.0：所属健康记录（用药是健康记录的子记录；长期用药/旧数据可为空）
+    record_id: Mapped[int | None] = mapped_column(
+        ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )
+
+    member: Mapped[Member] = relationship()
+    course: Mapped[MedicationCourse] = relationship(back_populates="medications")
+    record: Mapped["HealthRecord | None"] = relationship(back_populates="medications")
+
+
+# ---------------------------------------------------------------------------
+# v0.3.0（架构定稿）：健康记录 HealthRecord —— 时间线上唯一的一等实体
+#   一次生病(sick) 或 一次常规体检(checkup)。
+#   检测报告(report)、用药(medication)、手术(procedure) 都是它的子记录。
+#   住院/门诊 等只是它的标签（is_hospitalized）。
+#   时间线节点上 record_id 指向所属健康记录（时间线主轴只显示健康记录）。
+# ---------------------------------------------------------------------------
+
+
+class HealthRecord(Base):
+    """健康记录 = 一次生病 或 一次常规体检（时间线主轴节点）。"""
+
+    __tablename__ = "health_records"
+    __table_args__ = (
+        Index("ix_hr_member", "member_id"),
+        Index("ix_hr_node", "timeline_node_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    # sick = 一次生病；checkup = 一次常规体检
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="sick")
+    title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # 生病：症状/主诉；体检：体检类型（年度/入职/儿保…）
+    symptoms: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    hospital: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # ongoing / ended_dated / ended_unknown（体检：完成）
+    end_status: Mapped[str] = mapped_column(String(16), default="ongoing", nullable=False)
+    # 生病标签：是否住院（住院只是生病的一个标签，不是单独类型）
+    is_hospitalized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # v0.3.0：用户手工改过标题 → 解析回填不得再覆盖（区分「系统自动建、还没被改过」与「用户起过名」）
+    title_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # 关联时间线主轴节点（一次生病 = 病程段 Episode；一次体检 = 体检点 PointEvent）
+    timeline_node_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    # 关联旧 MedicationCourse（兼容，迁移用）
+    legacy_course_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )
+
+    member: Mapped[Member] = relationship()
+    medications: Mapped[list["Medication"]] = relationship(
+        back_populates="record", cascade="all, delete-orphan"
+    )
+    procedures: Mapped[list["Procedure"]] = relationship(
+        back_populates="record", cascade="all, delete-orphan"
+    )
+
+
+class Procedure(Base):
+    """手术记录（健康记录的子记录之一）。"""
+
+    __tablename__ = "procedures"
+    __table_args__ = (
+        Index("ix_proc_member", "member_id"),
+        Index("ix_proc_record", "record_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    record_id: Mapped[int] = mapped_column(
+        ForeignKey("health_records.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)       # 手术名称
+    procedure_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    hospital: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    approach: Mapped[str] = mapped_column(String(64), default="", nullable=False)  # 术式（腹腔镜…）
+    doctor: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    timeline_node_id: Mapped[int | None] = mapped_column(
+        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
+    )
+
+    member: Mapped[Member] = relationship()
+    record: Mapped[HealthRecord] = relationship(back_populates="procedures")

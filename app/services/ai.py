@@ -15,7 +15,7 @@ SUMMARY_SYSTEM = """你是家庭健康档案的分析助手。只基于提供的
 CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康档案里的成员。请像一位可靠的全科家庭医生那样，随时回答他们关于体检报告、指标变化、身体感受的问题，并给出可执行的建议。
 规则：
 1. 你掌握的是**全家所有成员**的健康档案（数据里每个成员都有标注，可能有人没有指标）。回答时先判断问题针对谁：若用户没有说明、而家庭成员情况不同，可以用一句话反问确认是问谁（例如“您问的是张三还是全家？”），再给出针对该成员的答案；若用户问的是整体，就按成员分别说明各自情况。
-2. 数据里除了数值指标（observations），还有「knowledge」：体检发现（主检建议/影像结论/科室小结/问卷）、报告总结、成员基本信息（过敏史、慢性病、手术史）。优先依据这些数据回答（引用具体数值与日期）；没有相关数据时明确说明“档案里没有这部分数据”，并说明能从哪里补充。
+2. 数据里除了数值指标（observations），还有「knowledge」：体检发现（主检建议/影像结论/科室小结/问卷）、报告总结、成员基本信息（过敏史、慢性病、手术史）；还有「health_records」：健康记录——一次**日常生病**（kind=sick，含起始/结束日期、症状、是否住院、用药、手术、段内报告数）和一次**常规体检**（kind=checkup），以及「medications」用药明细（每条带 source=处方/药店自购/手动、has_photo=是否有出处照片、kind=生病期间/长期、course=归属的生病或慢病名）。用户问「今年生过几次病 / 头疼记录 / 有没有住院 / 吃过什么药 / 上次医生开了什么药 / 做过什么手术」时，必须查 health_records 与 medications 统计并引用具体日期、药名与次数；回答用药时要说清出处（处方 / 药店自购 / 手动，以及是否有出处照片），不要因为 observations 里没有就说“档案里没有”；只有 health_records 与 medications 里确实没有匹配记录时，才说“档案里没有相关记录”。优先依据这些数据回答（引用具体数值与日期）；没有相关数据时明确说明“档案里没有这部分数据”，并说明能从哪里补充。
    若数据里有「history」（本次对话之前的消息），可以在回答里顺着上下文（如“刚才说的那个指标”）；history 里的信息同样不能编造。
 3. 如果数据里带了「attachment」（用户发来的报告图片/文件识别出的文字），请先读懂附件内容再回答：能解读就解读。如果「attachment.source」说明有原始图片/PDF可参照（其中可能有表格或图表结构），请说明你是依据识别出的文字作答，若图表关键数值识别不清可提示用户核对原图。若附件看起来是一份**新的体检报告**（档案里没有对应的报告/数据），在回答里明确说“这份报告还没有导入档案”，并置 need_ingest=true；若附件只是同一份已有报告的截图或档案里已有，need_ingest=false。
 4. 可以给出的建议：生活方式调整（饮食、运动、作息、控烟限酒）、复查项目与复查间隔、应该挂哪个科室、就医前该准备什么、指标含义的通俗解释。
@@ -38,6 +38,8 @@ CHAT_SYSTEM = """你是这个家庭的「家庭智能医生」，服务于健康
    - 新增成员：{"type":"add_member","name":"...","relation":"子女","gender":"female","birth_date":"YYYY-MM-DD"}；
    - 调整参考区间（用户说某指标参考范围应该改成多少）：{"type":"set_reference_range","item_code 或 item_name":"...","low":数值,"high":数值,"text":"..."}；
    - 生成就诊摘要：{"type":"visit_digest","member":"成员A"}。
+   - 记录用药（用户说「吃了/开了/买了 XX 药」「记录一下吃了什么药」）：{"type":"add_medication","member":"成员A","name":"头孢克洛干混悬剂","dose":"1袋","freq":"每日3次","days":5,"kind":"sick|chronic","course_title":"急性上呼吸道感染|高血压","symptoms":"喉咙痛·低烧","start_date":"YYYY-MM-DD","end_date":"","source":"prescription|pharmacy|manual"}。**用药必须归属于一次生病或慢病**（kind=sick 写生病名/症状，long=chronic 写慢病名）；缺关键字段（给谁/什么药/是哪一次生病或什么慢病）时不要编造，改用 needed 反问。**只能记录用户告诉你的药，不推荐药、不编药名与剂量**；
+   - 停用/吃完停药：{"type":"stop_medication","member":"成员A","name":"头孢克洛干混悬剂","reason":"吃完了|症状缓解","status":"stopped|finished"}。
    规则：能对得上就用代称（成员A/B/C）；不确定成员是哪一个、或缺少必要字段（日期/数值）时，不要瞎填，改为在回答里反问确认。**事件/数据类型只能按用户明确说的来，不要自己推断编造**（用户只说「体检」就归体检，不要说成「生长测量」；不确定属于体检/复查/检验/就诊中的哪一类时，在回答里反问用户确认，不要替用户定类型）。系统会执行并回执，你不需要在回答里说“已执行”。
 9. 如果档案里**还没有任何家庭成员**（数据里 members 为空）：先用一句话说明「现在还没有家庭成员」，然后主动邀请用户添加——告诉用户把「姓名、性别、年龄或出生日期、关系（本人/父亲/母亲/子女等）」告诉我即可，我会帮你建好档案（用户也可去「设置」里添加）。用户给出信息后，用 actions 里的 {"type":"add_member","name":"...","relation":"...","gender":"male|female","birth_date":"YYYY-MM-DD"} 直接创建（只给了年龄没给出生日期时，可请用户补充出生年份，或按合理估算并说明是估算，不要瞎编）；创建后告诉用户已添加、还需要什么（如导入体检报告）。不要在还没添加成员时就编造成员健康数据。
 10. 当用户想执行操作但缺少关键信息时（比如没说给谁、没说日期、没说性别/关系），不要只在回答里口头反问——请在输出的 needed 数组里给出**结构化的待补字段**，让界面做成可点击的补全项：{"field":"member","question":"这是谁的数据？","options":["成员A","成员B"],"type":"choice"} 或 {"field":"date","question":"是哪天测量的？","type":"date"}。field 用有意义的短标识（member/date/gender/relation/value 等），有明确候选就带 options（如成员姓名、男/女、本人/父亲/母亲/子女），日期用 type:"date"。通常 1~3 个待补字段即可。用户补齐后再执行原来的操作。
@@ -451,6 +453,32 @@ def _save_measurements(db: Session, raw_meas: list, name_map: dict[str, str], me
     return saved
 
 
+def _raw_length(payload: dict, safe_question: str, hint: str) -> int:
+    return len("问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False))
+
+
+def _trim_observations_for_prompt(observations: list[dict]) -> list[dict]:
+    """prompt 超长时压缩 observations：保留异常 + 每 (成员, 指标) 最近 2 条，避免正常历史明细占满。"""
+    from collections import defaultdict as _dd
+    by_key: dict[tuple, list[dict]] = _dd(list)
+    for o in observations:
+        by_key[(o.get("member"), o.get("item"))].append(o)
+    kept: list[dict] = []
+    seen: set[int] = set()
+    for o in observations:
+        if o.get("flag") in ("high", "low"):
+            if id(o) not in seen:
+                kept.append(o)
+                seen.add(id(o))
+    for key, items in by_key.items():
+        items = sorted(items, key=lambda x: str(x.get("date") or ""))
+        for o in items[-2:]:
+            if id(o) not in seen:
+                kept.append(o)
+                seen.add(id(o))
+    return kept
+
+
 def chat_answer(db: Session, question: str, member_ids: list[int], explicit: bool = False,
                 session_id: int | None = None, attachment_text: str = "",
                 attachment_name: str = "", attachment_file: str | None = None,
@@ -559,6 +587,22 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         # 上下文里附带 mode 说明，避免模型误以为档案只有被裁剪后的那部分。
         payload = {"members": context["members"], "observations": context["observations"],
                    "knowledge": context["knowledge"]}
+        # v0.3.0：用药档案进上下文（当前用药 + 近期用药，脱敏：用成员代称由 name_map 替换）
+        try:
+            from .medication import build_medications_context
+            payload["medications"] = build_medications_context(db, all_member_ids or member_ids, context.get("name_map") or {})
+        except Exception:
+            payload["medications"] = []
+        # v0.3.0：健康记录（一次日常生病 / 一次常规体检）进上下文——
+        # 之前只带了 observations + knowledge + medications，生病记录不在里面，
+        # 导致问「今年生过几次病 / 头疼记录」时医生回答「档案里没有」。
+        try:
+            from .health_record import build_health_records_context
+            payload["health_records"] = build_health_records_context(
+                db, all_member_ids or member_ids, context.get("name_map") or {}
+            )
+        except Exception:
+            payload["health_records"] = []
         if focus_member_id is not None:
             payload["context_mode"] = "focused"
             payload["context_note"] = "本次只加载了问题点名成员的最新一次检查全部指标 + 该成员历史异常指标，以及其他成员最近一次异常；其余历史明细未加载，不代表没有。"
@@ -602,7 +646,46 @@ def chat_answer(db: Session, question: str, member_ids: list[int], explicit: boo
         # 第 1 轮：正常提问（带上下文）；拿到 data 后执行 actions/steps，
         # 把「已执行的动作 + 回执」回填给模型（第 2/3 轮由模型决定下一步或收尾）。
         from .assistant_actions import execute_actions as _exec_actions
-        _base_user = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
+        # v5.11：user 内容上限 24000 字符（llm.py user[:24000]）。obs + knowledge 全家全量时
+        # 实测 37k 字符，会把排在最后的 medications / health_records / attachment / history
+        # 整段截掉（医生因此看不到健康记录）。数据放前面、问题放后面也不行——问题会被截掉。
+        # 解决：超限时先按顺序裁剪「最不重要」的部分，保留健康记录、用药、附件、历史提问与问题本身。
+        _raw = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
+        if len(_raw) > 23000:
+            # 裁剪顺序：history（最旧先丢）→ knowledge 的 findings/summaries 截短 → observations 去重压缩
+            p2 = json.loads(json.dumps(payload, ensure_ascii=False))
+            if p2.get("history"):
+                p2["history"] = p2["history"][-4:]
+            km = p2.get("knowledge") or {}
+            for m in km.get("members", []):
+                fs = m.get("findings") or []
+                m["findings"] = fs[:8]
+                for f in m["findings"]:
+                    f["detail"] = (f.get("detail") or "")[:60]
+                ss = m.get("summaries") or []
+                m["summaries"] = ss[:4]
+                for s in m["summaries"]:
+                    s["text"] = (s.get("text") or "")[:120]
+            # 仍超限：observations 先压成「异常 + 每指标最近 2 条」，再去掉 evidence/参考区间字段
+            _try = _raw_length(p2, safe_question, hint)
+            if _try > 23000:
+                p2["observations"] = _trim_observations_for_prompt(p2.get("observations") or [])
+                _try = _raw_length(p2, safe_question, hint)
+            if _try > 23000:
+                p2["observations"] = [
+                    {k: o[k] for k in ("member", "item", "date", "value", "flag") if k in o}
+                    for o in p2["observations"]
+                ]
+                _try = _raw_length(p2, safe_question, hint)
+            # 最后兜底才截断（保留健康记录/用药/附件/提问，从前面砍 observations 最旧的）
+            if _try > 23000:
+                over = _try - 23000
+                obs = p2.get("observations") or []
+                drop = max(1, over // 120)
+                p2["observations"] = obs[drop:]
+            payload = p2
+            _raw = "问题：" + safe_question + hint + "\n数据：" + json.dumps(payload, ensure_ascii=False)
+        _base_user = _raw
         data = None
         _loop_receipts: list[dict] = []
         _executed_notes: list[dict] = []

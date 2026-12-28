@@ -15,7 +15,6 @@ class MemberCreate(BaseModel):
     birth_date: date | None = None
     blood_type: str | None = None
     allergies: str | None = None
-    chronic_conditions: str | None = None
     past_surgeries: str | None = None
     note: str | None = None
 
@@ -27,7 +26,6 @@ class MemberUpdate(BaseModel):
     birth_date: date | None = None
     blood_type: str | None = None
     allergies: str | None = None
-    chronic_conditions: str | None = None
     past_surgeries: str | None = None
     note: str | None = None
     archived: bool | None = None
@@ -41,7 +39,6 @@ class MemberOut(ORMModel):
     birth_date: date | None
     blood_type: str | None
     allergies: str | None
-    chronic_conditions: str | None
     past_surgeries: str | None
     note: str | None
     archived: bool
@@ -64,6 +61,8 @@ class ReportOut(ORMModel):
     page_count: int
     parse_status: str
     parse_error: str | None
+    # v0.3.0：所属健康记录（每日体检/生病记录），为空=未归类
+    record_id: int | None = None
     created_at: datetime
 
 
@@ -254,6 +253,17 @@ class TimelineNodeOut(ORMModel):
     reports: list[ReportBriefOut] = Field(default_factory=list)
     # U3：报告缺 report_date、节点日期取 created_at 时为真，前端据此标注"日期待确认"
     date_uncertain: bool = False
+    # v0.3.0：用药节点明细（report_id 型用药 / 长期用药点）；时间线搜索用
+    medications: list[dict] = Field(default_factory=list)
+    med_names: list[str] = Field(default_factory=list)
+    # v0.3.0：健康记录（一次生病/一次体检）相关
+    record_id: int | None = None
+    # 统一记录类型：sick（日常生病）/ checkup（常规体检）
+    record_kind: str | None = None
+    # 子类标签：hospitalized / medication / procedure / report
+    tags: list[str] = Field(default_factory=list)
+    is_hospitalized: bool = False
+    procedures: list[dict] = Field(default_factory=list)
 
 
 class TimelineListOut(BaseModel):
@@ -797,3 +807,273 @@ class HealthProfileOut(BaseModel):
     numeric_changes: list[dict] = []
     # v4.3：关键指标综合对比表（按维度分组，各次报告结果 + 变化方向/异常）
     key_metrics: dict = {}
+
+
+# ─────────────────────────── v0.3.0 用药记录（FR-MED） ───────────────────────────
+
+class MedicationCourseCreate(BaseModel):
+    member_id: int
+    kind: str = "sick"            # sick / chronic
+    title: str = ""               # 生病名 / 慢病名
+    symptoms: str = ""            # 症状/主诉
+    start_date: date | None = None
+    end_date: date | None = None
+    episode_id: int | None = None
+    report_id: int | None = None
+
+
+class MedicationCourseUpdate(BaseModel):
+    title: str | None = None
+    symptoms: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    end_status: str | None = None
+    episode_id: int | None = None
+
+
+class MedicationCourseOut(ORMModel):
+    id: int
+    member_id: int
+    kind: str
+    title: str
+    symptoms: str
+    chronic_key: str
+    start_date: date | None
+    end_date: date | None
+    end_status: str
+    episode_id: int | None
+    report_id: int | None
+    medication_count: int = 0
+
+
+class MedicationCreate(BaseModel):
+    member_id: int
+    name: str = Field(min_length=1, max_length=128)
+    spec: str = ""
+    form: str = ""
+    dose: str = ""
+    freq: str = ""
+    route: str = ""
+    days: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    status: str = "ongoing"
+    stop_reason: str = ""
+    source: str = "manual"
+    photo_hash: str = ""
+    note: str = ""
+    # 归属：三选一（course_id > 新建 course 用 kind+title/symptoms/episode_id）
+    course_id: int | None = None
+    # v0.3.0：所属健康记录（用药是健康记录子记录）
+    record_id: int | None = None
+    kind: str | None = None
+    course_title: str = ""
+    symptoms: str = ""
+    episode_id: int | None = None
+    report_id: int | None = None
+
+
+class MedicationBatchCreate(BaseModel):
+    """拍照确认页：一次保存在同一归属下的多种药。"""
+    member_id: int
+    course_id: int | None = None
+    kind: str | None = None
+    course_title: str = ""
+    symptoms: str = ""
+    episode_id: int | None = None
+    report_id: int | None = None
+    photo_hash: str = ""
+    medications: list[MedicationCreate]
+
+
+class MedicationUpdate(BaseModel):
+    name: str | None = None
+    spec: str | None = None
+    form: str | None = None
+    dose: str | None = None
+    freq: str | None = None
+    route: str | None = None
+    days: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    status: str | None = None
+    stop_reason: str | None = None
+    source: str | None = None
+    note: str | None = None
+
+
+class MedicationStop(BaseModel):
+    reason: str = ""
+    status: str = "stopped"       # stopped / finished
+
+
+class MedicationOut(ORMModel):
+    id: int
+    member_id: int
+    course_id: int
+    name: str
+    spec: str
+    form: str
+    dose: str
+    freq: str
+    route: str
+    days: int | None
+    start_date: date | None
+    end_date: date | None
+    status: str
+    stop_reason: str
+    source: str
+    photo_hash: str
+    note: str
+    timeline_node_id: int | None = None
+    record_id: int | None = None
+    course_kind: str = ""
+    course_title: str = ""
+    symptoms: str = ""
+    episode_id: int | None = None
+
+
+class MedicationParseResult(BaseModel):
+    medications: list[dict] = []
+    warnings: list[str] = []
+    source: str = "rule"
+    text_preview: str = ""
+    photo_hash: str = ""
+
+
+# ─────────────────────────── v0.3.0 健康记录（HealthRecord） ───────────────────────────
+
+class HealthRecordCreate(BaseModel):
+    member_id: int
+    kind: str = "sick"            # sick / checkup / chronic
+    title: str = ""
+    symptoms: str = ""
+    hospital: str = ""
+    start_date: date | None = None
+    end_date: date | None = None
+    end_status: str | None = None
+    is_hospitalized: bool = False
+
+
+class HealthRecordUpdate(BaseModel):
+    title: str | None = None
+    symptoms: str | None = None
+    hospital: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    end_status: str | None = None
+    is_hospitalized: bool | None = None
+
+
+class HealthRecordOut(ORMModel):
+    id: int
+    member_id: int
+    kind: str
+    title: str
+    symptoms: str
+    hospital: str
+    start_date: date | None
+    end_date: date | None
+    end_status: str
+    is_hospitalized: bool
+    timeline_node_id: int | None
+    report_count: int = 0
+    medication_count: int = 0
+    procedure_count: int = 0
+
+
+class ProcedureCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    procedure_date: date | None = None
+    hospital: str = ""
+    approach: str = ""
+    doctor: str = ""
+    note: str = ""
+
+
+class ProcedureUpdate(BaseModel):
+    name: str | None = None
+    procedure_date: date | None = None
+    hospital: str | None = None
+    approach: str | None = None
+    doctor: str | None = None
+    note: str | None = None
+
+
+class ProcedureOut(ORMModel):
+    id: int
+    member_id: int
+    record_id: int
+    name: str
+    procedure_date: date | None
+    hospital: str
+    approach: str
+    doctor: str
+    note: str
+    timeline_node_id: int | None = None
+
+
+class RecordReportAttach(BaseModel):
+    report_id: int
+
+
+class HealthRecordDetailOut(BaseModel):
+    id: int
+    member_id: int
+    kind: str
+    title: str
+    symptoms: str
+    hospital: str
+    start_date: date | None
+    end_date: date | None
+    end_status: str
+    is_hospitalized: bool
+    timeline_node_id: int | None
+    reports: list[dict] = []
+    medications: list[dict] = []
+    procedures: list[dict] = []
+
+
+class ReportPreviewField(BaseModel):
+    """预览解析字段（不入库，只用于「确认上传后把识别内容填进输入框」）。"""
+    item_name: str
+    value_raw: str = ""
+    unit: str = ""
+    ref_text: str = ""
+    flag: str = ""
+    needs_confirm: bool = False
+    descriptive: bool = False
+
+
+class ReportPreviewOut(BaseModel):
+    """报告「确认上传」结果：解析并入库（默认不建健康记录，由保存时关联）。
+
+    - report_id：已入库的报告 id（保存时用 /health-records/{id}/reports 关联）
+    - parse_status：indexed（已入库）/ failed
+    - fields / summary：解析出的指标与摘要（供前端提示与核对）
+    """
+    report_id: int | None = None
+    parse_status: str = ""
+    report_type: str = ""
+    report_date: date | None = None
+    hospital: str = ""
+    page_count: int = 0
+    fields: list[ReportPreviewField] = []
+    summary: list[str] = []
+    warnings: list[str] = []
+    looks_like_sick: bool = False
+
+
+class CheckupUploadResult(BaseModel):
+    """「＋ 常规体检」快车道：上传体检报告 → 自动解析 → 自动确认入库（跳过人工校对）。
+
+    - report：报告（parse_status 最终为 indexed/failed）
+    - record：归属的「常规体检」健康记录（id/标题/日期/机构/指标数）
+    - warnings：需要用户注意的点（如识别成非体检类型、缺检查日期、识别失败）
+    """
+    report: ReportOut
+    record: HealthRecordOut | None = None
+    inserted: int = 0
+    abnormal: int = 0
+    measured_at: date | None = None
+    warnings: list[str] = []

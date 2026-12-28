@@ -32,7 +32,7 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
   useEffect(() => {
     if (!doc) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      // v0.3.0：ESC 不再关闭弹窗（只能点关闭按钮）
       if (doc.isPdf && e.key === 'ArrowRight') setPage((p) => Math.min((p ?? 0) + 1, doc.pageCount ?? 1))
       if (doc.isPdf && e.key === 'ArrowLeft') setPage((p) => Math.max((p ?? 1) - 1, 1))
     }
@@ -46,7 +46,7 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
     ? `${doc.url}${page ? `#page=${page}` : ''}`
     : doc.url
 
-  return <div className="drawer-backdrop" onClick={onClose}>
+  return <div className="drawer-backdrop">
     <div className="drawer report-viewer" onClick={(e) => e.stopPropagation()}>
       <div className="drawer-head">
         <div>
@@ -65,8 +65,8 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
             <button className="btn sm" onClick={() => setZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))}>＋</button>
           </>}
           <span className="tag">系统内查看</span>
-          <button className="btn sm" onClick={onClose}>关闭</button>
         </div>
+        <button className="drawer-x" onClick={onClose} aria-label="关闭">×</button>
       </div>
       <div className="drawer-body" style={{ background: '#2b2b2b' }}>
         {doc.isPdf
@@ -74,7 +74,7 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
           : <img src={src} alt="报告原件" style={{ maxWidth: '100%', maxHeight: '100%', display: 'block', margin: '0 auto', transform: `scale(${zoom})`, transformOrigin: 'top center' }} />}
       </div>
       <div className="drawer-foot">
-        <span className="muted" style={{ fontSize: 12 }}>原件仅在本机解密显示，查看记录不上传。支持 ESC / 点击遮罩关闭。</span>
+        <span className="muted" style={{ fontSize: 12 }}>原件仅在本机解密显示，查看记录不上传。点右上角 × 关闭。</span>
         {showGotoProof && doc.reportId && onGotoProof && (
           <button className="btn sm accent" onClick={() => onGotoProof(doc.reportId!)}>去校对这份报告</button>
         )}

@@ -111,7 +111,7 @@ def process_report(report_id: int) -> None:
                 node.title = f"{report.report_type}记录" if report.report_type else "检验记录"
         # 报告日期/地点一旦识别，立即同步时间线节点；时间线只认报告日期。
         ensure_report_node(db, report)
-        job.stage = "llm"
+        job.stage = "extracting_fields"
         db.commit()
 
         clean_text = deidentify(text)
@@ -144,6 +144,8 @@ def process_report(report_id: int) -> None:
             source = "local"
 
         # 报告总结：配置模型优先；模型不可用或未提取到内容时回退本地规则。
+        job.stage = "summarizing"
+        db.commit()
         summary_rows: list[dict] = []
         summary_source = "llm"
         summary_model = ""
@@ -165,6 +167,8 @@ def process_report(report_id: int) -> None:
         except Exception:
             pass  # 非数值抽取失败不阻断解析主流程
 
+        job.stage = "confirming"
+        db.commit()
         job.stage = "awaiting_review"
         job.status = "awaiting_review"
         job.source = source

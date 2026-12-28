@@ -7,15 +7,20 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..config import UPLOAD_DIR
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..models import ExtractedField, Member, Observation, ParseJob, Report, ReportSummary, TimelineNode
 from ..schemas import (
+    CheckupUploadResult,
+    ConfirmField,
     ConfirmPayload,
     ConfirmResult,
     ExtractedFieldOut,
+    HealthRecordOut,
     ParseJobOut,
     ReportOut,
     ReportPatch,
+    ReportPreviewField,
+    ReportPreviewOut,
     ReportSummaryOut,
     ReportSummaryPatch,
 )
@@ -49,6 +54,184 @@ def list_reports(member_id: int | None = None, db: Session = Depends(get_db)):
     return query.order_by(Report.report_date.desc(), Report.id.desc()).all()
 
 
+@router.post("/preview", response_model=ReportPreviewOut)
+def preview_report(
+    member_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """「确认上传」：解析并入库（不建健康记录），返回识别内容供前端填进输入框。
+
+    流程约定（v0.3.0）：
+      选文件 → 确认上传（本接口：解析+入库+返回结果，弹窗锁定）→ 核对 → 保存（建/选健康记录并关联）；
+    保存时不再重新解析。
+
+    - report 落库并同步解析（_ingest_report_now，默认可信字段自动确认），parse_status=indexed；
+    - record_id 留空：由保存时调用 /health-records/{id}/reports 关联到具体健康记录；
+    - 若解析失败：返回 warnings，parse_status=failed，报告保留在「报告与校对」待处理。
+    """
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+
+    relative_name, file_hash = save_upload(file)
+    existing = db.query(Report).filter(Report.file_hash == file_hash).first()
+    if existing is not None:
+        remove_file(relative_name)
+        raise HTTPException(status_code=409, detail="该文件已导入过")
+
+    report = Report(
+        member_id=member_id,
+        report_type="其他",
+        report_type_source="default",
+        hospital="",
+        report_date=None,
+        original_name=file.filename or relative_name,
+        source_file=relative_name,
+        file_hash=file_hash,
+        parse_status="queued",
+    )
+    db.add(report)
+    db.flush()
+    node = ensure_report_node(db, report)
+    db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
+    db.commit()
+    db.refresh(report)
+
+    # 同步解析 + 自动确认默认可信字段（只在这里解析一次）
+    report = _ingest_report_now(report, db)
+    rid = report.id
+    warnings: list[str] = []
+    if report.report_date is None:
+        warnings.append("报告里没识别到检查日期，请手工补上后再保存。")
+    looks_like_sick = _looks_like_sick_report(report)
+
+    # 解析出的字段与摘要（从已入库的抽取结果读，避免重复解析）
+    fields_out: list[ReportPreviewField] = []
+    job_ids = [r[0] for r in db.query(ParseJob.id).filter(ParseJob.report_id == rid).all()]
+    rows = (
+        db.query(ExtractedField)
+        .filter(ExtractedField.job_id.in_(job_ids or [-1]))
+        .order_by(ExtractedField.id)
+        .all()
+    )
+    for f in rows:
+        tags = classify_field(f.item_name, f.value_raw, f.unit, f.ref_text, f.flag, f.confidence)
+        fields_out.append(ReportPreviewField(
+            item_name=f.item_name, value_raw=f.value_raw or "", unit=f.unit or "",
+            ref_text=f.ref_text or "", flag=f.flag or "",
+            needs_confirm=bool(tags.get("needs_confirm")), descriptive=bool(tags.get("descriptive")),
+        ))
+    summaries = [r.text for r in db.query(ReportSummary).filter(ReportSummary.report_id == rid).all() if r.text]
+
+    if report.parse_status == "failed":
+        warnings.append("报告识别失败，未入库；请到「报告与校对」查看或重新上传。")
+
+    return ReportPreviewOut(
+        report_id=rid,
+        parse_status=report.parse_status,
+        report_type=report.report_type or "",
+        report_date=report.report_date,
+        hospital=report.hospital or "",
+        page_count=report.page_count or 0,
+        fields=fields_out,
+        summary=summaries[:5],
+        warnings=warnings,
+        looks_like_sick=looks_like_sick,
+    )
+
+
+@router.post("/preview-async", status_code=201)
+def preview_report_async(
+    background: BackgroundTasks,
+    member_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """「确认上传」异步版：立即建报告并返回 report_id，后台解析 + 自动确认（不建健康记录）。
+
+    前端拿到 report_id 后轮询 GET /reports/{id}/job 显示真实解析阶段；
+    完成后用 GET /reports/{id}/preview 取识别内容填表单。
+    """
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    relative_name, file_hash = save_upload(file)
+    if db.query(Report).filter(Report.file_hash == file_hash).first():
+        remove_file(relative_name)
+        raise HTTPException(status_code=409, detail="该文件已导入过")
+    report = Report(
+        member_id=member_id, report_type="其他", report_type_source="default",
+        hospital="", report_date=None,
+        original_name=file.filename or relative_name,
+        source_file=relative_name, file_hash=file_hash, parse_status="queued",
+    )
+    db.add(report); db.flush()
+    ensure_report_node(db, report)
+    db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
+    db.commit(); db.refresh(report)
+    background.add_task(_background_preview_flow, report.id)
+    return {"report_id": report.id, "job_stage": "queued"}
+
+
+def _background_preview_flow(report_id: int) -> None:
+    """后台：解析 → 自动确认默认可信字段（不建健康记录，record_id 留空由保存时关联）。"""
+    db = SessionLocal()
+    try:
+        r = db.get(Report, report_id)
+        if r is not None:
+            r.parse_status = "running"
+            db.query(ParseJob).filter(ParseJob.report_id == report_id).update(
+                {ParseJob.status: "running", ParseJob.stage: "extracting_text"})
+            db.commit()
+    finally:
+        db.close()
+    process_report(report_id)
+    db2 = SessionLocal()
+    try:
+        report = db2.get(Report, report_id)
+        if report is not None and report.parse_status != "failed" and report.report_date is not None:
+            try:
+                confirm_report_fields(report, report.report_date.isoformat(), db2, only_default=True)
+            except Exception:
+                db2.rollback()
+            r2 = db2.get(Report, report_id)
+            if r2 is not None and r2.parse_status not in ("failed", "indexed"):
+                r2.parse_status = "indexed"
+                db2.commit()
+    finally:
+        db2.close()
+
+
+@router.get("/preview/{report_id}", response_model=ReportPreviewOut)
+def get_preview_result(report_id: int, db: Session = Depends(get_db)):
+    """异步确认上传完成后，取识别内容（供填进表单）。"""
+    report = db.get(Report, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    warnings: list[str] = []
+    if report.report_date is None:
+        warnings.append("报告里没识别到检查日期，请手工补上后再保存。")
+    looks_like_sick = _looks_like_sick_report(report)
+    job_ids = [r[0] for r in db.query(ParseJob.id).filter(ParseJob.report_id == report_id).all()]
+    fields_out = []
+    rows = db.query(ExtractedField).filter(ExtractedField.job_id.in_(job_ids or [-1])).order_by(ExtractedField.id).all()
+    for f in rows:
+        tags = classify_field(f.item_name, f.value_raw, f.unit, f.ref_text, f.flag, f.confidence)
+        fields_out.append(ReportPreviewField(
+            item_name=f.item_name, value_raw=f.value_raw or "", unit=f.unit or "",
+            ref_text=f.ref_text or "", flag=f.flag or "",
+            needs_confirm=bool(tags.get("needs_confirm")), descriptive=bool(tags.get("descriptive")),
+        ))
+    summaries = [r.text for r in db.query(ReportSummary).filter(ReportSummary.report_id == report_id).all() if r.text]
+    if report.parse_status == "failed":
+        warnings.append("报告识别失败，未入库；请到「报告与校对」查看或重新上传。")
+    return ReportPreviewOut(
+        report_id=report_id, parse_status=report.parse_status,
+        report_type=report.report_type or "", report_date=report.report_date,
+        hospital=report.hospital or "", page_count=report.page_count or 0,
+        fields=fields_out, summary=summaries[:5], warnings=warnings, looks_like_sick=looks_like_sick,
+    )
+
+
 @router.post("", response_model=ReportOut, status_code=201)
 def upload_report(
     background: BackgroundTasks,
@@ -56,6 +239,9 @@ def upload_report(
     report_type: str = Form(""),
     hospital: str = Form(""),
     report_date: str = Form(""),
+    # v0.3.0：可选归属——record_id 挂到指定健康记录（如生病下的检测报告）；kind=sick 时必须给 record_id
+    record_id: int | None = Form(None),
+    kind: str = Form(""),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
@@ -83,12 +269,419 @@ def upload_report(
     db.add(report)
     db.flush()
     # 报告入库即生成报告型时间点节点（report_id 1:1，重复调用幂等）
-    ensure_report_node(db, report)
+    node = ensure_report_node(db, report)
     db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
+    # v0.3.0：上传报告归属——
+    #   ① 显式 record_id：挂到指定健康记录（如「生病」下的「检测报告」子记录）；
+    #   ② kind=sick 但没给 record_id：拒绝（生病报告不能落成常规体检）；
+    #   ③ 否则默认 = 创建一条「常规体检」健康记录，报告是它的子记录。
+    from ..models import HealthRecord
+    if (kind or "").strip() == "sick" and not record_id:
+        raise HTTPException(status_code=422, detail="生病期间的报告必须指定所属健康记录（record_id），不能记成常规体检")
+    if record_id:
+        rec = db.get(HealthRecord, record_id)
+        if rec is None or rec.member_id != member_id:
+            raise HTTPException(status_code=404, detail="健康记录不存在或不属于该成员")
+        report.record_id = rec.id
+        if node is not None and node.record_id is None:
+            node.record_id = rec.id
+        if rec.kind == "checkup":
+            # 给已有体检记录再补一份报告：保持记录与节点关联
+            pass
+    # 注意：常规体检快车道（/reports/checkup）依赖「不带 record_id 的普通上传自动建 checkup 记录」，
+    # 因此这里保留该行为；「增加健康记录」走的是 /reports/checkup 之外的另一个入口——
+    # 它在确认上传时自己建/选好记录并通过 record_id 上传，不会走到这个 else 分支。
+    else:
+        try:
+            if node is not None and node.record_id is None:
+                rec = HealthRecord(
+                    member_id=member_id, kind="checkup",
+                    title=(report.original_name or "常规体检").rsplit(".", 1)[0][:60] or "常规体检",
+                    hospital=report.hospital or "",
+                    start_date=report.report_date or date.today(),
+                    end_date=report.report_date or date.today(),
+                    end_status="ended_dated",
+                    timeline_node_id=node.id, source="auto",
+                )
+                db.add(rec)
+                db.flush()
+                report.record_id = rec.id
+                node.record_id = rec.id
+        except Exception:
+            pass
     db.commit()
     db.refresh(report)
+    # v0.3.0：健康记录里「＋ 添加报告 / 弹窗上传」与「常规体检」保持一致：
+    #   带 record_id 的报告 → 同步解析 + 自动确认默认可信字段（不再停在“待校对”，否则时间线 0 项指标）。
+    if record_id:
+        return _ingest_report_now(report, db)
     background.add_task(process_report, report.id)
     return report
+
+
+_SICK_REPORT_HINTS = ("出院小结", "出院记录", "入院记录", "门诊病历", "住院病历", "住院", "出院", "门急诊", "急诊病历")
+
+
+def _looks_like_sick_report(report: "Report") -> bool:
+    """正文/文件名里是否带明显的“生病/住院”痕迹（用于常规体检快车道防误归档）。"""
+    hay = " ".join(x for x in (report.original_name or "", report.hospital or "") if x)
+    try:
+        from ..config import UPLOAD_DIR
+        from ..services.text_extract import extract_text
+        txt, _ = extract_text(report.source_file)
+        hay += " " + (txt or "")[:2000]
+    except Exception:
+        pass
+    return any(k in hay for k in _SICK_REPORT_HINTS)
+
+
+# ─────────────────────────── v0.3.0「＋ 常规体检」快车道 ───────────────────────────
+
+def confirm_report_fields(report: Report, report_date: str | None, db: Session, only_default: bool = True) -> ConfirmResult:
+    """把报告已抽取的字段确认入库（供「常规体检」快车道自动确认；跳过人工校对）。
+
+    only_default=True 时：只确认默认勾选的字段（非描述性、非低置信度待确认）；
+    否则确认全部非描述性字段。复用 confirm_report 的字段映射与幂等逻辑。
+    """
+    job_ids = [row[0] for row in db.query(ParseJob.id).filter(ParseJob.report_id == report.id).all()]
+    fields = db.query(ExtractedField).filter(ExtractedField.job_id.in_(job_ids or [-1])).order_by(ExtractedField.id).all() if job_ids else []
+    payload_fields: list[ConfirmField] = []
+    for f in fields:
+        if only_default:
+            tags = classify_field(f.item_name, f.value_raw, f.unit, f.ref_text, f.flag, f.confidence)
+            if tags.get("needs_confirm") or tags.get("descriptive"):
+                continue
+        else:
+            if is_descriptive(f.item_name, f.value_raw, f.unit):
+                continue
+        payload_fields.append(ConfirmField(id=f.id, item_name=f.item_name, value_raw=f.value_raw,
+                                           unit=f.unit, ref_text=f.ref_text, flag=f.flag))
+    if not payload_fields:
+        return ConfirmResult(report_id=report.id, inserted=0, abnormal=0, measured_at=report.report_date)
+    payload = ConfirmPayload(fields=payload_fields, report_date=report_date or (report.report_date.isoformat() if report.report_date else None))
+    return confirm_report(report.id, payload, db)
+
+
+def _ingest_report_now(report: "Report", db: Session):
+    """同步解析 + 自动确认默认可信字段（与「常规体检」快车道一致）。
+
+    用于「健康记录 → 添加报告」：解析完立刻把默认可信字段入库，避免用户看到「0 项指标 / 待确认」。
+    低置信度、描述性字段、识别失败等仍留给「报告与校对」人工处理。
+    """
+    rid = report.id
+    try:
+        _r = db.get(Report, rid)
+        if _r is not None:
+            _r.parse_status = "running"
+            db.query(ParseJob).filter(ParseJob.report_id == rid).update({ParseJob.status: "running", ParseJob.stage: "extracting_text"})
+            db.commit()
+        process_report(rid)
+    except Exception:
+        db.rollback()
+    report = db.get(Report, rid)
+    if report is None:
+        raise HTTPException(status_code=500, detail="报告解析后丢失")
+    if report.parse_status == "failed":
+        return report
+    report_date = report.report_date
+    if report_date is None:
+        # 缺日期：不自动确认（日期是时间线锚点，交由「报告与校对」补）
+        return report
+    try:
+        result = confirm_report_fields(report, report_date.isoformat(), db, only_default=True)
+    except HTTPException:
+        result = None
+    except Exception:
+        db.rollback()
+        result = None
+    # 记录（checkup）回填标题/日期/机构
+    rec_id = getattr(report, "record_id", None)
+    if rec_id:
+        from ..models import HealthRecord
+        rec = db.get(HealthRecord, rec_id)
+        if rec is not None and rec.kind == "checkup":
+            try:
+                _finish_checkup_record(db, rec, report)
+                db.commit()
+            except Exception:
+                db.rollback()
+    # 没有可确认指标 → 标已入库，避免卡在待校对
+    inserted = getattr(result, "inserted", 0) if result is not None else 0
+    report = db.get(Report, rid)
+    if report is not None and report.parse_status != "indexed" and not inserted:
+        report.parse_status = "indexed"
+        db.commit()
+    db.refresh(report)
+    return report
+
+
+def _can_backfill_checkup_title(rec) -> bool:
+    """是否允许回填当前这条体检记录的标题。
+
+    - 用户手工改过标题（title_locked=True）→ 永不覆盖；
+    - 其余情况（系统自动建的 / 用户没改过的）→ 允许按解析结果回填。
+    只作用于当前这条记录（report.record_id 指向的那条），不会触碰其他记录。
+    """
+    if getattr(rec, "title_locked", False):
+        return False
+    return True
+
+
+def _finish_checkup_record(db: Session, rec, report=None) -> None:
+    """解析完成后回填「常规体检」健康记录的标题/日期/机构，并同步时间线节点。
+
+    标题只在「用户没改过」（仍是空 / 系统自动生成的「机构 日期 体检」样式）时才回填；
+    用户自己起的标题（如「年度体检」）不会被覆盖。
+    参数是健康记录本身（HealthRecord）；report 不传时取 rec.id 关联的最新一份。
+    """
+    from ..models import HealthRecord
+    from ..services.health_record import _ensure_record_node
+
+    if rec is None:
+        return
+    if not isinstance(rec, HealthRecord):
+        rec = db.get(HealthRecord, getattr(rec, "id", rec))
+    if rec is None:
+        return
+    if report is None:
+        report = (
+            db.query(Report)
+            .filter(Report.record_id == rec.id)
+            .order_by(Report.id.desc())
+            .first()
+        )
+    if report is None:
+        return
+    # 标题：只在用户没改过时回填（体检机构 + 日期，缺则用文件名）
+    when = report.report_date.isoformat() if report.report_date else ""
+    hosp = (report.hospital or "").strip()
+    base = (report.original_name or "体检").rsplit(".", 1)[0]
+    if _can_backfill_checkup_title(rec):
+        if hosp and when:
+            rec.title = f"{hosp} {when} 体检"
+        elif when:
+            rec.title = f"{base} {when}"
+    # 机构 / 日期：系统自动建的记录（快车道，上传时还没识别过日期）允许回填；
+    # 用户手工建/改过的记录（title_locked 或 manual 且已填日期）不覆盖。
+    auto_rec = getattr(rec, "source", "") == "auto"
+    if hosp and (auto_rec or not (rec.hospital or "").strip()):
+        rec.hospital = hosp
+    if report.report_date and (auto_rec or rec.start_date is None) and not getattr(rec, "title_locked", False):
+        rec.start_date = report.report_date
+        rec.end_date = report.report_date
+        rec.end_status = "ended_dated"
+    db.flush()
+    if rec.timeline_node_id is not None:
+        node = db.get(TimelineNode, rec.timeline_node_id)
+        if node is not None:
+            _ensure_record_node(db, rec, rec.start_date)
+            # 体检记录的主节点（record.timeline_node_id）要挂着这份报告：
+            # 时间线主轴只留记录节点、过滤掉独立报告节点，节点不挂 report_id 就会“没有体检报告”。
+            if node.report_id is None:
+                node.report_id = report.id
+    db.flush()
+
+
+def _finalize_checkup_async(report_id: int) -> None:
+    """后台解析完成后：自动确认默认可信字段 + 回填当前体检记录标题/日期/机构（只动 record_id 指向的那条）。"""
+    db = SessionLocal()
+    try:
+        report = db.get(Report, report_id)
+        if report is None or report.parse_status == "failed":
+            return
+        if report.report_date is None:
+            return
+        try:
+            confirm_report_fields(report, report.report_date.isoformat(), db, only_default=True)
+        except Exception:
+            db.rollback()
+        rec_id = getattr(report, "record_id", None)
+        if rec_id:
+            from ..models import HealthRecord
+            rec = db.get(HealthRecord, rec_id)
+            if rec is not None and rec.kind == "checkup":
+                try:
+                    _finish_checkup_record(db, rec, report)
+                    db.commit()
+                except Exception:
+                    db.rollback()
+        report = db.get(Report, report_id)
+        if report is not None and report.parse_status not in ("failed", "indexed"):
+            report.parse_status = "indexed"
+            db.commit()
+        if report is not None:
+            db.refresh(report)
+    finally:
+        db.close()
+
+
+@router.post("/checkup-async", status_code=201)
+def upload_checkup_async(
+    background: BackgroundTasks,
+    member_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """「＋ 常规体检」异步快车道：立即建报告并返回 report_id，解析在后台跑。
+
+    前端拿到 report_id 后可轮询 GET /reports/{id}/job 显示真实解析阶段，
+    解析完（indexed/failed）再展示结果。
+    """
+    report = upload_report(background, member_id=member_id, report_type="体检报告",
+                           hospital="", report_date="", record_id=None, kind="", file=file, db=db)
+    report_id = report.id
+    # upload_report 已经为「不带 record_id」建了 checkup 记录并设了 report.record_id；这里拿记录 id
+    from ..models import HealthRecord
+    rid = getattr(report, "record_id", None)
+    rec = db.get(HealthRecord, rid) if rid else None
+    background.add_task(_background_checkup_flow, report_id)
+    return {
+        "report_id": report_id,
+        "record": _record_out(db, rec),
+        "job_stage": "queued",
+    }
+
+
+def _background_checkup_flow(report_id: int) -> None:
+    """后台：跑解析 → 自动确认 → 回填当前记录。"""
+    db = SessionLocal()
+    try:
+        r = db.get(Report, report_id)
+        if r is not None:
+            r.parse_status = "running"
+            db.query(ParseJob).filter(ParseJob.report_id == report_id).update(
+                {ParseJob.status: "running", ParseJob.stage: "extracting_text"})
+            db.commit()
+    finally:
+        db.close()
+    process_report(report_id)
+    _finalize_checkup_async(report_id)
+
+
+@router.post("/checkup", response_model=CheckupUploadResult, status_code=201)
+def upload_checkup_report(
+    background: BackgroundTasks,
+    member_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """「＋ 常规体检」快车道：上传体检报告 → 直接在服务端解析并自动确认入库（跳过人工校对）。
+
+    与普通上传（POST /api/reports）的区别：不进入 awaiting_review 等人工校对，
+    识别完成即确认入库并生成「常规体检」健康记录；识别失败或识别成非体检类型时给 warning。
+    """
+    report = upload_report(background, member_id=member_id, report_type="体检报告",
+                           hospital="", report_date="", record_id=None, kind="", file=file, db=db)
+    report_id = report.id
+    warnings: list[str] = []
+
+    # 1) 同步解析（后台任务在这里直接跑，不排队等前端）
+    #    注意：upload_report 已建好 queued 的 ParseJob，这里把状态置为 running 才能真正执行
+    try:
+        _r = db.get(Report, report_id)
+        if _r is not None:
+            _r.parse_status = "running"
+            db.query(ParseJob).filter(ParseJob.report_id == report_id).update({ParseJob.status: "running", ParseJob.stage: "extracting_text"})
+            db.commit()
+        process_report(report_id)
+    except Exception as exc:
+        warnings.append(f"解析异常：{str(exc)[:80]}")
+
+    report = db.get(Report, report_id)
+    if report is None:
+        raise HTTPException(status_code=500, detail="报告解析后丢失")
+    rid = getattr(report, "record_id", None)
+    from ..models import HealthRecord
+
+    rec = db.get(HealthRecord, rid) if rid else None
+
+    # 2) 识别失败 → 保留待校对，让用户去报告与校对页处理
+    if report.parse_status == "failed":
+        warnings.append("报告识别失败，未自动入库；请到「报告与校对」查看或重新上传。")
+        return CheckupUploadResult(
+            report=ReportOut.model_validate(report), record=_record_out(db, rec),
+            warnings=warnings,
+        )
+
+    # 3) 类型识别成非体检类（检验单/出院小结/门诊病历…）→ 不自动确认，提示改挂到生病记录
+    #    本入口是「常规体检」快车道（report_type 手动指定为体检报告），
+    #    若正文/文件名明显是生病/住院类报告，不自动入库，交给用户决定（改挂生病记录 / 去校对）。
+    if _looks_like_sick_report(report):
+        warnings.append(
+            "这份报告看起来是生病/住院期间的报告（如出院小结、门诊病历、检验单），不属于常规体检。"
+            "如需记到某次生病，请到「健康时间线 → 增加健康记录 → 生病 → 检测报告」；"
+            "当前未自动入库，可到「报告与校对」处理。"
+        )
+        return CheckupUploadResult(
+            report=ReportOut.model_validate(report), record=_record_out(db, rec),
+            warnings=warnings,
+        )
+
+    # 4) 缺检查日期 → 不确认，提示去校对补日期
+    if report.report_date is None:
+        warnings.append("报告里没识别到检查日期，未自动入库；请到「报告与校对」补上日期后确认。")
+        return CheckupUploadResult(
+            report=ReportOut.model_validate(report), record=_record_out(db, rec),
+            warnings=warnings,
+        )
+
+    # 5) 自动确认（只确认默认勾选的字段：非描述性且非低置信度待确认）
+    result = ConfirmResult(report_id=report.id, inserted=0, abnormal=0, measured_at=report.report_date)
+    try:
+        result = confirm_report_fields(report, report.report_date.isoformat(), db, only_default=True)
+    except HTTPException as exc:
+        warnings.append(str(exc.detail))
+    except Exception as exc:
+        warnings.append(f"自动确认失败：{str(exc)[:80]}")
+
+    # 5.5) 回填「常规体检」健康记录的标题/日期/机构（必须在使用刚刷新的 report 之前拿到最新字段）
+    rec = db.get(HealthRecord, rid) if rid else None
+    if rec is not None:
+        try:
+            _finish_checkup_record(db, rec, report)
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    # 没有可确认的指标（如影像/摘要型报告，或 OCR 未读成表格行）→ 标记已入库，避免卡在校对页
+    # 之后仍可在「报告与校对」里继续校对补充。
+    if report.parse_status != "indexed" and not result.inserted:
+        report.parse_status = "indexed"
+        db.commit()
+
+    db.refresh(report)
+    rec = db.get(HealthRecord, rid) if rid else None
+    if rec is not None:
+        try:
+            _finish_checkup_record(db, rec, report)
+            db.commit()
+        except Exception:
+            db.rollback()
+    elif rid:
+        rec = db.get(HealthRecord, rid)
+
+    if report.parse_status != "indexed" and not warnings:
+        warnings.append("报告未能自动确认入库，请到「报告与校对」查看。")
+
+    return CheckupUploadResult(
+        report=ReportOut.model_validate(report),
+        record=_record_out(db, rec),
+        inserted=getattr(result, "inserted", 0),
+        abnormal=getattr(result, "abnormal", 0),
+        measured_at=getattr(result, "measured_at", None),
+        warnings=warnings,
+    )
+
+
+def _record_out(db: Session, rec) -> "HealthRecordOut | None":
+    """健康记录输出（复用 /health-records 的统一输出）。"""
+    if rec is None:
+        return None
+    try:
+        from .health_records import _out as hr_out
+        return hr_out(db, rec)
+    except Exception:
+        return None
 
 
 @router.patch("/{report_id}", response_model=ReportOut)
@@ -129,6 +722,15 @@ def delete_report(report_id: int, db: Session = Depends(get_db)):
     from ..services.purge import purge_report
 
     purge_report(db, report_id)
+
+
+@router.get("/{report_id}", response_model=ReportOut)
+def get_report(report_id: int, db: Session = Depends(get_db)):
+    """单份报告详情（解析状态 / 日期 / 机构 / 归属记录）。"""
+    report = db.get(Report, report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    return report
 
 
 @router.get("/{report_id}/impact")

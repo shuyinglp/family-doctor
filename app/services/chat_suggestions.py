@@ -21,7 +21,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from ..models import Member, Observation, Reminder
+from ..models import HealthRecord, Member, Observation, Reminder
 
 # 兜底：没有可依据的数据时，保留原来的通用建议
 _FALLBACK = [
@@ -96,10 +96,18 @@ def build_suggested_questions(db: Session, limit: int = 4) -> dict:
     if child is not None and any(c in by_code for c in ("HEIGHT", "WEIGHT", "HEAD_CIRC")):
         add(f"{child.name}最近的身高体重长得怎么样？")
 
-    # ④ 慢性病 / 过敏史
-    for m in members:
-        if m.chronic_conditions:
-            add(f"{m.name}有{m.chronic_conditions.split('、')[0].split(',')[0].strip()}，平时要注意什么？")
+    # ④ 慢性病 / 过敏史（v0.3.0 方案 C：慢性病 = 健康记录 kind=chronic，不再读 members.chronic_conditions）
+    chronic_rows = (
+        db.query(HealthRecord)
+        .filter(HealthRecord.kind == "chronic", HealthRecord.member_id.in_([m.id for m in members]))
+        .order_by(HealthRecord.id)
+        .all()
+    )
+    for rec in chronic_rows:
+        owner = next((m for m in members if m.id == rec.member_id), None)
+        name = (rec.title or "").strip()
+        if owner is not None and name:
+            add(f"{owner.name}有{name.split('、')[0].split(',')[0].strip()}，平时要注意什么？")
             break
     for m in members:
         if m.allergies:
@@ -130,6 +138,9 @@ def build_suggested_questions(db: Session, limit: int = 4) -> dict:
         add(q)
 
     latest = max((o.measured_at for o in obs if o.measured_at), default=None)
-    sig = "|".join(f"{m.name}:{m.chronic_conditions}:{m.allergies}" for m in members)
+    sig = "|".join(
+        f"{m.name}:{'、'.join(r.title for r in chronic_rows if r.member_id == m.id)}:{m.allergies}"
+        for m in members
+    )
     version = f"m{len(members)}-o{len(obs)}-a{len(latest_abn)}-r{len(reminders)}-{latest.isoformat() if latest else 'x'}-{hash(sig) & 0xffff:04x}"
     return {"questions": questions, "version": version}

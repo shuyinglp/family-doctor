@@ -6,7 +6,6 @@ export interface Member {
   birth_date: string | null
   blood_type: string | null
   allergies: string | null
-  chronic_conditions: string | null
   past_surgeries: string | null
   note: string | null
   archived: boolean
@@ -279,6 +278,11 @@ export interface VisitPlan {
   changes: { item: string; value: string; unit: string; flag: string; date: string }[]
   questions: string[]
   from_chat?: boolean
+  /** v0.3.0：当前用药（长期 + 生病进行中） */
+  medications?: { id: number; name: string; dose: string; freq: string; days: number | null; start: string | null; kind: string; course: string }[]
+  /** FR-MED-12：显式分组——长期用药（慢病）/ 进行中的生病用药 */
+  long_term_medications?: { id: number; name: string; dose: string; freq: string; days: number | null; start: string | null; kind: string; course: string }[]
+  sick_medications?: { id: number; name: string; dose: string; freq: string; days: number | null; start: string | null; kind: string; course: string }[]
 }
 
 /** v5.1：从对话整理出的就诊摘要（就诊准备页可编辑/打印） */
@@ -402,6 +406,9 @@ export type { TimelineNode, TimelineList, TimelineQuery, EpisodeCandidate, NodeP
 
 export async function listTimeline(params: {
   member_id?: number
+  record_kind?: string
+  tags?: string
+  q?: string
   event_type?: string
   episode_type?: string
   node_kind?: string
@@ -434,6 +441,341 @@ export async function episodeCandidates(member_id: number, report_date: string):
   return api<import('./components/timeline/types').EpisodeCandidate[]>(
     `/timeline/episode-candidates?member_id=${member_id}&report_date=${report_date}`,
   )
+}
+
+// ── v0.3.0 用药记录（FR-MED）──────────────────────────────
+export interface Medication {
+  id: number
+  member_id: number
+  course_id: number
+  name: string
+  spec: string
+  form: string
+  dose: string
+  freq: string
+  route: string
+  days: number | null
+  start_date: string | null
+  end_date: string | null
+  status: 'ongoing' | 'finished' | 'stopped' | string
+  stop_reason: string
+  source: 'prescription' | 'pharmacy' | 'manual' | string
+  photo_hash: string
+  note: string
+  timeline_node_id: number | null
+  course_kind: 'sick' | 'chronic' | string
+  course_title: string
+  symptoms: string
+  episode_id: number | null
+}
+
+export interface MedicationCourse {
+  id: number
+  member_id: number
+  kind: 'sick' | 'chronic' | string
+  title: string
+  symptoms: string
+  chronic_key: string
+  start_date: string | null
+  end_date: string | null
+  end_status: string
+  episode_id: number | null
+  report_id: number | null
+  medication_count: number
+}
+
+export interface MedicationParseResult {
+  medications: { name: string; spec: string; form: string; dose: string; freq: string; days: number | null; confidence: number; raw: string }[]
+  warnings: string[]
+  source: string
+  text_preview: string
+  photo_hash: string
+}
+
+export async function parseMedicationPhoto(memberId: number, file: File): Promise<MedicationParseResult> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  return api<MedicationParseResult>('/medications/parse', { method: 'POST', body: fd })
+}
+
+export async function listMedications(params: { member_id?: number; course_id?: number; status?: string; date_from?: string; date_to?: string; q?: string } = {}): Promise<Medication[]> {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') qs.set(k, String(v))
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return api<Medication[]>(`/medications${suffix}`)
+}
+
+export async function createMedicationsBatch(body: {
+  member_id: number
+  course_id?: number | null
+  kind: 'sick' | 'chronic'
+  course_title: string
+  symptoms?: string
+  episode_id?: number | null
+  report_id?: number | null
+  photo_hash?: string
+  record_id?: number | null
+  medications: {
+    member_id: number
+    name: string
+    spec?: string
+    form?: string
+    dose?: string
+    freq?: string
+    route?: string
+    days?: number | null
+    start_date?: string | null
+    end_date?: string | null
+    source?: string
+    note?: string
+  }[]
+}): Promise<Medication[]> {
+  return api<Medication[]>('/medications/batch', jsonInit('POST', body))
+}
+
+export async function createMedication(body: {
+  member_id: number
+  name: string
+  spec?: string
+  form?: string
+  dose?: string
+  freq?: string
+  route?: string
+  days?: number | null
+  start_date?: string | null
+  end_date?: string | null
+  source?: string
+  note?: string
+  course_id?: number | null
+  kind?: 'sick' | 'chronic' | string | null
+  course_title?: string
+  symptoms?: string
+  episode_id?: number | null
+  report_id?: number | null
+  record_id?: number | null
+}): Promise<Medication> {
+  return api<Medication>('/medications', jsonInit('POST', body))
+}
+
+export async function updateMedication(id: number, body: Partial<Medication>): Promise<Medication> {
+  return api<Medication>(`/medications/${id}`, jsonInit('PATCH', body))
+}
+
+export async function stopMedication(id: number, reason = '', status: 'stopped' | 'finished' = 'stopped'): Promise<Medication> {
+  return api<Medication>(`/medications/${id}/stop`, jsonInit('POST', { reason, status }))
+}
+
+export async function deleteMedication(id: number): Promise<void> {
+  return api<void>(`/medications/${id}`, { method: 'DELETE' })
+}
+
+export async function listMedicationCourses(member_id?: number): Promise<MedicationCourse[]> {
+  const suffix = member_id ? `?member_id=${member_id}` : ''
+  return api<MedicationCourse[]>(`/medications/courses${suffix}`)
+}
+
+// ── v0.3.0 健康记录（HealthRecord）：一次生病 / 一次常规体检 ──
+export interface HealthRecord {
+  id: number
+  member_id: number
+  kind: 'sick' | 'checkup' | string
+  title: string
+  symptoms: string
+  hospital: string
+  start_date: string | null
+  end_date: string | null
+  end_status: string
+  is_hospitalized: boolean
+  timeline_node_id: number | null
+  report_count: number
+  medication_count: number
+  procedure_count: number
+}
+
+export interface HealthRecordDetail extends HealthRecord {
+  reports: { id: number; report_type: string; original_name: string; report_date: string | null; hospital: string; parse_status: string }[]
+  medications: { id: number; name: string; spec: string; dose: string; freq: string; days: number | null; start_date: string | null; status: string; source: string; photo_hash?: string }[]
+  procedures: { id: number; name: string; procedure_date: string | null; hospital: string; approach: string; doctor: string; note: string }[]
+}
+
+export interface Procedure {
+  id: number
+  member_id: number
+  record_id: number
+  name: string
+  procedure_date: string | null
+  hospital: string
+  approach: string
+  doctor: string
+  note: string
+  timeline_node_id?: number | null
+}
+
+export async function listHealthRecords(params: { member_id?: number; kind?: string; q?: string } = {}): Promise<HealthRecord[]> {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') qs.set(k, String(v))
+  }
+  return api<HealthRecord[]>(`/health-records${qs.toString() ? `?${qs.toString()}` : ''}`)
+}
+
+export async function createHealthRecord(body: {
+  member_id: number
+  kind: 'sick' | 'checkup' | 'chronic'
+  title?: string
+  symptoms?: string
+  hospital?: string
+  start_date?: string | null
+  end_date?: string | null
+  end_status?: string | null
+  is_hospitalized?: boolean
+}): Promise<HealthRecord> {
+  return api<HealthRecord>('/health-records', jsonInit('POST', body))
+}
+
+export async function getHealthRecord(id: number): Promise<HealthRecordDetail> {
+  return api<HealthRecordDetail>(`/health-records/${id}`)
+}
+
+export async function updateHealthRecord(id: number, body: Partial<HealthRecord>): Promise<HealthRecord> {
+  return api<HealthRecord>(`/health-records/${id}`, jsonInit('PATCH', body))
+}
+
+export async function endHealthRecord(id: number): Promise<HealthRecord> {
+  return api<HealthRecord>(`/health-records/${id}/end`, jsonInit('POST', {}))
+}
+
+export async function deleteHealthRecord(id: number): Promise<void> {
+  return api<void>(`/health-records/${id}`, { method: 'DELETE' })
+}
+
+export async function attachReportToRecord(recordId: number, reportId: number): Promise<HealthRecordDetail> {
+  return api<HealthRecordDetail>(`/health-records/${recordId}/reports`, jsonInit('POST', { report_id: reportId }))
+}
+
+export async function createProcedure(recordId: number, body: {
+  name: string
+  procedure_date?: string | null
+  hospital?: string
+  approach?: string
+  doctor?: string
+  note?: string
+}): Promise<Procedure> {
+  return api<Procedure>(`/health-records/${recordId}/procedures`, jsonInit('POST', body))
+}
+
+export async function updateProcedure(recordId: number, procId: number, body: Partial<{
+  name: string
+  procedure_date: string | null
+  hospital: string
+  approach: string
+  doctor: string
+  note: string
+}>): Promise<Procedure> {
+  return api<Procedure>(`/health-records/${recordId}/procedures/${procId}`, jsonInit('PATCH', body))
+}
+
+/** 把某份报告从这条健康记录移出（解绑）；报告仍保留在「报告与校对」 */
+export async function detachReportFromRecord(recordId: number, reportId: number): Promise<HealthRecordDetail> {
+  return api<HealthRecordDetail>(`/health-records/${recordId}/reports/${reportId}`, { method: 'DELETE' })
+}
+
+export async function deleteProcedure(recordId: number, procId: number): Promise<void> {
+  return api<void>(`/health-records/${recordId}/procedures/${procId}`, { method: 'DELETE' })
+}
+
+// ── v0.3.0「＋ 常规体检」快车道：上传体检报告 → 自动解析 → 自动确认入库（跳过校对）──
+export interface CheckupUploadResult {
+  report: Report
+  record: HealthRecord | null
+  inserted: number
+  abnormal: number
+  measured_at: string | null
+  warnings: string[]
+}
+
+// ── 数据备份 / 恢复（zip） ──
+export interface BackupImportResult {
+  restored: Record<string, number>
+  uploaded_files: number
+  manifest?: { exported_at?: string; tables?: Record<string, number> }
+}
+
+export async function importBackup(file: File): Promise<BackupImportResult> {
+  const fd = new FormData()
+  fd.append('file', file)
+  return api<BackupImportResult>('/data/import', { method: 'POST', body: fd })
+}
+
+export interface ReportPreview {
+  /** 已入库的报告 id（确认上传时解析并入库；保存时只做关联，不再重复解析） */
+  report_id: number | null
+  parse_status: string
+  report_type: string
+  report_date: string | null
+  hospital: string
+  page_count: number
+  fields: { item_name: string; value_raw: string; unit: string; ref_text: string; flag: string; needs_confirm: boolean; descriptive: boolean }[]
+  summary: string[]
+  warnings: string[]
+  looks_like_sick: boolean
+}
+
+/** v0.3.0：「确认上传」：解析并入库（不建健康记录），返回识别内容供填进表单；保存时只关联 */
+/** 查询报告解析任务进度（真实阶段：extracting_text → extracting_fields → summarizing → confirming → awaiting_review） */
+export async function getParseJob(reportId: number): Promise<ParseJob> {
+  return api<ParseJob>(`/reports/${reportId}/job`)
+}
+
+export async function previewReport(memberId: number, file: File): Promise<ReportPreview> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  return api<ReportPreview>('/reports/preview', { method: 'POST', body: fd })
+}
+
+/** 确认上传（异步版）：立即返回 report_id，解析在后台跑；前端轮询 /reports/{id}/job 看真实阶段 */
+export async function previewReportAsync(memberId: number, file: File): Promise<{ report_id: number; job_stage: string }> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  return api<{ report_id: number; job_stage: string }>('/reports/preview-async', { method: 'POST', body: fd })
+}
+
+/** 异步确认上传完成后，取识别内容（填表单） */
+export async function getPreviewResult(reportId: number): Promise<ReportPreview> {
+  return api<ReportPreview>(`/reports/preview/${reportId}`)
+}
+
+export async function uploadCheckupReport(memberId: number, file: File): Promise<CheckupUploadResult> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  return api<CheckupUploadResult>('/reports/checkup', { method: 'POST', body: fd })
+}
+
+/** 「＋ 常规体检」异步快车道：立即返回 report_id，解析在后台跑（前端轮询 /reports/{id}/job 看真实阶段） */
+export async function uploadCheckupAsync(memberId: number, file: File): Promise<{ report_id: number; record: HealthRecord | null; job_stage: string }> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  return api<{ report_id: number; record: HealthRecord | null; job_stage: string }>('/reports/checkup-async', { method: 'POST', body: fd })
+}
+
+/** 异步快车道完成后，读取最终的体检上传结果（解析状态 / 入库指标） */
+export async function fetchCheckupResult(reportId: number, record: HealthRecord | null): Promise<CheckupUploadResult> {
+  const report = await api<Report>(`/reports/${reportId}`)
+  let inserted = 0
+  let abnormal = 0
+  try {
+    const fields = await api<{ confirmed: boolean; flag: string | null }[]>(`/reports/${reportId}/fields`)
+    inserted = fields.filter((f) => f.confirmed).length
+    abnormal = fields.filter((f) => f.confirmed && (f.flag === 'high' || f.flag === 'low')).length
+  } catch { /* 字段接口失败不影响结果展示 */ }
+  return { report, record, inserted, abnormal, measured_at: report.report_date || null, warnings: [] }
 }
 
 export interface ReferenceRange {

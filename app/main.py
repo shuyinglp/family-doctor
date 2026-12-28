@@ -10,7 +10,9 @@ from .api import (
     data,
     growth,
     health_profile,
+    health_records,
     insights,
+    medications,
     members,
     models_config,
     observations,
@@ -35,6 +37,20 @@ async def lifespan(app: FastAPI):
     try:
         seed_reference_ranges(db)
         seed_default_config(db)
+        try:
+            from .services.medication import (
+                migrate_chronic_records,
+                migrate_orphan_sick_medications,
+            )
+            migrate_orphan_sick_medications(db)
+            # 方案 C：旧「长期用药」归到 chronic 健康记录下（幂等）
+            migrate_chronic_records(db)
+            # 历史体检记录：主节点补挂 report_id（否则时间线看不到体检报告）
+            from .services.reports_fixup import fixup_checkup_node_report_id
+            fixup_checkup_node_report_id(db)
+            db.commit()
+        except Exception:
+            db.rollback()
     finally:
         db.close()
     yield
@@ -64,6 +80,8 @@ app.include_router(health_profile.router, prefix="/api")
 app.include_router(growth.router, prefix="/api")
 app.include_router(wearable.router, prefix="/api")
 app.include_router(models_config.router, prefix="/api")
+app.include_router(medications.router, prefix="/api")
+app.include_router(health_records.router, prefix="/api")
 
 
 @app.get("/api/health")

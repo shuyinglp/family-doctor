@@ -82,7 +82,6 @@ a:hover{text-decoration:underline}
   height:64px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;
   padding:0 32px;background:var(--bg);position:sticky;top:0;z-index:5;
 }
-.family-name{font-size:15px;font-weight:500}
 .member-switch{display:flex;align-items:center;gap:4px;margin-left:8px;padding:2px 8px 2px 2px;border:1px solid var(--line);border-radius:999px;background:var(--raised);position:relative}
 .member-switch-label{font-size:11px;color:var(--muted);margin:0 2px 0 4px;white-space:nowrap}
 .member-switch .avatar{width:26px;height:26px}
@@ -308,6 +307,16 @@ a:hover{text-decoration:underline}
 /* v5.33：时间线筛选栏吸顶（滚动时始终可见） */
 .tl-viewbar{display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap;
   position:sticky;top:64px;z-index:4;background:var(--bg);padding:10px 0 8px}
+/* v0.3.0：子类标签快筛（住院 / 用药 / 手术 / 报告） */
+.tl-tagbar{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tl-tagchip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text-2);font-size:12px;cursor:pointer;user-select:none}
+.tl-tagchip:hover{border-color:var(--raised-2)}
+.tl-tagchip i{font-style:normal;font-size:11px;color:var(--muted)}
+.tl-tagchip.on{background:var(--accent-soft);border-color:rgba(47,107,90,.45);color:var(--accent-ink)}
+.tl-tagchip.on i{color:var(--accent-ink)}
+.tl-tagchip.sm{height:24px;padding:0 9px;font-size:11px}
+.tl-tagclear{border:0;background:none;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline;padding:0 2px}
+.tl-tagmini{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 
 .focus-card{border-left:3px solid var(--negative)}
 .focus-card .list-row{min-height:38px}
@@ -417,15 +426,21 @@ label.full{flex-basis:100%}
 .tl-inline-report:last-child{border-bottom:0}
 .tl-empty{padding:16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
 .drawer-backdrop{position:fixed;inset:0;background:rgba(31,27,22,.42);z-index:50;display:flex;justify-content:flex-end}
-.drawer{width:min(760px,94vw);height:100%;background:var(--card);display:flex;flex-direction:column;box-shadow:-8px 0 32px rgba(31,27,22,.14)}
-.drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.drawer{position:relative;width:min(760px,94vw);height:100%;background:var(--card);display:flex;flex-direction:column;box-shadow:-8px 0 32px rgba(31,27,22,.14)}
+.drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 56px 14px 20px;border-bottom:1px solid var(--line)}
+/* v0.3.0：所有弹窗/抽屉的关闭按钮统一在右上角 */
+.drawer-x{position:absolute;top:10px;right:12px;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:18px;line-height:1;color:var(--text-2);z-index:2}
+.drawer-x:hover{background:var(--raised)}
+.btn-x{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:18px;line-height:1;color:var(--text-2);padding:0;flex:none}
+.btn-x:hover{background:var(--raised)}
 .drawer-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .drawer-body{flex:1;overflow:auto;padding:16px}
 .drawer-foot{display:flex;align-items:center;gap:12px;padding:11px 20px;border-top:1px solid var(--line);font-size:12px;color:var(--text-2)}
 .drawer-foot .spacer{flex:1}
 .drawer>.disclaimer{margin:0;border-radius:0;border-top:1px solid var(--line)}
 .report-viewer{width:min(1040px,96vw)}
-.dialog{width:min(640px,94vw);max-height:92vh;overflow:auto;align-self:center;margin:auto;background:var(--card);border-radius:14px;box-shadow:0 12px 40px rgba(31,27,22,.18)}
+.dialog{position:relative;width:min(640px,94vw);max-height:92vh;overflow:auto;align-self:center;margin:auto;background:var(--card);border-radius:14px;box-shadow:0 12px 40px rgba(31,27,22,.18)}
+.dialog>.drawer-head{position:relative}
 .dialog-body{padding:20px}
 @media(max-width:1100px){.tl-group{padding-left:20px}.tl-month{margin-left:-20px;padding-left:20px}}
 
@@ -929,3 +944,207 @@ label.full{flex-basis:100%}
 @keyframes dt-spin{to{transform:rotate(360deg)}}
 @keyframes dt-dot{0%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
 @media (prefers-reduced-motion: reduce){.doc-thinking-spinner,.doc-thinking-dots i{animation:none!important}}
+
+/* v0.3.0 用药记录：录入弹窗 + 当前用药区块 */
+.med-row{min-height:38px}
+.med-done .row-title{color:var(--text-2)}
+.med-mask{position:fixed;inset:0;background:rgba(23,22,20,.55);display:flex;align-items:center;justify-content:center;z-index:120;padding:20px}
+.med-modal{width:min(560px,96vw);max-height:90vh;background:var(--card);border-radius:14px;border:1px solid var(--line);display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+.med-modal-head{display:flex;align-items:flex-start;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.med-modal-body{padding:14px 18px;overflow:auto}
+.med-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+.med-photo-box{display:flex;align-items:center;gap:10px;padding:12px;border:1.5px dashed var(--raised-2);border-radius:10px;background:var(--raised)}
+.seg-btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:12px;cursor:pointer;color:var(--text-2)}
+.seg-btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.med-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin:10px 0}
+.med-form-grid label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted)}
+.med-form-grid .input{height:34px;font-size:13px}
+.med-drafts{margin-top:8px}
+.med-draft{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:var(--raised)}
+.med-draft .input{height:32px;font-size:13px;flex:1}
+.med-msg{font-size:12px;color:var(--warn);margin:8px 0 0}
+
+/* ═══════════════ v0.3.0 健康记录总入口弹窗（HealthRecordModal） ═══════════════ */
+.hr-mask{position:fixed;inset:0;background:rgba(23,22,20,.55);display:flex;align-items:center;justify-content:center;padding:24px 18px;z-index:130;overflow:auto}
+.hr-modal{position:relative;width:min(680px,96vw);max-height:90vh;background:var(--card);border:1px solid var(--line);border-radius:18px;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.28);overflow:hidden}
+.hr-head{display:flex;align-items:flex-start;gap:12px;padding:16px 56px 12px 22px;border-bottom:1px solid var(--line)}
+.hr-head h2{font-size:17px;font-weight:600;margin:0}
+.hr-member{font-size:12px;font-weight:400;color:var(--accent-ink);background:var(--accent-soft);border-radius:6px;padding:2px 8px;margin-left:6px;vertical-align:2px}
+.hr-steps{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.hr-step{display:inline-flex;align-items:center;gap:5px}
+.hr-step i{width:18px;height:18px;border-radius:50%;border:1px solid var(--line);display:inline-grid;place-items:center;font-style:normal;font-size:11px;background:var(--card)}
+.hr-step.on{color:var(--text);font-weight:500}
+.hr-step.on i{background:var(--accent);border-color:var(--accent);color:#fff}
+.hr-step.done i{background:var(--accent-soft);border-color:var(--accent-soft);color:var(--accent-ink)}
+.hr-steps em{font-style:normal;color:var(--raising,#c8c0b2)}
+.hr-close{position:absolute;top:14px;right:16px;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:18px;line-height:1;color:var(--text-2);z-index:2}
+.hr-close:hover{background:var(--raised)}
+.hr-body{padding:16px 22px;overflow:auto;min-height:300px;max-height:64vh}
+.hr-hint{font-size:13px;color:var(--text-2);margin:0 0 10px}
+.hr-mini{font-size:12px;color:var(--muted)}
+
+/* 第一步 两大卡 */
+.hr-bigcards{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+@media (max-width:640px){.hr-bigcards{grid-template-columns:1fr}}
+.hr-bigcard{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1.5px solid var(--line);border-radius:14px;padding:16px;background:var(--card);cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
+.hr-bigcard:hover{border-color:var(--accent);background:#fff;transform:translateY(-1px)}
+.hr-bigcard.on{border-color:var(--accent);background:var(--accent-soft)}
+.hr-big-ic{font-size:24px;line-height:1.3}
+.hr-big-t{font-size:15px;font-weight:600}
+.hr-big-d{font-size:12px;color:var(--text-2);line-height:1.6;margin-top:2px}
+.hr-big-ex{font-size:11px;color:var(--muted);margin-top:6px}
+
+/* 第二步 记录卡 */
+.hr-epcards{display:flex;flex-direction:column;gap:8px}
+.hr-epcard{display:flex;align-items:center;gap:10px;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 13px;background:var(--card);cursor:pointer;transition:border-color .15s,background .15s}
+.hr-epcard:hover{border-color:var(--accent);background:#fff}
+.hr-epcard.on{border-color:var(--accent);background:var(--accent-soft)}
+.hr-epcard.hr-ep-new{border-style:dashed;background:none}
+.hr-ep-tag{font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(162,96,15,.10);color:var(--warn);flex:none}
+.hr-ep-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.hr-ep-main b{font-size:13px;font-weight:600}
+.hr-ep-main i{font-style:normal;font-size:12px;color:var(--muted);margin-top:1px}
+.hr-ep-pick{font-size:12px;color:var(--accent-ink);white-space:nowrap}
+
+/* 第三步 */
+.hr-newblock{margin-bottom:4px}
+.hr-field{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.hr-field label{font-size:12px;color:var(--muted)}
+.hr-input{height:36px;border:1px solid var(--line);border-radius:9px;background:var(--card);padding:0 11px;font:inherit;font-size:13px;width:100%;color:var(--text)}
+.hr-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.hr-row{display:flex;gap:10px;align-items:flex-end}
+.hr-row>.hr-grow,.hr-grow{flex:1;min-width:0}
+.hr-hosp{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--raised);cursor:pointer;margin:4px 0 10px}
+.hr-hosp input{width:16px;height:16px;margin-top:2px;accent-color:var(--accent);flex:none}
+.hr-hosp b{font-size:13px;font-weight:500;display:block}
+.hr-hosp small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
+.hr-sep{border:0;border-top:1px dashed var(--line);margin:10px 0}
+.hr-picked{display:flex;align-items:center;gap:8px;font-size:13px;padding:8px 11px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);margin-bottom:12px}
+
+.hr-types{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.hr-type{display:flex;flex-direction:column;align-items:flex-start;gap:1px;border:1.5px solid var(--line);border-radius:11px;padding:10px;background:var(--card);cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
+.hr-type:hover{border-color:var(--accent)}
+.hr-type.on{border-color:var(--accent);background:var(--accent-soft)}
+.hr-type span{font-size:16px;line-height:1.2}
+.hr-type b{font-size:13px;font-weight:500}
+.hr-type i{font-style:normal;font-size:11px;color:var(--muted)}
+
+.hr-medrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.hr-medrow .hr-input{height:34px}
+.hr-iconbtn{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer;color:var(--text-2);flex:none;font-size:15px;line-height:1}
+.hr-linkbtn{border:0;background:none;color:var(--accent-ink);font-size:12px;cursor:pointer;padding:4px 0}
+.hr-linkbtn:hover{text-decoration:underline}
+.hr-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1.5px dashed var(--raised-2);border-radius:12px;background:var(--raised);padding:22px 16px;cursor:pointer;text-align:center;margin:6px 0}
+.hr-drop:hover{border-color:var(--accent)}
+.hr-drop b{font-size:13px;font-weight:500}
+.hr-drop i{font-style:normal;font-size:11px;color:var(--muted)}
+
+.hr-saved{margin-top:12px;background:var(--accent-soft);border:1px solid rgba(47,107,90,.25);border-radius:12px;padding:11px 13px;font-size:13px;color:var(--accent-ink)}
+.hr-saved-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--text-2)}
+.hr-err{color:var(--negative);font-size:12px;margin:8px 0 0}
+
+.hr-foot{display:flex;align-items:center;gap:8px;padding:12px 22px;border-top:1px solid var(--line)}
+.hr-btn{height:36px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:13px;cursor:pointer;color:var(--text);display:inline-flex;align-items:center;gap:6px}
+.hr-btn:hover{background:var(--raised)}
+.hr-btn-accent{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+.hr-btn-accent:hover{background:var(--accent-ink)}
+.hr-btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* 段卡片里的「继续添加」 */
+.episode-add{display:block;width:100%;margin-top:8px;border:1px dashed rgba(47,107,90,.35);background:none;color:var(--accent-ink);border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer;text-align:left}
+.episode-add:hover{background:var(--accent-soft)}
+/* 段内手术行 */
+
+/* ═══════════════ v0.3.0「＋ 常规体检」快车道 ═══════════════ */
+.ck-modal{width:min(600px,96vw)}
+.ck-drop{width:100%;position:relative;margin:10px 0 4px;transition:border-color .15s,background .15s}
+.ck-drop:hover{border-color:var(--accent)}
+.ck-drop.busy{cursor:progress;opacity:.85}
+.ck-quick .dropzone{display:block;text-align:center;border:1.5px dashed var(--raised-2);border-radius:14px;background:var(--raised);padding:26px 18px;cursor:pointer;transition:border-color .15s,background .15s}
+.ck-quick .dropzone:hover{border-color:var(--accent);background:var(--accent-soft)}
+.ck-quick .dropzone p{margin:6px 0 0;font-size:14px}
+.ck-member-pick{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 2px 2px}
+.ck-tip{font-size:12px;color:var(--muted);line-height:1.7;margin:10px 0 0;padding:9px 11px;border-radius:10px;background:var(--raised);border:1px solid var(--line)}
+.ck-tip b{color:var(--warn)}
+.ck-tip .link-view{cursor:pointer;text-align:left}
+.ck-result{margin-top:12px;border-radius:12px;padding:12px 14px;font-size:13px;border:1px solid var(--line)}
+.ck-result.ok{background:var(--accent-soft);border-color:rgba(47,107,90,.28);color:var(--accent-ink)}
+.ck-result.warn{background:rgba(162,96,15,.08);border-color:rgba(162,96,15,.30);color:#7a4d0f}
+.ck-result ul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.ck-result .hr-btn{height:32px;padding:0 12px;font-size:12px}
+.ck-howto{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.ck-howto li{display:flex;flex-direction:column;gap:2px;padding-left:24px;position:relative}
+.ck-howto li b{font-size:13px;font-weight:500}
+.ck-howto li span{font-size:12px;color:var(--muted)}
+.ck-howto li::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--accent);position:absolute;left:4px;top:6px}
+
+/* v0.3.0：其余弹窗（原件抽屉 / 节点弹窗 / 用药弹窗）关闭按钮统一右上角 */
+.med-modal{position:relative}
+.med-x{position:absolute;top:10px;right:12px;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:18px;line-height:1;color:var(--text-2);z-index:2}
+.med-x:hover{background:var(--raised)}
+.med-modal-head{padding-right:56px}
+.report-viewer>.drawer-head{position:relative;padding-right:56px}
+.report-viewer>.drawer-head>.drawer-actions{margin-right:0;flex-wrap:wrap;justify-content:flex-end}
+
+/* v0.3.0：时间线健康记录卡片操作（编辑 / 删除）与弹窗编辑块 */
+.episode-ops{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center}
+.episode-act{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);font-size:12px;cursor:pointer;color:var(--text-2)}
+.episode-act:hover{background:var(--raised)}
+.episode-act.neg{color:var(--negative);border-color:rgba(190,60,50,.35)}
+.episode-act.neg:hover{background:rgba(190,60,50,.08)}
+.hr-editblock{padding:2px 0 4px}
+
+/* ═══════════════ v0.3.0 健康记录管理（HealthDataManage） ═══════════════ */
+.hdm-filter{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;margin-bottom:10px}
+.hdm-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:9px 11px;margin-bottom:6px;cursor:pointer;transition:border-color .15s,background .15s}
+.hdm-row:hover{border-color:var(--accent);background:#fff}
+.hdm-row.on{border-color:var(--accent);background:var(--accent-soft)}
+.hdm-tag{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);flex:none}
+.hdm-row-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.hdm-row-main b{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdm-row-main i{font-style:normal;font-size:11px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdm-count{font-size:11px;color:var(--muted);white-space:nowrap;flex:none}
+.hdm-meta{display:flex;flex-direction:column;gap:2px}
+.hdm-meta .hr-row{align-items:flex-start}
+.hdm-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.hdm-sub{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.hdm-sub:last-child{border-bottom:0}
+.hdm-sub .grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.hdm-edit{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--raised);margin-bottom:8px}
+.hdm-edit .hr-row{gap:8px}
+.hdm-edit .hr-field{margin-bottom:6px}
+
+/* v0.3.0：就诊准备「当前用药」分组（FR-MED-12） */
+.vmed-group{margin-top:8px}
+.vmed-group:first-of-type{margin-top:2px}
+.vmed-group-title{font-size:12px;color:var(--muted);padding:4px 0 2px}
+
+/* v0.3.0 方案 C：时间线顶部「长期 / 持续中」固定区（慢性病，不按月份铺开） */
+.tl-chronic{margin-bottom:16px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--card);padding:12px 14px}
+.tl-chronic-head{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+.tl-chronic-head b{font-size:13px;color:var(--accent-ink)}
+.tl-chronic-head span{font-size:12px;color:var(--muted)}
+.tl-chronic-head i{font-style:normal;font-size:11px;color:var(--muted);margin-left:auto}
+.tl-chronic-list{display:flex;flex-direction:column;gap:8px}
+.tl-chronic-list .tl-item{margin:0}
+
+/* v0.3.0：报告上传区三个操作图标（删除 / 重新上传 / 确认上传） */
+.hr-fileops{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}
+.hr-opbtn{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);cursor:pointer;color:var(--text-2);font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.hr-opbtn:hover:not(:disabled){border-color:var(--accent);color:var(--accent-ink)}
+.hr-opbtn.accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.hr-opbtn.accent:hover:not(:disabled){background:var(--accent-ink);color:#fff}
+.hr-opbtn:disabled{opacity:.45;cursor:not-allowed}
+
+/* v0.3.0：报告已确认上传解析完成后的锁定态 */
+.hr-drop.locked{background:var(--accent-soft);border-style:solid;border-color:rgba(47,107,90,.35);cursor:default}
+.hr-drop.locked b{color:var(--accent-ink)}
+.hr-tag-ok{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--accent-ink);background:var(--accent-soft);border-radius:8px;padding:4px 10px}
+
+/* v0.3.0：常规体检弹窗上传进度条 */
+.ck-progress{margin-top:10px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--raised)}
+.ck-progress-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px;color:var(--accent-ink);margin-bottom:7px}
+.ck-progress-label{font-weight:500}
+.ck-progress-pct{color:var(--muted)}
+.ck-progress-track{height:6px;border-radius:999px;background:var(--line);overflow:hidden}
+.ck-progress-track i{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .22s ease}
