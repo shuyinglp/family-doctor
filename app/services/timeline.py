@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from ..db import engine as _app_engine
 from ..models import Episode, Medication, MedicationCourse, Member, Observation, PointEvent, Report, ReportSummary, TimelineNode
 from ..schemas import TimelineNodeOut
+from .medication import effective_status as _eff_med_status
 
 # ---- 枚举常量（与前端 timeline/types.ts 保持一致）----
 NODE_KINDS = ("point", "episode")
@@ -320,7 +321,7 @@ def _med_item(m: Medication) -> dict[str, Any]:
         "days": m.days,
         "start_date": m.start_date.isoformat() if m.start_date else None,
         "end_date": m.end_date.isoformat() if m.end_date else None,
-        "status": m.status,
+        "status": _eff_med_status(m),
         "source": m.source,
         "course_id": m.course_id,
     }
@@ -684,6 +685,10 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
         payload["record_kind"] = _record_kind(node)
         payload["tags"] = sorted(_node_tags(node))
         payload["is_hospitalized"] = bool(hr.is_hospitalized) if hr is not None else False
+        # v0.3.1：住院属性（住院名称=生病标题；医院=hospital；结束为空=仍在住院）
+        payload["hospital"] = (hr.hospital or "") if (hr is not None and hr.is_hospitalized) else ""
+        payload["hospital_start_date"] = hr.hospital_start_date if (hr is not None and hr.is_hospitalized) else None
+        payload["hospital_end_date"] = hr.hospital_end_date if (hr is not None and hr.is_hospitalized) else None
         payload["procedures"] = procs_by_record.get(hr.id, []) if hr is not None else []
         if node.node_kind == "point":
             payload.update({field: getattr(node, field) for field in _POINT_FIELDS})

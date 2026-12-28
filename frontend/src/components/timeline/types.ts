@@ -105,6 +105,10 @@ export interface TimelineNode {
   /** 子类标签：hospitalized / medication / procedure / report */
   tags?: string[]
   is_hospitalized?: boolean
+  /** v0.3.1：住院起止日期（住院名称=标题，医院=hospital；结束为空=仍在住院） */
+  hospital?: string
+  hospital_start_date?: string | null
+  hospital_end_date?: string | null
   procedures?: ProcedureSummary[]
 }
 

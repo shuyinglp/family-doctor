@@ -246,7 +246,8 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
             db.commit()
             db.refresh(med)
             return {"type": typ, "ok": True,
-                    "message": f"已为 {member.name} 记录用药：{name}（{course_kind == 'chronic' and '长期' or '生病期间'} · {course_title or symptoms}）",
+                    "message": f"已为 {member.name} 记录用药：{name}（{course_kind == 'chronic' and '长期' or '生病期间'} · {course_title or symptoms}）"
+                               + (f"，停止日期 {end.isoformat()}" if end else "（未填结束日期 → 还在吃）"),
                     "medication_id": med.id}
         except Exception as exc:
             db.rollback()
@@ -265,13 +266,14 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
             med = q.order_by(Medication.id.desc()).first()
             if med is None:
                 return {"type": typ, "ok": False, "message": f"档案里没有找到「{name}」这条用药记录"}
-            med.status = str(raw.get("status") or "stopped")
+            end = _parse_date(str(raw.get("date") or "")) or today
+            med.end_date = med.end_date or end
+            med.status = "stopped"
             med.stop_reason = str(raw.get("reason") or "")
-            med.end_date = _parse_date(str(raw.get("date") or "")) or today
             db.commit()
             who = member.name if member else ""
             return {"type": typ, "ok": True,
-                    "message": f"已把 {who} 的「{med.name}」标记为{'已完成' if med.status == 'finished' else '已停用'}（不删历史）",
+                    "message": f"已把 {who} 的「{med.name}」结束用药（结束日期 {med.end_date.isoformat()}）",
                     "medication_id": med.id}
         except Exception as exc:
             db.rollback()

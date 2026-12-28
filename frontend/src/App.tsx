@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
-import TimelineBoard from './components/timeline/TimelineBoard'
 import ReportViewer from './components/ReportViewer'
 import MedicationPanel from './components/MedicationPanel'
 import HealthRecordModal from './components/HealthRecordModal'
@@ -26,12 +25,9 @@ import {
   type Member,
   type Medication,
   type MedicationCourse,
-  type MedicationParseResult,
-  parseMedicationPhoto,
   uploadCheckupReport,
   importBackup,
   listMedications,
-  createMedicationsBatch,
   updateMedication,
   stopMedication,
   deleteMedication,
@@ -958,15 +954,6 @@ export default function App() {
   // v0.3.0：数据备份/恢复
   const backupFileRef = useRef<HTMLInputElement | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
-  const [medModalOpen, setMedModalOpen] = useState(false)
-  const [medParsing, setMedParsing] = useState(false)
-  const [medDraft, setMedDraft] = useState<{ name: string; spec: string; form: string; dose: string; freq: string; days: string }[]>([])
-  const [medPhotoHash, setMedPhotoHash] = useState('')
-  const [medKind, setMedKind] = useState<'sick' | 'chronic'>('sick')
-  const [medCourseTitle, setMedCourseTitle] = useState('')
-  const [medSymptoms, setMedSymptoms] = useState('')
-  const [medStartDate, setMedStartDate] = useState('')
-  const [medSaving, setMedSaving] = useState(false)
   const [tlOpen, setTlOpen] = useState<number[]>([])
   const [trend, setTrend] = useState<TrendPoint[]>([])
   // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
@@ -2111,8 +2098,6 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">家庭总览</h1><p className="page-sub">{memberCount} 位成员 · 最近更新 {latestUpdate || '暂无报告'} · 全家健康档案速览</p></div>
         <span className="spacer" />
-        <button className="btn sm" onClick={() => setPage('ai')}><Icon name="message" />问医生</button>
-        <button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button>
       </div>
       <div className="stat-row">
         <div className="stat"><span className="stat-label">家庭成员</span><span className="stat-value num">{stats.members}</span><span className="stat-note">成人与儿童</span></div>
@@ -2158,7 +2143,7 @@ export default function App() {
       </div>
 
       {/* 家庭成员：一行卡片，信息不重复（姓名/关系在卡内一次说清） */}
-      <div className="home-section-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
+      <div className="home-section-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /></div>
       <div className="home-bottom-grid">
         <div className="grid-members home-members">
           {members.map((m) => {
@@ -2257,7 +2242,7 @@ export default function App() {
           <div className="card member-attention">
             <div className="card-head"><span className="dot neg" /><h2 className="card-title">需关注</h2><span className="spacer" /><span className="tag neg">{attentionList.length} 项</span></div>
             <ul className="ul-reset">
-              {attentionList.slice(0, 5).map((o) => <li className="list-row" key={o.id}><span className={`dot ${o.flag === 'borderline' ? 'warn' : 'neg'}`} /><span className="grow"><span className="row-title">{o.item_name} <span className="num">{o.value_raw}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{o.unit}</span></span><span className="row-sub">{o.flag === 'borderline' ? '位于参考区间上界' : o.flag === 'high' ? '偏高' : '偏低'} · 参考 {o.ref_text || '—'}</span></span><button className="btn sm" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>看趋势</button></li>)}
+              {attentionList.slice(0, 5).map((o) => { const arrow = o.flag === 'high' ? '↑' : o.flag === 'low' ? '↓' : ''; const valCls = o.flag === 'high' ? 'neg' : o.flag === 'low' ? 'accent' : ''; return <li className="list-row" key={o.id}><span className={`dot ${o.flag === 'borderline' ? 'warn' : 'neg'}`} /><span className="grow"><span className="row-title">{o.item_name} <span className={`num ${valCls}`}>{o.value_raw}{arrow && <span className="att-arrow"> {arrow}</span>}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{o.unit}</span></span><span className="row-sub">{o.flag === 'borderline' ? '位于参考区间上界' : o.flag === 'high' ? '偏高' : '偏低'} · 参考 {o.ref_text || '—'} · <span className="num att-date">{o.measured_at}</span></span></span><button className="btn sm" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>看趋势</button></li> })}
               {attentionList.length === 0 && <li className="list-row muted">暂无异常标记，继续保持。</li>}
             </ul>
             {attentionList.length > 5 && <p className="muted home-more">还有 {attentionList.length - 5} 项 · <button className="link-view" onClick={() => setPage('reports')}>在综合报告查看全部</button></p>}
@@ -2404,6 +2389,10 @@ export default function App() {
         if (n.summary) parts.push(n.summary)
         if (n.start_date && n.end_date) parts.push(`${n.start_date.slice(5)} ～ ${n.end_date.slice(5)}`)
         else if (n.start_date) parts.push(`自 ${n.start_date.slice(5)} 起`)
+        if (n.is_hospitalized) {
+          const hs = n.hospital_start_date ? `${n.hospital_start_date.slice(5)}${n.hospital_end_date ? `~${n.hospital_end_date.slice(5)}` : ' 起'}` : ''
+          parts.push(`住院${hs ? ` ${hs}` : ''}${n.hospital ? `（${n.hospital}）` : ''}`)
+        }
         if (n.report_count) parts.push(`报告 ${n.report_count} 份`)
         if (n.medications?.length) parts.push(`用药 ${n.medications.length} 种`)
         if (n.procedures?.length) parts.push(`手术 ${n.procedures.length} 项`)
@@ -2449,6 +2438,10 @@ export default function App() {
         <div className={`tl-detail ${open ? 'open' : ''}`}>
           <div className="episode-inner">
             <div className="epi-note">{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}</div>
+            {n.is_hospitalized && <div className="episode-report">
+              <span className="tl-date num">{(n.hospital_start_date || '').slice(5) || '—'}</span>
+              <span className="grow"><span className="row-title"><span className="tag neg">住院</span> {n.hospital || '医院未填'}</span><span className="row-sub">{n.hospital_start_date || '开始日期未填'} ～ {n.hospital_end_date || '仍在住院'}{n.hospital_end_date ? '（已出院）' : ''}</span></span>
+            </div>}
             {(n.reports || []).map((r) => <div className="episode-report" key={r.id}>
               <span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span>
               <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span>
@@ -2461,7 +2454,7 @@ export default function App() {
             </div>}
             {(n.medications || []).map((m) => <div className="episode-report" key={`med-${m.id}`}>
               <span className="tl-date num">{(m.start_date || '').slice(5)}</span>
-              <span className="grow"><span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'} · {m.source === 'prescription' ? '处方' : m.source === 'pharmacy' ? '药店自购' : '手动'}</span></span>
+              <span className="grow"><span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'} · {m.source === 'prescription' ? '医生处方' : m.source === 'pharmacy' ? '药店自购' : ''}</span></span>
             </div>)}
             {(n.procedures || []).map((p) => <div className="episode-report" key={`proc-${p.id}`}>
               <span className="tl-date num">{(p.procedure_date || '').slice(5)}</span>
@@ -2776,7 +2769,8 @@ export default function App() {
     const list = reports.filter((r) => r.member_id === selectedMember)
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">报告与校对</h1><p className="page-sub">{memberName(selectedMember)} 的报告 · 请核对识别结果，未确认的字段不会进入时间线</p></div>
+        {page !== 'reports' && <button className="btn sm proof-back" onClick={() => setPage('reports')} title="返回报告列表">← 返回列表</button>}
+        <div><h1 className="page-title">报告与校对</h1><p className="page-sub">{page === 'reports' ? `${memberName(selectedMember)} 的报告 · 请核对识别结果，未确认的字段不会进入时间线` : `${memberName(selectedMember)} · ${proofReport?.original_name || '报告校对'}`}</p></div>
         <span className="spacer" />
       </div>
       {page === 'reports' ? <div className="card"><table className="table"><thead><tr><th>报告</th><th>类型</th><th>日期</th><th>指标数</th><th>状态</th><th className="r">操作</th></tr></thead><tbody>
@@ -3003,7 +2997,7 @@ export default function App() {
               {descOpen && <div style={{ marginTop: 10 }}>{descTable(descriptive)}<p className="muted" style={{ fontSize: 11 }}>如需保留为记录，可手动提升为指标；默认不进入指标表。</p></div>}
             </div>
             <div className="proof-actions">
-              <button className="btn sm" onClick={() => setPage('reports')}>返回列表</button>
+              <button className="btn sm proof-back" onClick={() => setPage('reports')}>← 返回列表</button>
               {needsConfirm.length > 0
                 ? <button className="btn sm accent" onClick={confirmProof} disabled={parsing || checkedFields.length === 0}><Icon name="check" />{proofReport.parse_status === 'indexed' ? '确认并补入库' : '确认入库'}</button>
                 : proofReport.parse_status === 'indexed'

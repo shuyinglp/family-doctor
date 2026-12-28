@@ -621,6 +621,10 @@ class HealthRecord(Base):
     end_status: Mapped[str] = mapped_column(String(16), default="ongoing", nullable=False)
     # 生病标签：是否住院（住院只是生病的一个标签，不是单独类型）
     is_hospitalized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # v0.3.1：住院起止日期。一次生病可能只在其中一段时间住院（病 1 个月、住院 1 周）；
+    # 住院名称=生病名称，医院=hospital；hospital_end_date 为空=仍在住院。
+    hospital_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    hospital_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     # v0.3.0：用户手工改过标题 → 解析回填不得再覆盖（区分「系统自动建、还没被改过」与「用户起过名」）
     title_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # 关联时间线主轴节点（一次生病 = 病程段 Episode；一次体检 = 体检点 PointEvent）

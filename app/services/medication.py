@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_
@@ -36,6 +36,27 @@ from ..models import (
 COURSE_KINDS = ("sick", "chronic")
 MED_STATUSES = ("ongoing", "finished", "stopped")
 MED_SOURCES = ("prescription", "pharmacy", "manual")
+
+
+# ─────────────────────────── v0.3.1：状态按日期推导（不再手动选） ───────────────────────────
+def effective_status(med: Medication, today: date | None = None) -> str:
+    """用药状态由日期推导（与住院同一套逻辑：填了结束日期 = 已结束，留空 = 仍在进行中）：
+
+    - 填了结束日期（end_date 有值）→ 已用完（finished）；且 end_date ≤ 今天 才算（未来日期不会出现，写入时已校验）
+    - 结束日期留空 → 在吃（ongoing）
+    - 没填结束日期也没填开始日期 → 在吃
+    - 历史手工标过「已停用」的保留 stopped（仅兼容旧数据；新流程不再产生）
+
+    start_date / end_date 是**用药自己的日期**，不是生病的日期（两者可以不同）。
+    中途停药：把结束日期改成停的那天即可。
+    """
+    if getattr(med, "status", None) == "stopped":
+        return "stopped"
+    end = getattr(med, "end_date", None)
+    if end is None:
+        return "ongoing"
+    today = today or date.today()
+    return "finished" if end <= today else "ongoing"
 
 # 药名常见后缀（用于从 OCR 文本中截取药名片段）
 _NAME_HINTS = (
@@ -173,8 +194,7 @@ def list_medications(
         stmt = stmt.filter(Medication.member_id == member_id)
     if course_id is not None:
         stmt = stmt.filter(Medication.course_id == course_id)
-    if status:
-        stmt = stmt.filter(Medication.status == status)
+    # v0.3.1：status 过滤改为按推导状态（effective_status），见 API 层；这里不再直接过滤
     if date_from is not None:
         stmt = stmt.filter(or_(Medication.start_date >= date_from, Medication.start_date.is_(None)))
     if date_to is not None:
@@ -186,13 +206,14 @@ def list_medications(
 
 
 def current_medications(db: Session, member_id: int) -> list[Medication]:
-    """当前在用：长在吃 + 生病进行中（含长期与近期的）。"""
-    return (
+    """当前在用：按 effective_status 推导后仍为 ongoing 的药（日期内 + 无天数 + 未被手工停用）。"""
+    rows = (
         db.query(Medication)
-        .filter(Medication.member_id == member_id, Medication.status == "ongoing")
+        .filter(Medication.member_id == member_id)
         .order_by(Medication.start_date.desc().nullslast(), Medication.id.desc())
         .all()
     )
+    return [m for m in rows if effective_status(m) == "ongoing"]
 
 
 # ─────────────────────────── 时间线落位 ───────────────────────────
@@ -486,10 +507,12 @@ def build_medications_context(db: Session, member_ids: list[int], name_map: dict
         rows = (
             db.query(Medication)
             .filter(Medication.member_id == mid)
-            .order_by(Medication.status != "ongoing", Medication.start_date.desc().nullslast(), Medication.id.desc())
+            .order_by(Medication.start_date.desc().nullslast(), Medication.id.desc())
             .limit(24)
             .all()
         )
+        # v0.3.1：状态按日期推导（effective_status），在吃的排前面
+        rows = sorted(rows, key=lambda m: (effective_status(m) != "ongoing",))
         items = []
         for m in rows:
             c = db.get(MedicationCourse, m.course_id)
@@ -500,7 +523,7 @@ def build_medications_context(db: Session, member_ids: list[int], name_map: dict
                 "days": m.days,
                 "start": m.start_date.isoformat() if m.start_date else None,
                 "end": m.end_date.isoformat() if m.end_date else None,
-                "status": m.status,
+                "status": effective_status(m),
                 "kind": c.kind if c else "",
                 "course": (c.title or c.symptoms) if c else "",
                 # FR-MED-11：出处——处方/药店自购/手动，以及是否有拍照原图可追溯

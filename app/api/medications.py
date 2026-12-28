@@ -39,6 +39,8 @@ def _course_out(db: Session, c: MedicationCourse) -> MedicationCourseOut:
 def _med_out(db: Session, m: Medication) -> MedicationOut:
     c = db.get(MedicationCourse, m.course_id)
     data = MedicationOut.model_validate(m).model_dump()
+    # v0.3.1：状态按「开始日期 + 天数」自动推导（不再手动选）；中途停 = 把天数改小
+    data["status"] = med_svc.effective_status(m)
     data["course_kind"] = c.kind if c else ""
     data["course_title"] = (c.title if c else "") or ""
     data["symptoms"] = (c.symptoms if c else "") or ""
@@ -151,7 +153,10 @@ def list_medications(
     limit: int = 200,
     db: Session = Depends(get_db),
 ):
-    rows = med_svc.list_medications(db, member_id, course_id, status, date_from, date_to, q, limit)
+    rows = med_svc.list_medications(db, member_id, course_id, None, date_from, date_to, q, limit)
+    if status:
+        # v0.3.1：按推导后的状态筛选（开始日期+天数）
+        rows = [m for m in rows if med_svc.effective_status(m) == status]
     return [_med_out(db, m) for m in rows]
 
 
@@ -161,9 +166,21 @@ def search_medications(q: str, member_id: int | None = None, db: Session = Depen
     return [_med_out(db, m) for m in rows]
 
 
+def _validate_med_dates(start: date | None, end: date | None) -> None:
+    """与住院/健康记录同一套日期规则：开始/结束日期都不能晚于今天，结束不能早于开始。"""
+    today = date.today()
+    if start is not None and start > today:
+        raise HTTPException(status_code=422, detail="开始日期不能晚于今天")
+    if end is not None and end > today:
+        raise HTTPException(status_code=422, detail="结束日期不能晚于今天")
+    if start is not None and end is not None and end < start:
+        raise HTTPException(status_code=422, detail="结束日期不能早于开始日期")
+
+
 @router.post("", response_model=MedicationOut)
 def create_medication(payload: MedicationCreate, db: Session = Depends(get_db)):
     _member_or_404(db, payload.member_id)
+    _validate_med_dates(payload.start_date, payload.end_date)
     kind = payload.kind or "sick"
     if payload.course_id is None and not (payload.course_title or payload.symptoms or payload.episode_id):
         raise HTTPException(status_code=422, detail="用药必须归属于一次生病或慢病（course_id / kind+course_title），不能单独存在")
@@ -199,6 +216,8 @@ def create_medication(payload: MedicationCreate, db: Session = Depends(get_db)):
 def create_medications_batch(payload: MedicationBatchCreate, db: Session = Depends(get_db)):
     """拍照确认页一次保存同一次生病/慢病下的多种药。"""
     _member_or_404(db, payload.member_id)
+    for item in payload.medications:
+        _validate_med_dates(item.start_date, item.end_date)
     if not payload.medications:
         raise HTTPException(status_code=422, detail="至少要有一种药")
     kind = payload.kind or "sick"
@@ -268,10 +287,12 @@ def update_medication(med_id: int, payload: MedicationUpdate, db: Session = Depe
     med = db.get(Medication, med_id)
     if med is None:
         raise HTTPException(status_code=404, detail="用药记录不存在")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    new_start = changes.get("start_date", med.start_date)
+    new_end = changes.get("end_date", med.end_date)
+    _validate_med_dates(new_start, new_end)
+    for k, v in changes.items():
         setattr(med, k, v)
-    if med.status in med_svc.MED_STATUSES:
-        pass
     db.flush()
     med_svc.sync_medication_node(db, med)
     db.commit()
@@ -281,13 +302,15 @@ def update_medication(med_id: int, payload: MedicationUpdate, db: Session = Depe
 
 @router.post("/{med_id}/stop", response_model=MedicationOut)
 def stop_medication(med_id: int, payload: MedicationStop, db: Session = Depends(get_db)):
+    """结束用药（v0.3.1，与住院同一套逻辑）：把结束日期设为停药那天（默认今天）。
+    状态由结束日期自然推导为「已用完」——填了结束日期就结束，留空就还在吃。"""
     med = db.get(Medication, med_id)
     if med is None:
         raise HTTPException(status_code=404, detail="用药记录不存在")
-    status = payload.status if payload.status in ("stopped", "finished") else "stopped"
-    med.status = status
+    today = date.today()
+    med.end_date = med.end_date or today
+    med.status = "stopped"
     med.stop_reason = payload.reason
-    med.end_date = med.end_date or date.today()
     db.commit()
     db.refresh(med)
     return _med_out(db, med)

@@ -34,6 +34,7 @@ def _out(db: Session, rec: HealthRecord) -> HealthRecordOut:
         id=rec.id, member_id=rec.member_id, kind=rec.kind, title=rec.title,
         symptoms=rec.symptoms, hospital=rec.hospital, start_date=rec.start_date,
         end_date=rec.end_date, end_status=rec.end_status, is_hospitalized=rec.is_hospitalized,
+        hospital_start_date=rec.hospital_start_date, hospital_end_date=rec.hospital_end_date,
         timeline_node_id=rec.timeline_node_id, report_count=rc, medication_count=mc, procedure_count=pc,
     )
 

@@ -30,7 +30,20 @@ interface Props {
   onViewReport: (reportId: number) => void
 }
 
+// v0.3.1：用药状态由日期推导（开始日期+天数），不再手动选
+function medStatusLabel(s: string) {
+  if (s === 'finished') return '已用完'
+  if (s === 'stopped') return '已停用'
+  return '在吃'
+}
 const KIND_LABEL: Record<string, string> = { sick: '日常生病', checkup: '常规体检', chronic: '长期性疾病' }
+
+// 本地时区的今天（YYYY-MM-DD）；toISOString 是 UTC，中国时区凌晨会差一天
+function localTodayStr() {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 
 /** 健康记录管理：集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术）。
  *  档案区（总览/成员主页/时间线/综合报告）只读；这里负责 增/删/改。 */
@@ -50,28 +63,35 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   const [mTitle, setMTitle] = useState('')
   const [mStart, setMStart] = useState('')
   const [mEnd, setMEnd] = useState('')
-  const [mEnded, setMEnded] = useState(false)
   const [mHospital, setMHospital] = useState('')
   const [mSickSym, setMSickSym] = useState('')
   const [mHosp, setMHosp] = useState(false)
+  const [mHospStart, setMHospStart] = useState('')
+  const [mHospEnd, setMHospEnd] = useState('')
   const [savingMeta, setSavingMeta] = useState(false)
 
-  // 新建记录
+  // 新建记录（v0.3.1：字段与详情编辑表单完全对齐：名称/开始日期/结束日期/备注·症状/医院/住院勾选+起止/成员/类型）
   const [creating, setCreating] = useState(false)
   const [newKind, setNewKind] = useState<Kind>('sick')
   const [newTitle, setNewTitle] = useState('')
   const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10))
+  const [newEnd, setNewEnd] = useState('')
+  const [newSym, setNewSym] = useState('')
+  const [newHospital, setNewHospital] = useState('')
+  const [newHosp, setNewHosp] = useState(false)
+  const [newHospStart, setNewHospStart] = useState('')
+  const [newHospEnd, setNewHospEnd] = useState('')
   const [newMember, setNewMember] = useState<number>(members[0]?.id ?? 0)
 
   // 子记录编辑
   const [editingMed, setEditingMed] = useState<number | null>(null)
-  const [medDraft, setMedDraft] = useState({ name: '', spec: '', dose: '', freq: '', days: '', status: 'ongoing', stop_reason: '' })
+  const [medDraft, setMedDraft] = useState({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', stop_reason: '' })
   const [addingMed, setAddingMed] = useState(false)
-  const [medNew, setMedNew] = useState({ name: '', dose: '', freq: '', days: '' })
+  const [medNew, setMedNew] = useState({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', source: '' })
   const [editingProc, setEditingProc] = useState<number | null>(null)
   const [procDraft, setProcDraft] = useState({ name: '', procedure_date: '', hospital: '', approach: '', doctor: '', note: '' })
   const [addingProc, setAddingProc] = useState(false)
-  const [procNew, setProcNew] = useState({ name: '', procedure_date: new Date().toISOString().slice(0, 10), hospital: '', approach: '', note: '' })
+  const [procNew, setProcNew] = useState({ name: '', procedure_date: new Date().toISOString().slice(0, 10), hospital: '', approach: '', doctor: '', note: '' })
   const [busy, setBusy] = useState(false)
   // FR-MED-5：用药出处照片预览
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
@@ -112,8 +132,9 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
 
   function fillMeta(d: HealthRecordDetail) {
     setMTitle(d.title || ''); setMStart(d.start_date || ''); setMEnd(d.end_date || '')
-    setMEnded(d.end_status !== 'ongoing'); setMHospital(d.hospital || '')
+    setMHospital(d.hospital || '')
     setMSickSym(d.symptoms || ''); setMHosp(!!d.is_hospitalized)
+    setMHospStart(d.hospital_start_date || ''); setMHospEnd(d.hospital_end_date || '')
     setEditingMed(null); setAddingMed(false); setEditingProc(null); setAddingProc(false)
   }
 
@@ -126,6 +147,19 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
 
   async function saveMeta() {
     if (!detail) return
+    // 前端先校验：开始/结束日期都不能晚于今天，结束日期不能早于开始日期
+    const today = localTodayStr()
+    if (mStart && mStart > today) { setErr('开始日期不能晚于今天'); return }
+    if (detail.kind === 'sick' && mEnd && mEnd > today) { setErr('结束日期不能晚于今天'); return }
+    if (detail.kind === 'sick' && mEnd && mStart && mEnd < mStart) { setErr('结束日期不能早于开始日期'); return }
+    // 勾选住院：医院 + 住院开始日期必填；住院结束日期选填（空=仍在住院），且不能晚于今天、不能早于住院开始
+    if (detail.kind === 'sick' && mHosp) {
+      if (!mHospital.trim()) { setErr('勾选了住院，请填写医院名称'); return }
+      if (!mHospStart) { setErr('勾选了住院，请填写住院开始日期'); return }
+      if (mHospStart > today) { setErr('住院开始日期不能晚于今天'); return }
+      if (mHospEnd && mHospEnd > today) { setErr('住院结束日期不能晚于今天'); return }
+      if (mHospEnd && mHospEnd < mHospStart) { setErr('住院结束日期不能早于住院开始日期'); return }
+    }
     setSavingMeta(true); setErr(''); setNotice('')
     try {
       await updateHealthRecord(detail.id, {
@@ -133,9 +167,12 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
         symptoms: detail.kind === 'checkup' ? '' : mSickSym.trim(),
         hospital: mHospital.trim(),
         start_date: mStart || null,
-        end_date: detail.kind === 'sick' ? (mEnded ? (mEnd || null) : null) : detail.kind === 'checkup' ? (mStart || null) : null,
-        end_status: detail.kind === 'sick' ? (mEnded ? 'ended_dated' : 'ongoing') : detail.kind === 'chronic' ? 'ongoing' : 'ended_dated',
+        // 生病：填了结束日期 = 已结束，留空 = 进行中（不再单独勾选「已结束」）；体检固定为体检日期，长期性疾病不设结束日期
+        end_date: detail.kind === 'sick' ? (mEnd || null) : detail.kind === 'checkup' ? (mStart || null) : null,
+        end_status: detail.kind === 'sick' ? (mEnd ? 'ended_dated' : 'ongoing') : detail.kind === 'chronic' ? 'ongoing' : 'ended_dated',
         is_hospitalized: detail.kind === 'sick' ? mHosp : false,
+        hospital_start_date: detail.kind === 'sick' && mHosp ? (mHospStart || null) : null,
+        hospital_end_date: detail.kind === 'sick' && mHosp ? (mHospEnd || null) : null,
       } as never)
       setNotice('已保存修改')
       await reload()
@@ -147,14 +184,31 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     try {
       if (newKind === 'sick' && !newTitle.trim()) { setErr('请填写生病名称'); return }
       if (newKind === 'chronic' && !newTitle.trim()) { setErr('请填写长期性疾病名称（如 高血压 / 糖尿病）'); return }
+      const _t = localTodayStr()
+      if (newDate && newDate > _t) { setErr('日期不能晚于今天'); return }
+      if (newKind !== 'chronic' && newEnd && newEnd > _t) { setErr('结束日期不能晚于今天'); return }
+      if (newKind !== 'chronic' && newEnd && newDate && newEnd < newDate) { setErr('结束日期不能早于开始日期'); return }
+      if (newKind === 'sick' && newHosp) {
+        if (!newHospital.trim()) { setErr('勾选了住院，请填写医院名称'); return }
+        if (!newHospStart) { setErr('勾选了住院，请填写住院开始日期'); return }
+        if (newHospStart > _t) { setErr('住院开始日期不能晚于今天'); return }
+        if (newHospEnd && newHospEnd > _t) { setErr('住院结束日期不能晚于今天'); return }
+        if (newHospEnd && newHospEnd < newHospStart) { setErr('住院结束日期不能早于住院开始日期'); return }
+      }
       const rec = await createHealthRecord({
         member_id: newMember, kind: newKind,
         title: newTitle.trim() || (newKind === 'sick' ? '日常生病' : newKind === 'checkup' ? '常规体检' : ''),
+        symptoms: newKind === 'checkup' ? '' : newSym.trim(),
+        hospital: newHospital.trim(),
         start_date: newDate || null,
-        end_date: newKind === 'checkup' ? (newDate || null) : null,
-        end_status: newKind === 'checkup' ? 'ended_dated' : 'ongoing',
+        end_date: newKind === 'sick' ? (newEnd || null) : newKind === 'checkup' ? (newDate || null) : null,
+        end_status: newKind === 'sick' ? (newEnd ? 'ended_dated' : 'ongoing') : newKind === 'checkup' ? 'ended_dated' : 'ongoing',
+        is_hospitalized: newKind === 'sick' ? newHosp : false,
+        hospital_start_date: newKind === 'sick' && newHosp ? (newHospStart || null) : null,
+        hospital_end_date: newKind === 'sick' && newHosp ? (newHospEnd || null) : null,
       })
-      setCreating(false); setNewTitle('')
+      setCreating(false)
+      resetNewForm()
       await refresh(); setSelectedId(rec.id)
       setNotice('已新建健康记录'); onChanged()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -171,17 +225,23 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
 
   // ── 用药 ──
-  function startEditMed(m: { id: number; name: string; spec: string; dose: string; freq: string; days: number | null; status: string; stop_reason?: string }) {
+  function startEditMed(m: { id: number; name: string; dose: string; freq: string; days?: number | null; start_date?: string | null; end_date?: string | null; status: string; stop_reason?: string }) {
     setEditingProc(null); setAddingMed(false); setEditingMed(m.id)
-    setMedDraft({ name: m.name, spec: m.spec || '', dose: m.dose || '', freq: m.freq || '', days: m.days != null ? String(m.days) : '', status: m.status || 'ongoing', stop_reason: m.stop_reason || '' })
+    setMedDraft({ name: m.name, dose: m.dose || '', freq: m.freq || '', start_date: m.start_date || '', end_date: m.end_date || '', status: m.status || 'ongoing', stop_reason: m.stop_reason || '' })
   }
   async function saveMedEdit(id: number) {
+    const _t = localTodayStr()
+    if (medDraft.start_date && medDraft.start_date > _t) { setErr('吃药开始日期不能晚于今天'); return }
+    if (medDraft.end_date && medDraft.end_date > _t) { setErr('结束日期不能晚于今天'); return }
+    if (medDraft.start_date && medDraft.end_date && medDraft.end_date < medDraft.start_date) { setErr('结束日期不能早于开始日期'); return }
     setBusy(true); setErr('')
     try {
       await updateMedication(id, {
-        name: medDraft.name.trim(), spec: medDraft.spec.trim(), dose: medDraft.dose.trim(),
-        freq: medDraft.freq.trim(), days: medDraft.days ? Number(medDraft.days) : null,
-        status: medDraft.status, stop_reason: medDraft.stop_reason.trim(),
+        name: medDraft.name.trim(), dose: medDraft.dose.trim(),
+        freq: medDraft.freq.trim(),
+        start_date: medDraft.start_date || null,
+        end_date: medDraft.end_date || null,
+        // v0.3.1：状态不手改（由日期推导）；要提前结束用列表上的按钮
       } as never)
       setEditingMed(null); setNotice('用药已更新'); await reload()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -189,16 +249,23 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   async function addMed() {
     if (!detail) return
     if (!medNew.name.trim()) { setErr('请填写药名'); return }
+    const _mt = localTodayStr()
+    if (medNew.start_date && medNew.start_date > _mt) { setErr('吃药开始日期不能晚于今天'); return }
+    if (medNew.end_date && medNew.end_date > _mt) { setErr('结束日期不能晚于今天'); return }
+    if (medNew.start_date && medNew.end_date && medNew.end_date < medNew.start_date) { setErr('结束日期不能早于开始日期'); return }
     setBusy(true); setErr('')
     try {
       await createMedication({
         member_id: detail.member_id, name: medNew.name.trim(), dose: medNew.dose.trim(),
-        freq: medNew.freq.trim(), days: medNew.days ? Number(medNew.days) : null,
-        start_date: detail.start_date || null,
-        kind: detail.kind === 'sick' ? 'sick' : 'sick', course_title: detail.title,
+        freq: medNew.freq.trim(),
+        // v0.3.1：用药自己的起止日期（开始默认带出健康记录开始日期，可单独改；结束留空=还在吃）
+        start_date: medNew.start_date || detail.start_date || null,
+        end_date: medNew.end_date || null,
+        source: medNew.source || undefined,
+        kind: 'sick', course_title: detail.title,
         record_id: detail.id,
       } as never)
-      setAddingMed(false); setMedNew({ name: '', dose: '', freq: '', days: '' }); setNotice('用药已添加'); await reload()
+      setAddingMed(false); setMedNew({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', source: '' }); setNotice('用药已添加'); await reload()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   async function uploadReportToRecord(file: File | null) {
@@ -229,7 +296,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
   async function stopMed(id: number) {
     setBusy(true); setErr('')
-    try { await stopMedication(id, '', 'stopped'); setNotice('已标记为停用'); await reload() }
+    try { await stopMedication(id, '提前停药', 'stopped'); setNotice('已停药，结束日期设为今天'); await reload() }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -257,9 +324,10 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     try {
       await createProcedure(detail.id, {
         name: procNew.name.trim(), procedure_date: procNew.procedure_date || null,
-        hospital: procNew.hospital.trim(), approach: procNew.approach.trim(), note: procNew.note.trim(),
+        hospital: procNew.hospital.trim(), approach: procNew.approach.trim(),
+        doctor: procNew.doctor.trim(), note: procNew.note.trim(),
       })
-      setAddingProc(false); setProcNew({ name: '', procedure_date: new Date().toISOString().slice(0, 10), hospital: '', approach: '', note: '' })
+      setAddingProc(false); setProcNew({ name: '', procedure_date: new Date().toISOString().slice(0, 10), hospital: '', approach: '', doctor: '', note: '' })
       setNotice('手术记录已添加'); await reload()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
@@ -269,6 +337,13 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     setBusy(true); setErr('')
     try { await deleteProcedure(detail.id, id); setNotice('手术记录已删除'); await reload() }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+  }
+
+  /** 打开新建表单时重置全部字段（默认带今天；名称留空聚焦） */
+  function resetNewForm() {
+    setNewTitle(''); setNewEnd(''); setNewSym(''); setNewHospital('')
+    setNewHosp(false); setNewHospStart(''); setNewHospEnd('')
+    setNewDate(localTodayStr())
   }
 
   // ── 报告：只查看/解绑，不在这里删 ──
@@ -289,74 +364,105 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     <div className="page-head">
       <div><h1 className="page-title">健康记录管理</h1><p className="page-sub">集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术），可新增、修改、删除</p></div>
       <span className="spacer" />
-      <button className="btn sm accent" onClick={() => { setCreating(true); setNewTitle(''); setNewKind('sick'); setNewMember(filterMember || members[0]?.id || 0) }}>＋ 增加健康记录</button>
+      <button className="btn sm accent" onClick={() => {
+        resetNewForm(); setNewKind('sick'); setNewMember(filterMember || members[0]?.id || 0)
+        setCreating(true); setSelectedId(null); setDetail(null)
+      }}>＋ 增加健康记录</button>
     </div>
     {notice && <div className="notice-ok">{notice}</div>}
     {err && <div className="error">{err}</div>}
 
-    <div className="two-col hdm">
-      <div className="stack">
-        <div className="card">
-          <div className="card-head"><h2 className="card-title">记录列表</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{loading ? '加载中…' : `${records.length} 条`}</span></div>
-          <div className="hdm-filter">
-            <select className="field" value={filterMember} onChange={(e) => setFilterMember(Number(e.target.value))} aria-label="成员筛选">
-              <option value={0}>全部成员</option>
-              {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
-            <select className="field" value={filterKind} onChange={(e) => setFilterKind(e.target.value)} aria-label="类型筛选">
-              <option value="">全部类型</option>
-              <option value="sick">日常生病</option>
-              <option value="checkup">常规体检</option>
-              <option value="chronic">长期性疾病</option>
-            </select>
-            <input className="field" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名称 / 医院 / 症状" aria-label="搜索健康记录" />
-          </div>
-          {records.length === 0 && !loading && <p className="muted" style={{ margin: 0 }}>暂无健康记录。可以点右上角「＋ 增加健康记录」新建。</p>}
+    <div className="hdm-layout">
+      {/* ── 左：记录列表 ── */}
+      <aside className="hdm-list card">
+        <div className="card-head"><h2 className="card-title">记录列表</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{loading ? '加载中…' : `${records.length} 条`}</span></div>
+        <div className="hdm-filter">
+          <select className="field" value={filterMember} onChange={(e) => setFilterMember(Number(e.target.value))} aria-label="成员筛选">
+            <option value={0}>全部成员</option>
+            {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          <select className="field" value={filterKind} onChange={(e) => setFilterKind(e.target.value)} aria-label="类型筛选">
+            <option value="">全部类型</option>
+            <option value="sick">日常生病</option>
+            <option value="checkup">常规体检</option>
+            <option value="chronic">长期性疾病</option>
+          </select>
+          <input className="field" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名称 / 医院 / 症状" aria-label="搜索健康记录" />
+        </div>
+        {records.length === 0 && !loading && <p className="muted" style={{ margin: 0 }}>暂无健康记录。可以点右上角「＋ 增加健康记录」新建。</p>}
+        <div className="hdm-rows">
           {records.map((r) => <button key={r.id} className={`hdm-row ${selectedId === r.id ? 'on' : ''}`} onClick={() => { setSelectedId(r.id); setNotice('') }}>
-            <span className="hdm-tag">{KIND_LABEL[r.kind] || r.kind}</span>
-            <span className="hdm-row-main">
+            <span className="hdm-row-top">
+              <span className={`hdm-tag k-${r.kind}`}>{KIND_LABEL[r.kind] || r.kind}</span>
               <b>{r.title || (r.kind === 'sick' ? '日常生病' : r.kind === 'checkup' ? '常规体检' : '长期性疾病')}</b>
-              <i>{memberName(r.member_id)} · {r.start_date || '—'}{r.kind === 'sick' ? (r.end_status === 'ongoing' ? ' ～ 至今' : r.end_date ? ` ～ ${r.end_date}` : '') : r.kind === 'chronic' ? ' 起 · 长期' : ''}{r.is_hospitalized ? ' · 住院' : ''}{r.hospital ? ` · ${r.hospital}` : ''}</i>
             </span>
-            <span className="hdm-count">报告 {r.report_count} · 用药 {r.medication_count} · 手术 {r.procedure_count}</span>
+            <i>{memberName(r.member_id)} · {r.start_date || '—'}{r.kind === 'sick' ? (r.end_status === 'ongoing' ? ' ～ 至今' : r.end_date ? ` ～ ${r.end_date}` : '') : r.kind === 'chronic' ? ' 起 · 长期' : ''}{r.is_hospitalized ? ` · 住院${r.hospital_start_date ? ` ${r.hospital_start_date}${r.hospital_end_date ? `~${r.hospital_end_date}` : ' 起'}` : ''}${r.hospital ? `（${r.hospital}）` : ''}` : (r.hospital ? ` · ${r.hospital}` : '')}</i>
+            <span className="hdm-count">
+              {r.report_count > 0 && <span>报告 {r.report_count}</span>}
+              {r.medication_count > 0 && <span>用药 {r.medication_count}</span>}
+              {r.procedure_count > 0 && <span>手术 {r.procedure_count}</span>}
+              {r.report_count + r.medication_count + r.procedure_count === 0 && <span>暂无子记录</span>}
+            </span>
           </button>)}
         </div>
-      </div>
+      </aside>
 
-      <div className="stack">
-        {!selectedId && <div className="card"><p className="muted" style={{ margin: 0 }}>在左侧选一条健康记录开始编辑。</p></div>}
+      {/* ── 右：详情工作区 ── */}
+      <section className="hdm-main">
+        {!selectedId && !creating && <div className="card"><p className="muted" style={{ margin: 0 }}>在左侧选一条健康记录开始编辑。</p></div>}
         {selectedId && detail && dLoading && <div className="card"><p className="muted" style={{ margin: 0 }}>加载中…</p></div>}
         {selectedId && detail && !dLoading && <>
-          <div className="card">
-            <div className="card-head">
-              <h2 className="card-title"><span className="hdm-tag">{KIND_LABEL[detail.kind] || detail.kind}</span> {detail.title}</h2>
-              <span className="spacer" />
-              <span className="muted" style={{ fontSize: 12 }}>{memberName(detail.member_id)}</span>
+          <div className="card hdm-hero">
+            <div className="hdm-hero-head">
+              <div className="hdm-hero-title">
+                <span className={`hdm-tag k-${detail.kind}`}>{KIND_LABEL[detail.kind] || detail.kind}</span>
+                <h2>{detail.title}</h2>
+                <span className="hdm-hero-member">{memberName(detail.member_id)}</span>
+              </div>
+              <div className="hdm-hero-tags">
+                {detail.kind === 'sick' && <span className={`tag ${detail.end_status === 'ongoing' ? 'warn' : ''}`}>{detail.end_date ? `已结束 ${detail.end_date}` : '进行中'}</span>}
+                {detail.kind === 'chronic' && <span className="tag accent">长期 · 持续中</span>}
+                {detail.kind === 'checkup' && <span className="tag">体检</span>}
+                {detail.is_hospitalized && <span className="tag neg">住院{detail.hospital_start_date ? ` ${detail.hospital_start_date}${detail.hospital_end_date ? `~${detail.hospital_end_date}` : ' 起'}` : ''}</span>}
+              </div>
             </div>
             <div className="hdm-meta">
-              <div className="hr-row">
-                <div className="hr-field hr-grow"><label>名称</label><input className="hr-input" value={mTitle} onChange={(e) => setMTitle(e.target.value)} /></div>
-                <div className="hr-field" style={{ width: 150 }}><label>{detail.kind === 'sick' ? '开始日期' : detail.kind === 'checkup' ? '体检日期' : '开始管理日'}</label><input className="hr-input" type="date" value={mStart} onChange={(e) => setMStart(e.target.value)} /></div>
-              </div>
-              {detail.kind === 'chronic' && <div className="hr-row"><div className="hr-field hr-grow"><p className="hr-mini" style={{ margin: 0 }}>长期性疾病不设结束日期，一直显示在时间线顶部「长期 / 持续中」区；长期用药挂在下面。</p></div></div>}
-              {detail.kind === 'sick' && <div className="hr-row">
-                <div className="hr-field" style={{ width: 150 }}><label>结束日期</label><input className="hr-input" type="date" value={mEnd} onChange={(e) => setMEnd(e.target.value)} disabled={!mEnded} /></div>
-                <label className="hr-hosp" style={{ margin: 0, flex: 1 }}><input type="checkbox" checked={mEnded} onChange={(e) => setMEnded(e.target.checked)} /><span><b>已结束</b><small>不勾为进行中</small></span></label>
-                <label className="hr-hosp" style={{ margin: 0, flex: 1 }}><input type="checkbox" checked={mHosp} onChange={(e) => setMHosp(e.target.checked)} /><span><b>住院</b><small>住院标签</small></span></label>
+              {detail.kind === 'sick' && <div className="hdm-grid2">
+                <div className="hr-field"><label>名称</label><input className="hr-input" value={mTitle} onChange={(e) => setMTitle(e.target.value)} /></div>
+                <div className="hr-field"><label>开始日期</label><input className="hr-input" type="date" value={mStart} onChange={(e) => setMStart(e.target.value)} /></div>
+                <div className="hr-field"><label>结束日期（选填）</label><input className="hr-input" type="date" value={mEnd} onChange={(e) => setMEnd(e.target.value)} /></div>
+                <div className="hr-field"><label>备注 / 症状（选填）</label><input className="hr-input" value={mSickSym} onChange={(e) => setMSickSym(e.target.value)} /></div>
               </div>}
-              <div className="hr-row">
-                <div className="hr-field hr-grow"><label>{detail.kind === 'sick' ? '医院（选填）' : '机构（选填）'}</label><input className="hr-input" value={mHospital} onChange={(e) => setMHospital(e.target.value)} /></div>
-                {detail.kind !== 'checkup' && <div className="hr-field hr-grow"><label>备注 / 症状（选填）</label><input className="hr-input" value={mSickSym} onChange={(e) => setMSickSym(e.target.value)} /></div>}
-              </div>
+              {detail.kind !== 'sick' && <div className="hdm-grid2">
+                <div className="hr-field"><label>名称</label><input className="hr-input" value={mTitle} onChange={(e) => setMTitle(e.target.value)} /></div>
+                <div className="hr-field"><label>{detail.kind === 'checkup' ? '体检日期' : '开始管理日'}</label><input className="hr-input" type="date" value={mStart} onChange={(e) => setMStart(e.target.value)} /></div>
+                <div className="hr-field"><label>{detail.kind === 'checkup' ? '机构（选填）' : '医院（选填）'}</label><input className="hr-input" value={mHospital} onChange={(e) => setMHospital(e.target.value)} /></div>
+                {detail.kind === 'chronic' && <div className="hr-field"><label>备注 / 症状（选填）</label><input className="hr-input" value={mSickSym} onChange={(e) => setMSickSym(e.target.value)} /></div>}
+              </div>}
+              {detail.kind === 'sick' && <div className="hdm-hosp-row">
+                <div className="hr-field"><label>{mHosp ? '医院（必填）' : '医院（选填）'}</label><input className="hr-input" value={mHospital} onChange={(e) => setMHospital(e.target.value)} placeholder={mHosp ? '如 武汉协和医院' : ''} /></div>
+                <label className="hdm-hosp-inline">
+                  <input type="checkbox" checked={mHosp} onChange={(e) => setMHosp(e.target.checked)} />
+                  <b>住院</b>
+                </label>
+              </div>}
+              {detail.kind === 'sick' && mHosp && <div className="hdm-hosp-panel">
+                <div className="hdm-grid2">
+                  <div className="hr-field"><label>住院开始日期（必填）</label><input className="hr-input" type="date" value={mHospStart} onChange={(e) => setMHospStart(e.target.value)} /></div>
+                  <div className="hr-field"><label>住院结束日期（选填）</label><input className="hr-input" type="date" value={mHospEnd} onChange={(e) => setMHospEnd(e.target.value)} /></div>
+                </div>
+              </div>}
+
             </div>
             <div className="hdm-actions">
               <button className="btn sm accent" disabled={savingMeta} onClick={() => void saveMeta()}>{savingMeta ? '保存中…' : '保存修改'}</button>
+              <span className="spacer" style={{ flex: 1 }} />
               <button className="btn sm danger" disabled={busy} onClick={() => void removeRecord(detail.id)}>删除这条健康记录</button>
             </div>
           </div>
 
           <div className="card">
-            <div className="card-head"><h2 className="card-title">检测报告</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{(detail.reports || []).length} 份</span>
+            <div className="card-head"><h2 className="card-title">检测报告</h2><span className="hdm-num">{(detail.reports || []).length}</span><span className="spacer" />
               <input ref={reportFileRef} type="file" accept="image/*,application/pdf" style={{ display: 'none' }}
                 onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void uploadReportToRecord(f) }} />
               <button className="btn sm" disabled={busy} onClick={() => reportFileRef.current?.click()}>{busy ? '上传中…' : '＋ 添加报告'}</button>
@@ -365,24 +471,23 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
             {(detail.reports || []).map((r) => <div className="hdm-sub" key={r.id}>
               <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {r.hospital || '机构未填'}</span></span>
               <button className="btn sm" onClick={() => onViewReport(r.id)}>查看原件</button>
-              {r.parse_status !== 'indexed' && <button className="btn sm" onClick={() => onGoProof(r.id)}>去校对</button>}
+              {r.parse_status !== 'indexed' && <button className="btn sm accent" onClick={() => onGoProof(r.id)}>去校对</button>}
               <button className="btn sm" disabled={busy} onClick={() => void detach(r.id)} title="移出这条记录，报告仍保留在报告与校对">解绑</button>
             </div>)}
             <p className="hr-mini" style={{ margin: '8px 0 0' }}>报告若不需再算这条记录，可「解绑」；删单份报告请到「报告与校对」。</p>
           </div>
 
           <div className="card">
-            <div className="card-head"><h2 className="card-title">用药</h2><span className="spacer" /><button className="btn sm" onClick={() => { setAddingMed(!addingMed); setEditingMed(null) }}>＋ 添加用药</button></div>
+            <div className="card-head"><h2 className="card-title">用药</h2><span className="hdm-num">{(detail.medications || []).length}</span><span className="spacer" /><button className="btn sm" onClick={() => { setAddingMed(!addingMed); setEditingMed(null); if (!addingMed) setMedNew({ name: '', dose: '', freq: '', start_date: detail.start_date || localTodayStr(), end_date: '', status: 'ongoing', source: '' }) }}>＋ 添加用药</button></div>
             {(detail.medications || []).length === 0 && !addingMed && <p className="muted" style={{ margin: 0 }}>这条记录下没有用药。</p>}
             {(detail.medications || []).map((m) => editingMed === m.id
               ? <div className="hdm-edit" key={m.id}>
-                  <div className="hr-row">
-                    <div className="hr-field hr-grow"><label>药名</label><input className="hr-input" value={medDraft.name} onChange={(e) => setMedDraft({ ...medDraft, name: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 100 }}><label>规格</label><input className="hr-input" value={medDraft.spec} onChange={(e) => setMedDraft({ ...medDraft, spec: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 80 }}><label>剂量</label><input className="hr-input" value={medDraft.dose} onChange={(e) => setMedDraft({ ...medDraft, dose: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 100 }}><label>频次</label><input className="hr-input" value={medDraft.freq} onChange={(e) => setMedDraft({ ...medDraft, freq: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 60 }}><label>天数</label><input className="hr-input" value={medDraft.days} onChange={(e) => setMedDraft({ ...medDraft, days: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 90 }}><label>状态</label><select className="hr-input" value={medDraft.status} onChange={(e) => setMedDraft({ ...medDraft, status: e.target.value })}><option value="ongoing">在吃</option><option value="finished">已用完</option><option value="stopped">已停用</option></select></div>
+                  <div className="hdm-grid6">
+                    <div className="hr-field g2"><label>药名</label><input className="hr-input" value={medDraft.name} onChange={(e) => setMedDraft({ ...medDraft, name: e.target.value })} /></div>
+                    <div className="hr-field"><label>剂量</label><input className="hr-input" value={medDraft.dose} onChange={(e) => setMedDraft({ ...medDraft, dose: e.target.value })} /></div>
+                    <div className="hr-field"><label>频次</label><input className="hr-input" value={medDraft.freq} onChange={(e) => setMedDraft({ ...medDraft, freq: e.target.value })} /></div>
+                    <div className="hr-field"><label>吃药开始日期</label><input className="hr-input" type="date" value={medDraft.start_date} onChange={(e) => setMedDraft({ ...medDraft, start_date: e.target.value })} /></div>
+                    <div className="hr-field"><label>结束日期（选填）</label><input className="hr-input" type="date" value={medDraft.end_date} onChange={(e) => setMedDraft({ ...medDraft, end_date: e.target.value })} /></div>
                   </div>
                   <div className="hdm-actions">
                     <button className="btn sm accent" disabled={busy} onClick={() => void saveMedEdit(m.id)}>保存</button>
@@ -390,35 +495,37 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
                   </div>
                 </div>
               : <div className="hdm-sub" key={m.id}>
-                  <span className="grow"><span className="row-title">{m.name}{m.spec ? ` · ${m.spec}` : ''}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'} · {m.source === 'prescription' ? '处方' : m.source === 'pharmacy' ? '药店自购' : '手动'}</span></span>
+                  <span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.start_date ? ` · ${m.start_date.slice(5)}` : ''}{m.end_date ? `~${m.end_date.slice(5)}` : (m.start_date ? ' 起' : '')} · {medStatusLabel(m.status)}{m.source === 'prescription' ? ' · 医生处方' : m.source === 'pharmacy' ? ' · 药店自购' : ''}</span></span>
                   {m.photo_hash && <button className="btn sm" onClick={() => setPhotoUrl(`/api/medications/${m.id}/photo`)}>看出处照片</button>}
                   <button className="btn sm" onClick={() => startEditMed(m)}>编辑</button>
-                  {m.status === 'ongoing' && <button className="btn sm" disabled={busy} onClick={() => void stopMed(m.id)}>停用</button>}
+                  {m.status === 'ongoing' && <button className="btn sm" disabled={busy} onClick={() => void stopMed(m.id)} title="把结束日期设为今天（停药）">今天停药</button>}
                   <button className="btn sm danger" disabled={busy} onClick={() => void delMed(m.id)}>删除</button>
                 </div>)}
             {addingMed && <div className="hdm-edit">
-              <div className="hr-row">
-                <div className="hr-field hr-grow"><label>药名</label><input className="hr-input" value={medNew.name} onChange={(e) => setMedNew({ ...medNew, name: e.target.value })} placeholder="如 头孢克洛干混悬剂" autoFocus /></div>
-                <div className="hr-field" style={{ width: 80 }}><label>剂量</label><input className="hr-input" value={medNew.dose} onChange={(e) => setMedNew({ ...medNew, dose: e.target.value })} /></div>
-                <div className="hr-field" style={{ width: 100 }}><label>频次</label><input className="hr-input" value={medNew.freq} onChange={(e) => setMedNew({ ...medNew, freq: e.target.value })} /></div>
-                <div className="hr-field" style={{ width: 60 }}><label>天数</label><input className="hr-input" value={medNew.days} onChange={(e) => setMedNew({ ...medNew, days: e.target.value })} /></div>
+              <div className="hdm-grid6">
+                <div className="hr-field g2"><label>药名</label><input className="hr-input" value={medNew.name} onChange={(e) => setMedNew({ ...medNew, name: e.target.value })} placeholder="如 头孢克洛干混悬剂" autoFocus /></div>
+                <div className="hr-field"><label>剂量</label><input className="hr-input" value={medNew.dose} onChange={(e) => setMedNew({ ...medNew, dose: e.target.value })} /></div>
+                <div className="hr-field"><label>频次</label><input className="hr-input" value={medNew.freq} onChange={(e) => setMedNew({ ...medNew, freq: e.target.value })} /></div>
+                <div className="hr-field"><label>吃药开始日期</label><input className="hr-input" type="date" value={medNew.start_date} onChange={(e) => setMedNew({ ...medNew, start_date: e.target.value })} /></div>
+                <div className="hr-field"><label>结束日期（选填）</label><input className="hr-input" type="date" value={medNew.end_date} onChange={(e) => setMedNew({ ...medNew, end_date: e.target.value })} /></div>
+                <div className="hr-field"><label>来源</label><select className="hr-input" value={medNew.source} onChange={(e) => setMedNew({ ...medNew, source: e.target.value })}><option value="">未填</option><option value="pharmacy">药店自购</option><option value="prescription">医生处方</option></select></div>
               </div>
               <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void addMed()}>确定添加</button><button className="btn sm" onClick={() => setAddingMed(false)}>取消</button></div>
             </div>}
           </div>
 
           <div className="card">
-            <div className="card-head"><h2 className="card-title">手术</h2><span className="spacer" /><button className="btn sm" onClick={() => { setAddingProc(!addingProc); setEditingProc(null) }}>＋ 添加手术</button></div>
+            <div className="card-head"><h2 className="card-title">手术</h2><span className="hdm-num">{(detail.procedures || []).length}</span><span className="spacer" /><button className="btn sm" onClick={() => { setAddingProc(!addingProc); setEditingProc(null) }}>＋ 添加手术</button></div>
             {(detail.procedures || []).length === 0 && !addingProc && <p className="muted" style={{ margin: 0 }}>这条记录下没有手术。</p>}
             {(detail.procedures || []).map((p) => editingProc === p.id
               ? <div className="hdm-edit" key={p.id}>
-                  <div className="hr-row">
-                    <div className="hr-field hr-grow"><label>手术名称</label><input className="hr-input" value={procDraft.name} onChange={(e) => setProcDraft({ ...procDraft, name: e.target.value })} /></div>
-                    <div className="hr-field" style={{ width: 150 }}><label>日期</label><input className="hr-input" type="date" value={procDraft.procedure_date} onChange={(e) => setProcDraft({ ...procDraft, procedure_date: e.target.value })} /></div>
+                  <div className="hdm-grid2">
+                    <div className="hr-field"><label>手术名称</label><input className="hr-input" value={procDraft.name} onChange={(e) => setProcDraft({ ...procDraft, name: e.target.value })} /></div>
+                    <div className="hr-field"><label>手术日期</label><input className="hr-input" type="date" value={procDraft.procedure_date} onChange={(e) => setProcDraft({ ...procDraft, procedure_date: e.target.value })} /></div>
                   </div>
-                  <div className="hr-row">
-                    <div className="hr-field hr-grow"><label>医院</label><input className="hr-input" value={procDraft.hospital} onChange={(e) => setProcDraft({ ...procDraft, hospital: e.target.value })} /></div>
-                    <div className="hr-field hr-grow"><label>术式</label><input className="hr-input" value={procDraft.approach} onChange={(e) => setProcDraft({ ...procDraft, approach: e.target.value })} /></div>
+                  <div className="hdm-grid2">
+                    <div className="hr-field"><label>医院</label><input className="hr-input" value={procDraft.hospital} onChange={(e) => setProcDraft({ ...procDraft, hospital: e.target.value })} /></div>
+                    <div className="hr-field"><label>术式</label><input className="hr-input" value={procDraft.approach} onChange={(e) => setProcDraft({ ...procDraft, approach: e.target.value })} /></div>
                   </div>
                   <div className="hr-field"><label>备注</label><input className="hr-input" value={procDraft.note} onChange={(e) => setProcDraft({ ...procDraft, note: e.target.value })} /></div>
                   <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void saveProcEdit(p.id)}>保存</button><button className="btn sm" onClick={() => setEditingProc(null)}>取消</button></div>
@@ -429,35 +536,61 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
                   <button className="btn sm danger" disabled={busy} onClick={() => void delProc(p.id)}>删除</button>
                 </div>)}
             {addingProc && <div className="hdm-edit">
-              <div className="hr-row">
-                <div className="hr-field hr-grow"><label>手术名称</label><input className="hr-input" value={procNew.name} onChange={(e) => setProcNew({ ...procNew, name: e.target.value })} placeholder="如 阑尾切除术" autoFocus /></div>
-                <div className="hr-field" style={{ width: 150 }}><label>日期</label><input className="hr-input" type="date" value={procNew.procedure_date} onChange={(e) => setProcNew({ ...procNew, procedure_date: e.target.value })} /></div>
+              <div className="hdm-grid2">
+                <div className="hr-field"><label>手术名称</label><input className="hr-input" value={procNew.name} onChange={(e) => setProcNew({ ...procNew, name: e.target.value })} placeholder="如 阑尾切除术" autoFocus /></div>
+                <div className="hr-field"><label>手术日期</label><input className="hr-input" type="date" value={procNew.procedure_date} onChange={(e) => setProcNew({ ...procNew, procedure_date: e.target.value })} /></div>
               </div>
-              <div className="hr-row">
-                <div className="hr-field hr-grow"><label>医院</label><input className="hr-input" value={procNew.hospital} onChange={(e) => setProcNew({ ...procNew, hospital: e.target.value })} /></div>
-                <div className="hr-field hr-grow"><label>术式</label><input className="hr-input" value={procNew.approach} onChange={(e) => setProcNew({ ...procNew, approach: e.target.value })} /></div>
+              <div className="hdm-grid2">
+                <div className="hr-field"><label>医院</label><input className="hr-input" value={procNew.hospital} onChange={(e) => setProcNew({ ...procNew, hospital: e.target.value })} placeholder="如 市第一人民医院" /></div>
+                <div className="hr-field"><label>术式</label><input className="hr-input" value={procNew.approach} onChange={(e) => setProcNew({ ...procNew, approach: e.target.value })} placeholder="如 腹腔镜" /></div>
+                <div className="hr-field"><label>医生（选填）</label><input className="hr-input" value={procNew.doctor} onChange={(e) => setProcNew({ ...procNew, doctor: e.target.value })} placeholder="如 张医生" /></div>
+                <div className="hr-field"><label>备注（选填）</label><input className="hr-input" value={procNew.note} onChange={(e) => setProcNew({ ...procNew, note: e.target.value })} placeholder="麻醉方式 / 恢复情况…" /></div>
               </div>
               <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void addProc()}>确定添加</button><button className="btn sm" onClick={() => setAddingProc(false)}>取消</button></div>
             </div>}
           </div>
         </>}
 
-        {creating && <div className="card">
-          <div className="card-head"><h2 className="card-title">新建健康记录</h2><span className="spacer" /><button className="btn sm" onClick={() => setCreating(false)}>取消</button></div>
-          <div className="hr-row" style={{ marginBottom: 8 }}>
-            <button className={`seg-btn ${newKind === 'sick' ? 'on' : ''}`} onClick={() => setNewKind('sick')}>日常生病</button>
-            <button className={`seg-btn ${newKind === 'checkup' ? 'on' : ''}`} onClick={() => setNewKind('checkup')}>常规体检</button>
-            <button className={`seg-btn ${newKind === 'chronic' ? 'on' : ''}`} onClick={() => setNewKind('chronic')}>长期性疾病</button>
+        {creating && <div className="card hdm-new">
+          <div className="card-head"><h2 className="card-title">新建健康记录</h2><span className="muted" style={{ fontSize: 12 }}>字段与编辑表单一致</span><span className="spacer" /><button className="btn sm" onClick={() => setCreating(false)}>取消</button></div>
+          <div className="hdm-kinds">
+            <button className={`hdm-kind ${newKind === 'sick' ? 'on' : ''}`} onClick={() => setNewKind('sick')}><b>日常生病</b><i>感冒发烧、肠胃不适…</i></button>
+            <button className={`hdm-kind ${newKind === 'checkup' ? 'on' : ''}`} onClick={() => setNewKind('checkup')}><b>常规体检</b><i>年度体检、入职体检…</i></button>
+            <button className={`hdm-kind ${newKind === 'chronic' ? 'on' : ''}`} onClick={() => setNewKind('chronic')}><b>长期性疾病</b><i>高血压、糖尿病…</i></button>
           </div>
-          <div className="hr-row">
-            <div className="hr-field hr-grow"><label>名称</label><input className="hr-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={newKind === 'sick' ? '如 急性咽炎' : newKind === 'checkup' ? '如 年度体检' : '如 高血压 / 糖尿病'} autoFocus /></div>
-            <div className="hr-field" style={{ width: 150 }}><label>{newKind === 'checkup' ? '体检日期' : newKind === 'chronic' ? '开始管理日' : '开始日期'}</label><input className="hr-input" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></div>
-            <div className="hr-field" style={{ width: 120 }}><label>成员</label><select className="hr-input" value={newMember} onChange={(e) => setNewMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-          </div>
+          {newKind === 'sick' && <>
+            <div className="hdm-grid2">
+              <div className="hr-field"><label>名称</label><input className="hr-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="如 急性咽炎 / 发烧 / 腹痛" autoFocus /></div>
+              <div className="hr-field"><label>开始日期</label><input className="hr-input" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></div>
+              <div className="hr-field"><label>结束日期（选填）</label><input className="hr-input" type="date" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} /></div>
+              <div className="hr-field"><label>备注 / 症状（选填）</label><input className="hr-input" value={newSym} onChange={(e) => setNewSym(e.target.value)} placeholder="喉咙痛、低烧" /></div>
+            </div>
+            <div className="hdm-hosp-row">
+              <div className="hr-field"><label>{newHosp ? '医院（必填）' : '医院（选填）'}</label><input className="hr-input" value={newHospital} onChange={(e) => setNewHospital(e.target.value)} placeholder={newHosp ? '如 武汉协和医院' : ''} /></div>
+              <label className="hdm-hosp-inline">
+                <input type="checkbox" checked={newHosp} onChange={(e) => setNewHosp(e.target.checked)} />
+                <b>住院</b>
+              </label>
+            </div>
+            {newHosp && <div className="hdm-hosp-panel">
+              <div className="hdm-grid2">
+                <div className="hr-field"><label>住院开始日期（必填）</label><input className="hr-input" type="date" value={newHospStart} onChange={(e) => setNewHospStart(e.target.value)} /></div>
+                <div className="hr-field"><label>住院结束日期（选填）</label><input className="hr-input" type="date" value={newHospEnd} onChange={(e) => setNewHospEnd(e.target.value)} /></div>
+              </div>
+            </div>}
+          </>}
+          {newKind !== 'sick' && <div className="hdm-grid2">
+            <div className="hr-field"><label>{newKind === 'checkup' ? '体检名称' : '长期性疾病名称'}</label><input className="hr-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder={newKind === 'checkup' ? '如 年度体检 / 入职体检' : '如 高血压 / 糖尿病'} autoFocus /></div>
+            <div className="hr-field"><label>{newKind === 'checkup' ? '体检日期' : '开始管理日'}</label><input className="hr-input" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></div>
+            <div className="hr-field"><label>{newKind === 'checkup' ? '机构（选填）' : '医院（选填）'}</label><input className="hr-input" value={newHospital} onChange={(e) => setNewHospital(e.target.value)} placeholder={newKind === 'checkup' ? '如 仁和体检中心' : ''} /></div>
+            {newKind === 'chronic' && <div className="hr-field"><label>备注 / 症状（选填）</label><input className="hr-input" value={newSym} onChange={(e) => setNewSym(e.target.value)} /></div>}
+          </div>}
+          <div className="hr-field" style={{ maxWidth: 220 }}><label>成员</label><select className="hr-input" value={newMember} onChange={(e) => setNewMember(Number(e.target.value))}>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
           <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void createRecord()}>创建</button><button className="btn sm" onClick={() => setCreating(false)}>取消</button></div>
         </div>}
-      </div>
+      </section>
     </div>
+
     {photoUrl && <div className="med-mask" role="dialog" aria-label="用药出处照片">
       <div className="med-modal" style={{ width: 'min(820px, 92vw)' }}>
         <div className="med-modal-head">

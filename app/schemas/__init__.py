@@ -265,6 +265,10 @@ class TimelineNodeOut(ORMModel):
     # 子类标签：hospitalized / medication / procedure / report
     tags: list[str] = Field(default_factory=list)
     is_hospitalized: bool = False
+    # v0.3.1：住院起止日期（住院名称=生病标题，医院=location/hospital_field；空=未住院）
+    hospital_start_date: date | None = None
+    hospital_end_date: date | None = None
+    hospital: str = ""
     procedures: list[dict] = Field(default_factory=list)
 
 
@@ -955,6 +959,9 @@ class HealthRecordCreate(BaseModel):
     end_date: date | None = None
     end_status: str | None = None
     is_hospitalized: bool = False
+    # v0.3.1：住院起止日期（勾选住院后开始日期必填、医院必填；结束日期空=仍在住院）
+    hospital_start_date: date | None = None
+    hospital_end_date: date | None = None
 
 
 class HealthRecordUpdate(BaseModel):
@@ -965,6 +972,8 @@ class HealthRecordUpdate(BaseModel):
     end_date: date | None = None
     end_status: str | None = None
     is_hospitalized: bool | None = None
+    hospital_start_date: date | None = None
+    hospital_end_date: date | None = None
 
 
 class HealthRecordOut(ORMModel):
@@ -978,6 +987,8 @@ class HealthRecordOut(ORMModel):
     end_date: date | None
     end_status: str
     is_hospitalized: bool
+    hospital_start_date: date | None = None
+    hospital_end_date: date | None = None
     timeline_node_id: int | None
     report_count: int = 0
     medication_count: int = 0
@@ -1030,6 +1041,8 @@ class HealthRecordDetailOut(BaseModel):
     end_date: date | None
     end_status: str
     is_hospitalized: bool
+    hospital_start_date: date | None = None
+    hospital_end_date: date | None = None
     timeline_node_id: int | None
     reports: list[dict] = []
     medications: list[dict] = []

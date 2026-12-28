@@ -205,7 +205,7 @@ a:hover{text-decoration:underline}
 .chart-key.abn{width:6px;height:6px;border-radius:50%;background:var(--negative)}
 
 /* ── Report proofing ─────────────────────────────────────────────── */
-.proof{display:grid;grid-template-columns:minmax(320px,1fr) minmax(420px,1.25fr);gap:16px}
+.proof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
 .paper{background:#fff;border:1px solid var(--line);border-radius:var(--radius-card);padding:24px;min-height:520px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .paper-h{text-align:center;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}
 .paper-h strong{font-size:15px;font-weight:700}
@@ -337,31 +337,6 @@ a:hover{text-decoration:underline}
 .focus-card .list-row{min-height:38px}
 .todo-list .list-row{min-height:38px}
 
-/* v3.1: 原件内嵌查看器 */
-.viewer-mask{position:fixed;inset:0;background:rgba(23,22,20,.62);display:none;align-items:center;justify-content:center;z-index:100;padding:24px}
-.viewer-mask.open{display:flex}
-.viewer{width:min(1040px,96vw);max-height:94vh;background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);display:flex;flex-direction:column;box-shadow:0 18px 60px rgba(0,0,0,.28)}
-.viewer-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
-.viewer-head .row-title{font-size:14px}
-.viewer-head .row-sub{font-size:12px}
-.viewer-tools{display:flex;gap:6px;align-items:center}
-.viewer-tools button{height:30px;min-width:30px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text-2);font-size:12px}
-.viewer-tools button:hover{background:var(--raised)}
-.viewer-close{height:30px;width:30px;border-radius:6px;border:1px solid var(--line);background:var(--card);font-size:18px;line-height:1;color:var(--text-2)}
-.viewer-body{background:#efece4;overflow:auto;padding:24px;display:flex;justify-content:center;min-height:420px;flex:1}
-.viewer-paper{width:min(680px,100%);background:#fff;border:1px solid #d8d3c7;box-shadow:0 4px 18px rgba(0,0,0,.08);transform-origin:top center;padding:36px 40px;color:#2b2925;transition:transform .15s}
-.paper-head{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #2f6b5a;padding-bottom:10px;margin-bottom:12px}
-.paper-head span:first-child{font-size:17px;font-weight:700}
-.paper-head span:last-child{font-size:12px;color:#6b665c}
-.viewer-paper .paper-meta{font-size:12px;color:#6b665c;margin-bottom:18px}
-.viewer-paper .paper-table{width:100%;border-collapse:collapse;font-size:12px}
-.viewer-paper .paper-table th,.viewer-paper .paper-table td{border-bottom:1px solid #e6e2d8;padding:8px 6px;text-align:left}
-.viewer-paper .paper-table th{color:#6b665c;font-weight:500;background:#f6f4ee}
-.paper-foot{margin-top:20px;font-size:11px;color:#8a8578;text-align:right}
-.viewer-footbar{display:flex;align-items:center;gap:12px;padding:11px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--text-2)}
-.viewer-footbar .spacer{flex:1}
-.viewer-hint{color:var(--accent-ink)}
-.viewer-page-ind{font-family:var(--mono);font-size:12px;color:var(--text-2);min-width:44px;text-align:center}
 .link-view{cursor:pointer;color:var(--accent-ink);text-decoration:none;border-bottom:1px dotted var(--accent)}
 .link-view:hover{color:var(--accent)}
 
@@ -454,9 +429,6 @@ label.full{flex-basis:100%}
 .drawer-foot .spacer{flex:1}
 .drawer>.disclaimer{margin:0;border-radius:0;border-top:1px solid var(--line)}
 .report-viewer{width:min(1040px,96vw)}
-.dialog{position:relative;width:min(640px,94vw);max-height:92vh;overflow:auto;align-self:center;margin:auto;background:var(--card);border-radius:14px;box-shadow:0 12px 40px rgba(31,27,22,.18)}
-.dialog>.drawer-head{position:relative}
-.dialog-body{padding:20px}
 @media(max-width:1100px){.tl-group{padding-left:20px}.tl-month{margin-left:-20px;padding-left:20px}}
 
 /* 成员档案编辑弹窗（成员主页「编辑档案」与设置页「添加成员」共用，FR-01） */
@@ -771,14 +743,14 @@ label.full{flex-basis:100%}
 
 /* v5.27 家庭总览重排 */
 /* v5.31 家庭总览「需要关注 / 待办」两栏完全等高（与成员主页一致：grid stretch + 卡片弹性填满） */
-.home-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-bottom:8px;align-items:stretch}
+.home-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:8px;align-items:stretch}
 .home-grid > .card{display:flex;flex-direction:column;min-width:0}
 .home-grid > .card > .ul-reset{flex:1}
 .home-grid > .card > .home-more{margin-top:auto;padding-top:12px}
 .home-grid .card{margin-bottom:0}
 .home-section-head{display:flex;align-items:center;gap:8px;margin:24px 0 12px}
 .home-section-head .spacer{flex:1}
-.home-bottom-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+.home-bottom-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .home-members{grid-template-columns:repeat(2,minmax(0,1fr))}
 .member-relation{font-size:12px;font-weight:400;color:var(--muted);margin-left:4px}
 .member-abn-badge{margin-left:6px;vertical-align:middle}
@@ -795,7 +767,7 @@ label.full{flex-basis:100%}
 
 /* v5.28 成员主页重排：左历程+摘要，右需关注+提醒，关键指标通栏 */
 /* v5.30 两栏完全等高：grid 行高由内容较高一栏决定，另一栏的卡片 flex 拉伸填满到同一高度 */
-.member-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:stretch}
+.member-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:stretch}
 .member-grid > .stack{align-self:stretch;height:100%}
 .member-grid > .stack > .card{margin-bottom:0}
 .member-grid > .stack > .card:last-child{flex:1;display:flex;flex-direction:column}
@@ -966,18 +938,8 @@ label.full{flex-basis:100%}
 .med-mask{position:fixed;inset:0;background:rgba(23,22,20,.55);display:flex;align-items:center;justify-content:center;z-index:120;padding:20px}
 .med-modal{width:min(560px,96vw);max-height:90vh;background:var(--card);border-radius:14px;border:1px solid var(--line);display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.25)}
 .med-modal-head{display:flex;align-items:flex-start;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
-.med-modal-body{padding:14px 18px;overflow:auto}
-.med-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
-.med-photo-box{display:flex;align-items:center;gap:10px;padding:12px;border:1.5px dashed var(--raised-2);border-radius:10px;background:var(--raised)}
 .seg-btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:12px;cursor:pointer;color:var(--text-2)}
 .seg-btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.med-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin:10px 0}
-.med-form-grid label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted)}
-.med-form-grid .input{height:34px;font-size:13px}
-.med-drafts{margin-top:8px}
-.med-draft{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:var(--raised)}
-.med-draft .input{height:32px;font-size:13px;flex:1}
-.med-msg{font-size:12px;color:var(--warn);margin:8px 0 0}
 
 /* ═══════════════ v0.3.0 健康记录总入口弹窗（HealthRecordModal） ═══════════════ */
 .hr-mask{position:fixed;inset:0;background:rgba(23,22,20,.55);display:flex;align-items:center;justify-content:center;padding:24px 18px;z-index:130;overflow:auto}
@@ -1044,8 +1006,6 @@ label.full{flex-basis:100%}
 .hr-type b{font-size:13px;font-weight:500}
 .hr-type i{font-style:normal;font-size:11px;color:var(--muted)}
 
-.hr-medrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
-.hr-medrow .hr-input{height:34px}
 .hr-iconbtn{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer;color:var(--text-2);flex:none;font-size:15px;line-height:1}
 .hr-linkbtn{border:0;background:none;color:var(--accent-ink);font-size:12px;cursor:pointer;padding:4px 0}
 .hr-linkbtn:hover{text-decoration:underline}
@@ -1170,3 +1130,112 @@ label.full{flex-basis:100%}
 .proof-ok-mark{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:rgba(22,163,74,.12);color:#127a39}
 .proof-row.proof-confirmed{background:rgba(22,163,74,.04)}
 .proof-done-state{display:inline-flex;align-items:center;gap:4px;padding:0 8px;height:30px;border-radius:8px;background:rgba(22,163,74,.10);color:#127a39;font-size:12px}
+/* 校对页：页头返回按钮（校对卡片底部操作区可能被滚动/折叠，页头始终可见） */
+.proof-back{flex-shrink:0;align-self:flex-end;margin-bottom:2px}
+
+/* ═══════════════ v0.3.1 健康记录管理 · 重设计（左列表 + 右工作区） ═══════════════ */
+.hdm-layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}
+.hdm-list{padding:16px;display:flex;flex-direction:column;min-width:0;max-height:calc(100vh - 150px);overflow:auto;position:sticky;top:8px}
+.hdm-list .card-head{margin-bottom:10px}
+.hdm-filter{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.hdm-filter .field{min-width:0;height:34px;font-size:12px}
+.hdm-filter .field:last-child{grid-column:1/-1}
+.hdm-rows{display:flex;flex-direction:column;gap:6px}
+.hdm-row{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.hdm-row:hover{border-color:var(--accent);background:#fff}
+.hdm-row.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.hdm-row-top{display:flex;align-items:center;gap:8px;min-width:0}
+.hdm-row-top b{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdm-row-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.hdm-row-main b{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdm-row i{font-style:normal;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5}
+.hdm-count{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--muted);white-space:nowrap;flex:none}
+.hdm-count span+span::before{content:'·';margin-right:10px;color:var(--raised-2)}
+.hdm-tag{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);flex:none;line-height:1.5}
+.hdm-tag.k-sick{background:rgba(162,96,15,.12);color:var(--warn)}
+.hdm-tag.k-checkup{background:rgba(47,107,90,.12);color:var(--accent-ink)}
+.hdm-tag.k-chronic{background:rgba(80,80,160,.12);color:#46467f}
+
+/* 右工作区 */
+.hdm-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.hdm-hero{padding:20px 24px 18px}
+.hdm-hero-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:14px}
+.hdm-hero-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.hdm-hero-title h2{font-size:18px;font-weight:600;margin:0;line-height:1.3}
+.hdm-hero-member{font-size:12px;color:var(--text-2);background:var(--raised);border-radius:20px;padding:2px 10px}
+.hdm-hero-tags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;flex:none}
+.hdm-meta{display:flex;flex-direction:column;gap:0}
+.hdm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.hdm-grid3{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:10px 12px}
+.hdm-grid6{display:grid;grid-template-columns:repeat(5,1fr);gap:8px 10px}
+.hdm-grid6 .g2{grid-column:span 2}
+.hdm-field-hint{padding-top:9px}
+.hdm-meta .hr-field{margin-bottom:8px}
+.hdm-hosp-toggle{margin:2px 0 10px;background:var(--raised);border-color:var(--line);border-radius:12px;padding:10px 13px}
+.hdm-hosp-toggle:has(input:checked){border-color:rgba(177,59,50,.35);background:rgba(177,59,50,.05)}
+.hdm-hosp-toggle input{accent-color:var(--negative)}
+.hdm-hosp-panel{border:1px solid rgba(177,59,50,.22);border-radius:12px;background:rgba(177,59,50,.035);padding:12px 14px 10px;margin:0 0 10px}
+.hdm-hosp-panel .hr-field{margin-bottom:6px}
+.hdm-actions{display:flex;gap:8px;align-items:center;margin-top:12px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.hdm-num{font-size:11px;min-width:20px;height:20px;line-height:20px;text-align:center;border-radius:10px;background:var(--raised);color:var(--text-2);padding:0 6px;margin-left:6px;flex:none}
+.hdm-sub{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.hdm-sub:last-child{border-bottom:0}
+.hdm-sub .grow{flex:1;min-width:0;display:flex;flex-direction:column}
+.hdm-sub .btn{flex:none}
+.hdm-edit{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--raised);margin-bottom:10px}
+.hdm-edit .hr-field{margin-bottom:6px}
+.hdm-new{padding:20px 24px 20px}
+.hdm-kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.hdm-kind{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
+.hdm-kind:hover{border-color:var(--accent)}
+.hdm-kind.on{border-color:var(--accent);background:var(--accent-soft)}
+.hdm-kind b{font-size:13px;font-weight:600}
+.hdm-kind i{font-style:normal;font-size:11px;color:var(--muted)}
+@media (max-width:1024px){
+  .hdm-layout{grid-template-columns:1fr}
+  .hdm-list{position:static;max-height:none}
+  .hdm-grid3{grid-template-columns:1fr 1fr}
+  .hdm-grid6{grid-template-columns:repeat(2,1fr)}
+  .hdm-grid6 .g2{grid-column:span 2}
+}
+/* v0.3.1：右侧表单行内布局（住院开关与医院同行；住院日期面板） */
+.hdm-hosp-row{display:grid;grid-template-columns:1fr auto;gap:10px 12px;align-items:end}
+.hdm-hosp-row .hr-field{margin-bottom:8px}
+.hdm-hosp-inline{display:inline-flex;flex-direction:row;align-items:center;gap:6px;height:36px;padding:0 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:9px;background:var(--raised);cursor:pointer;font-size:13px;white-space:nowrap;flex:none;min-width:0}
+.hdm-hosp-inline b{white-space:nowrap;flex:none}
+.hdm-hosp-inline input{width:16px;height:16px;accent-color:var(--negative);margin:0}
+.hdm-hosp-inline b{font-weight:500}
+.hdm-hosp-inline:has(input:checked){border-color:rgba(177,59,50,.35);background:rgba(177,59,50,.06)}
+@media (max-width:1024px){.hdm-hosp-row{grid-template-columns:1fr}}
+
+/* v0.3.1：时间线「增加健康记录」弹窗 · 与健康记录管理详情表单对齐的字段布局 */
+.hr-form-grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+.hr-form-grid2 .hr-field{margin-bottom:6px}
+.hr-hosp-inline-row{display:grid;grid-template-columns:1fr auto;gap:10px 12px;align-items:end}
+.hr-hosp-inline-row .hr-field{margin-bottom:8px}
+.hr-hosp-inline{display:inline-flex;flex-direction:row;align-items:center;gap:6px;height:36px;padding:0 12px;margin-bottom:8px;border:1px solid var(--line);border-radius:9px;background:var(--raised);cursor:pointer;font-size:13px;white-space:nowrap;flex:none}
+.hr-hosp-inline input{width:16px;height:16px;accent-color:var(--negative);margin:0}
+.hr-hosp-inline b{font-weight:500;white-space:nowrap}
+.hr-hosp-inline:has(input:checked){border-color:rgba(177,59,50,.35);background:rgba(177,59,50,.06)}
+.hr-hosp-panel{border:1px solid rgba(177,59,50,.22);border-radius:12px;background:rgba(177,59,50,.035);padding:10px 12px 4px;margin-bottom:6px}
+.hr-newblock-head{display:flex;align-items:baseline;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+
+/* v0.3.1：弹窗用药行改两行（药名/剂量/频次；开始日期/结束日期/来源） */
+.hr-medcard{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:var(--raised)}
+.hr-medcard-head{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.hr-medcard-head .hr-input{height:34px}
+.hr-medcard-dates{display:flex;gap:10px;flex-wrap:wrap}
+.hr-datefield{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;font-size:11px;color:var(--muted)}
+.hr-datefield .hr-input{height:32px;min-width:0}
+
+/* v0.3.1：弹窗手术输入区（与用药 hr-medcard 同款浅色背景卡片） */
+.hr-proccard{border:1px solid var(--line);border-radius:10px;padding:10px 12px 4px;margin-bottom:8px;background:var(--raised)}
+.hr-procgrid2{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+.hr-procgrid2 .hr-field{margin-bottom:6px}
+.hr-proccard .hr-input{height:34px}
+
+/* v0.3.1：成员主页「需关注」行——数值 + 上下箭头（偏高红 ↑ / 偏低绿 ↓） */
+.member-attention .num.neg{color:var(--negative)}
+.member-attention .num.accent{color:var(--accent-ink)}
+.member-attention .att-arrow{font-weight:500}
+.member-attention .att-date{color:var(--muted)}

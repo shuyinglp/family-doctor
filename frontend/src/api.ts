@@ -404,7 +404,7 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
 })
 
 // ---- 健康时间线 v2（沿用 design-v2.md §5 契约；类型定义在 timeline/types.ts）----
-export type { TimelineNode, TimelineList, TimelineQuery, EpisodeCandidate, NodePayload, ReportBrief } from './components/timeline/types'
+export type { TimelineNode, TimelineList, TimelineQuery, ReportBrief } from './components/timeline/types'
 
 export async function listTimeline(params: {
   member_id?: number
@@ -425,24 +425,6 @@ export async function listTimeline(params: {
   }
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
   return api<import('./components/timeline/types').TimelineList>(`/timeline${suffix}`)
-}
-
-export async function createNode(body: import('./components/timeline/types').NodePayload): Promise<import('./components/timeline/types').TimelineNode> {
-  return api<import('./components/timeline/types').TimelineNode>('/timeline/nodes', jsonInit('POST', body))
-}
-
-export async function updateNode(id: number, body: Partial<import('./components/timeline/types').NodePayload>): Promise<import('./components/timeline/types').TimelineNode> {
-  return api<import('./components/timeline/types').TimelineNode>(`/timeline/nodes/${id}`, jsonInit('PATCH', body))
-}
-
-export async function deleteNode(id: number): Promise<void> {
-  return api<void>(`/timeline/nodes/${id}`, { method: 'DELETE' })
-}
-
-export async function episodeCandidates(member_id: number, report_date: string): Promise<import('./components/timeline/types').EpisodeCandidate[]> {
-  return api<import('./components/timeline/types').EpisodeCandidate[]>(
-    `/timeline/episode-candidates?member_id=${member_id}&report_date=${report_date}`,
-  )
 }
 
 // ── v0.3.0 用药记录（FR-MED）──────────────────────────────
@@ -531,6 +513,7 @@ export async function createMedicationsBatch(body: {
     days?: number | null
     start_date?: string | null
     end_date?: string | null
+    status?: string
     source?: string
     note?: string
   }[]
@@ -549,6 +532,7 @@ export async function createMedication(body: {
   days?: number | null
   start_date?: string | null
   end_date?: string | null
+  status?: string
   source?: string
   note?: string
   course_id?: number | null
@@ -566,6 +550,7 @@ export async function updateMedication(id: number, body: Partial<Medication>): P
   return api<Medication>(`/medications/${id}`, jsonInit('PATCH', body))
 }
 
+/** 停用：把结束日期设为今天、回算实际天数（中途停 = 少吃几天）；状态由 backend 按日期推导 */
 export async function stopMedication(id: number, reason = '', status: 'stopped' | 'finished' = 'stopped'): Promise<Medication> {
   return api<Medication>(`/medications/${id}/stop`, jsonInit('POST', { reason, status }))
 }
@@ -591,6 +576,11 @@ export interface HealthRecord {
   end_date: string | null
   end_status: string
   is_hospitalized: boolean
+  /** 住院开始日期（勾选住院后必填） */
+  hospital_start_date?: string | null
+  /** 住院结束日期（为空=仍在住院） */
+  hospital_end_date?: string | null
+  hospital_status?: 'ongoing' | 'ended' | null
   timeline_node_id: number | null
   report_count: number
   medication_count: number
@@ -599,7 +589,7 @@ export interface HealthRecord {
 
 export interface HealthRecordDetail extends HealthRecord {
   reports: { id: number; report_type: string; original_name: string; report_date: string | null; hospital: string; parse_status: string }[]
-  medications: { id: number; name: string; spec: string; dose: string; freq: string; days: number | null; start_date: string | null; status: string; source: string; photo_hash?: string }[]
+  medications: { id: number; name: string; spec: string; dose: string; freq: string; days: number | null; start_date: string | null; end_date?: string | null; status: string; source: string; photo_hash?: string }[]
   procedures: { id: number; name: string; procedure_date: string | null; hospital: string; approach: string; doctor: string; note: string }[]
 }
 
@@ -634,6 +624,8 @@ export async function createHealthRecord(body: {
   end_date?: string | null
   end_status?: string | null
   is_hospitalized?: boolean
+  hospital_start_date?: string | null
+  hospital_end_date?: string | null
 }): Promise<HealthRecord> {
   return api<HealthRecord>('/health-records', jsonInit('POST', body))
 }

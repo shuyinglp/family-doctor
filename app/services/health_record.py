@@ -33,6 +33,8 @@ from ..models import (
 
 HR_KINDS = ("sick", "checkup", "chronic")  # chronic = 长期性疾病（方案 C）
 
+from .medication import effective_status as _eff_med_status  # noqa: E402  v0.3.1 用药状态按日期推导
+
 
 def _to_date(raw) -> date | None:
     if raw is None or raw == "":
@@ -50,6 +52,55 @@ def _check_member(db: Session, member_id: int) -> Member:
     if m is None:
         raise HTTPException(status_code=404, detail="成员不存在")
     return m
+
+
+def _validate_dates(start: date | None, end: date | None) -> None:
+    """健康记录日期校验：开始/结束日期都不能晚于今天；结束日期不能早于开始日期。"""
+    today = date.today()
+    if start is not None and start > today:
+        raise HTTPException(status_code=422, detail="开始日期不能晚于今天")
+    if end is not None and end > today:
+        raise HTTPException(status_code=422, detail="结束日期不能晚于今天")
+    if start is not None and end is not None and end < start:
+        raise HTTPException(status_code=422, detail="结束日期不能早于开始日期")
+
+
+def _validate_hospitalization(hospitalized: bool, hospital: str, hospital_start: date | None,
+                              hospital_end: date | None) -> None:
+    """住院字段校验（v0.3.1）：勾选住院后，医院与住院开始日期必填；
+    住院开始/结束日期都不能晚于今天；住院结束不能早于开始。"""
+    if not hospitalized:
+        return
+    if not (hospital or "").strip():
+        raise HTTPException(status_code=422, detail="勾选了住院，请填写医院名称")
+    if hospital_start is None:
+        raise HTTPException(status_code=422, detail="勾选了住院，请填写住院开始日期")
+    today = date.today()
+    if hospital_start > today:
+        raise HTTPException(status_code=422, detail="住院开始日期不能晚于今天")
+    if hospital_end is not None:
+        if hospital_end > today:
+            raise HTTPException(status_code=422, detail="住院结束日期不能晚于今天")
+        if hospital_end < hospital_start:
+            raise HTTPException(status_code=422, detail="住院结束日期不能早于住院开始日期")
+
+
+def _hospitalization_dict(rec: HealthRecord) -> dict:
+    """住院信息（v0.3.1）：未住院时全部为空/False，方便各处直接输出。"""
+    if not rec.is_hospitalized:
+        return {"is_hospitalized": False, "hospital": "", "hospital_start_date": None, "hospital_end_date": None,
+                "hospital_status": None}
+    if rec.hospital_end_date is not None:
+        status = "ended"
+    elif rec.hospital_end_date is None:
+        status = "ongoing"
+    return {
+        "is_hospitalized": True,
+        "hospital": rec.hospital or "",
+        "hospital_start_date": rec.hospital_start_date.isoformat() if rec.hospital_start_date else None,
+        "hospital_end_date": rec.hospital_end_date.isoformat() if rec.hospital_end_date else None,
+        "hospital_status": status,
+    }
 
 
 # 兼容旧的导入：健康记录与用药不单独存在规则一致
@@ -72,20 +123,28 @@ def create_record(db: Session, payload) -> HealthRecord:
         raise HTTPException(status_code=422, detail="title: 长期性疾病名必填（如 高血压 / 糖尿病）")
     start = _to_date(getattr(payload, "start_date", None)) or date.today()
     end = _to_date(getattr(payload, "end_date", None))
-    status = getattr(payload, "end_status", None) or ("ongoing" if kind == "sick" else "ended_dated")
+    _validate_dates(start, end)
     if kind == "chronic":
         # 长期性疾病：一直进行中，不设结束日期
-        status = "ongoing"
         end = None
-    hospitalized = bool(getattr(payload, "is_hospitalized", False))
+    if kind in ("sick", "checkup"):
+        # 有结束日期 = 已结束（ended_dated），无结束日期 = 进行中（ongoing）
+        status = "ended_dated" if (end is not None or kind == "checkup") else "ongoing"
+    else:
+        status = "ongoing"
+    hospitalized = bool(getattr(payload, "is_hospitalized", False)) and kind == "sick"
     hospital = (getattr(payload, "hospital", "") or "").strip()
     symptoms = (getattr(payload, "symptoms", "") or "").strip()
+    hospital_start = _to_date(getattr(payload, "hospital_start_date", None)) if hospitalized else None
+    hospital_end = _to_date(getattr(payload, "hospital_end_date", None)) if hospitalized else None
+    _validate_hospitalization(hospitalized, hospital, hospital_start, hospital_end)
 
     rec = HealthRecord(
         member_id=payload.member_id, kind=kind, title=title, symptoms=symptoms,
         hospital=hospital, start_date=start,
         end_date=(end if end else (start if kind == "checkup" else None)),
-        end_status=status, is_hospitalized=hospitalized, source="manual",
+        end_status=status, is_hospitalized=hospitalized,
+        hospital_start_date=hospital_start, hospital_end_date=hospital_end, source="manual",
     )
     db.add(rec)
     db.flush()
@@ -156,13 +215,18 @@ def _update_record_node(node: TimelineNode, rec: HealthRecord) -> None:
             node.episode_type = "other"
             return
         node.end_date = rec.end_date
-        node.end_status = rec.end_status or node.end_status
+        # 与时间线约束一致：ended_dated 必须有结束日期；日期为空时一律回到 ongoing，
+        # 避免历史脏数据（已结束但无日期）在保存时触发 CHECK 约束 500。
+        if rec.end_status == "ended_dated" and rec.end_date is None:
+            node.end_status = "ongoing"
+        else:
+            node.end_status = rec.end_status or node.end_status
         node.episode_type = "hospitalization" if rec.is_hospitalized else "illness"
 
 
 def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
     title_changed = False
-    for field in ("title", "symptoms", "hospital", "end_status"):
+    for field in ("title", "symptoms", "hospital"):
         v = getattr(payload, field, None)
         if v is not None:
             if field == "title" and (v or "").strip() and (v or "").strip() != (rec.title or "").strip():
@@ -174,10 +238,35 @@ def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
     if getattr(payload, "start_date", None) is not None:
         rec.start_date = _to_date(payload.start_date)
     # 允许把结束日期清空（把“已结束”改回“进行中”）
-    if "end_date" in getattr(payload, "__fields_set__", set()):
+    end_date_touched = "end_date" in getattr(payload, "__fields_set__", set())
+    if end_date_touched:
         rec.end_date = _to_date(payload.end_date) if getattr(payload, "end_date", None) else None
-    if getattr(payload, "is_hospitalized", None) is not None:
+    # 不填结束日期 = 进行中：状态由结束日期推导，不再需要单独勾选「已结束」。
+    # 之前的 bug：勾了「已结束」但没填日期 → ended_dated + 空日期，触发时间线 CHECK 约束 500。
+    if rec.kind in ("sick", "checkup"):
+        # 生病/体检：结束日期有值=已结束，无值=进行中（不再依赖单独勾选「已结束」）
+        rec.end_status = "ended_dated" if rec.end_date is not None else "ongoing"
+    # 日期校验：开始/结束都不能晚于今天，结束不能早于开始（长期性疾病不设结束日期，仅校验开始日期）
+    _validate_dates(rec.start_date, rec.end_date if rec.kind != "chronic" else None)
+    # v0.3.1 住院属性：勾选住院 → 医院 + 住院开始日期必填，住院结束日期选填（空=仍在住院）
+    fields_set = getattr(payload, "__fields_set__", set())
+    if "is_hospitalized" in fields_set and getattr(payload, "is_hospitalized", None) is not None:
         rec.is_hospitalized = bool(payload.is_hospitalized)
+    if "hospital_start_date" in fields_set:
+        rec.hospital_start_date = _to_date(payload.hospital_start_date) if getattr(payload, "hospital_start_date", None) else None
+    if "hospital_end_date" in fields_set:
+        rec.hospital_end_date = _to_date(payload.hospital_end_date) if getattr(payload, "hospital_end_date", None) else None
+    if rec.kind != "sick":
+        # 只有生病记录才有住院属性
+        rec.is_hospitalized = False
+        rec.hospital_start_date = None
+        rec.hospital_end_date = None
+    elif not rec.is_hospitalized:
+        # 取消住院 → 清掉住院起止
+        rec.hospital_start_date = None
+        rec.hospital_end_date = None
+    else:
+        _validate_hospitalization(True, rec.hospital, rec.hospital_start_date, rec.hospital_end_date)
     if rec.kind == "chronic":
         # 长期性疾病：不设结束日期，永远进行中
         rec.end_date = None
@@ -259,6 +348,8 @@ def build_health_records_context(db: Session, member_ids: list[int], name_map: d
                 "end_date": r.end_date.isoformat() if r.end_date else None,
                 "end_status": r.end_status,
                 "is_hospitalized": bool(r.is_hospitalized),
+                # v0.3.1：住院属性（住院名称=生病名称，医院=hospital；结束为空=仍在住院）
+                "hospitalization": _hospitalization_dict(r),
                 "report_count": report_count,
                 "medications": [m.name for m in meds],
                 "procedures": [p.name for p in procs],
@@ -277,11 +368,15 @@ def record_detail(db: Session, rec: HealthRecord) -> dict:
         "symptoms": rec.symptoms, "hospital": rec.hospital,
         "start_date": rec.start_date, "end_date": rec.end_date,
         "end_status": rec.end_status, "is_hospitalized": rec.is_hospitalized,
+        "hospital_start_date": rec.hospital_start_date, "hospital_end_date": rec.hospital_end_date,
+        "hospital_status": (_hospitalization_dict(rec)["hospital_status"]),
         "timeline_node_id": rec.timeline_node_id,
         "reports": [{"id": r.id, "report_type": r.report_type, "original_name": r.original_name,
                      "report_date": r.report_date, "hospital": r.hospital, "parse_status": r.parse_status} for r in reports],
         "medications": [{"id": m.id, "name": m.name, "spec": m.spec, "dose": m.dose, "freq": m.freq,
-                         "days": m.days, "start_date": m.start_date, "status": m.status, "source": m.source,
+                         "days": m.days, "start_date": m.start_date,
+                         "status": _eff_med_status(m),
+                         "source": m.source,
                          "photo_hash": m.photo_hash} for m in meds],
         "procedures": [{"id": p.id, "name": p.name, "procedure_date": p.procedure_date, "hospital": p.hospital,
                         "approach": p.approach, "doctor": p.doctor, "note": p.note} for p in procs],
@@ -306,6 +401,9 @@ def create_procedure(db: Session, rec: HealthRecord, payload) -> Procedure:
     if not name:
         raise HTTPException(status_code=422, detail="手术名称必填")
     pdate = _to_date(getattr(payload, "procedure_date", None)) or rec.start_date
+    # v0.3.1：手术日期与健康记录/住院/用药同一套规则——不能晚于今天
+    if pdate is not None and pdate > date.today():
+        raise HTTPException(status_code=422, detail="手术日期不能晚于今天")
     proc = Procedure(
         member_id=rec.member_id, record_id=rec.id, name=name, procedure_date=pdate,
         hospital=(getattr(payload, "hospital", "") or rec.hospital or "").strip(),

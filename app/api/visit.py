@@ -99,12 +99,16 @@ def prepare_visit(payload: VisitRequest, db: Session = Depends(get_db)):
     # v0.3.0：当前用药（长期用药 + 正在进行的生病用药）——医生第一句常问“现在吃什么药”
     try:
         from ..models import Medication, MedicationCourse
-        meds = (
-            db.query(Medication)
-            .filter(Medication.member_id == payload.member_id, Medication.status == "ongoing")
-            .order_by(Medication.start_date.desc().nullslast(), Medication.id.desc())
-            .all()
-        )
+        from ..services.medication import effective_status
+        meds = [
+            m for m in (
+                db.query(Medication)
+                .filter(Medication.member_id == payload.member_id)
+                .order_by(Medication.start_date.desc().nullslast(), Medication.id.desc())
+                .all()
+            )
+            if effective_status(m) == "ongoing"
+        ]
         medications = []
         for m in meds:
             c = db.get(MedicationCourse, m.course_id)

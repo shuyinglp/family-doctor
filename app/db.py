@@ -34,6 +34,9 @@ _ADDED_COLUMNS = (
     ("reports", "record_id", "INTEGER"),
     ("medications", "record_id", "INTEGER"),
     ("health_records", "title_locked", "BOOLEAN NOT NULL DEFAULT 0"),
+    # v0.3.1：住院起止日期（一次生病可只住院其中一段时间）
+    ("health_records", "hospital_start_date", "DATE"),
+    ("health_records", "hospital_end_date", "DATE"),
 )
 
 
