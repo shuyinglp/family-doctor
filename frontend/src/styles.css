@@ -165,6 +165,21 @@ a:hover{text-decoration:underline}
 .table td.r,.table th.r{text-align:right}
 .table tr.needs-confirm{background:rgba(162,96,15,.06)}
 .table tr.needs-confirm td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
+/* 校对联动：左右两侧同一字段 id 的行高亮 */
+.proof-row{cursor:pointer;transition:background .15s ease}
+.proof-row:hover{background:rgba(31,27,22,.03)}
+.proof-row.proof-focus{background:var(--accent-soft)!important;box-shadow:inset 2px 0 0 var(--accent)}
+.paper table tr.proof-row td{border-bottom:1px solid var(--line)}
+.paper table tr.proof-row.proof-focus{outline:2px solid var(--accent);outline-offset:-2px;scroll-margin-top:24px}
+/* 左侧报告与右侧校对卡片同高、各自内部滚动 */
+.proof .paper{height:calc(100vh - 170px);min-height:420px;overflow:auto}
+.proof-side .card{height:calc(100vh - 170px);min-height:420px;overflow:auto}
+@media (max-width:900px){.proof .paper,.proof-side .card{height:auto;max-height:none;overflow:visible}}
+.proof-locate{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-left:4px;border:0;background:transparent;color:var(--muted);border-radius:5px;vertical-align:middle;cursor:pointer;padding:0}
+.proof-locate:hover{background:var(--accent-soft);color:var(--accent-ink)}
+.proof-locate-cell{text-align:right;width:34px;padding-left:0!important}
+.proof-reason{display:block;font-size:10px;color:var(--warn);line-height:1.3;margin-top:2px;white-space:normal}
+.paper table .proof-reason{display:inline-block;margin:0 0 0 6px;padding:0 4px;border-radius:4px;background:rgba(162,96,15,.12)}
 
 /* ── Timeline ────────────────────────────────────────────────────── */
 .tl-group{margin-bottom:24px}
@@ -1148,3 +1163,10 @@ label.full{flex-basis:100%}
 .ck-progress-pct{color:var(--muted)}
 .ck-progress-track{height:6px;border-radius:999px;background:var(--line);overflow:hidden}
 .ck-progress-track i{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .22s ease}
+/* 校对页：已确认分组 / 已全部入库状态 */
+.proof-all-done{display:flex;align-items:center;gap:6px;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(22,163,74,.10);color:#127a39;font-size:12px}
+.proof-all-done .icon{color:#127a39}
+.proof-done-mark{display:inline-block;margin-left:6px;padding:0 4px;border-radius:4px;background:rgba(22,163,74,.12);color:#127a39;font-size:10px;line-height:1.5}
+.proof-ok-mark{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:rgba(22,163,74,.12);color:#127a39}
+.proof-row.proof-confirmed{background:rgba(22,163,74,.04)}
+.proof-done-state{display:inline-flex;align-items:center;gap:4px;padding:0 8px;height:30px;border-radius:8px;background:rgba(22,163,74,.10);color:#127a39;font-size:12px}

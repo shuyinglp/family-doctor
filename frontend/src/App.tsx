@@ -999,8 +999,9 @@ export default function App() {
   const [checkedFields, setCheckedFields] = useState<number[]>([])
   const [proofDate, setProofDate] = useState('')
   const [confirmResult, setConfirmResult] = useState<ConfirmResult | null>(null)
-  const [activePGroup, setActivePGroup] = useState<'need' | 'ok' | 'desc'>('need')
+  const [activePGroup, setActivePGroup] = useState<'need' | 'done' | 'ok' | 'desc'>('need')
   const [descOpen, setDescOpen] = useState(false)
+  const [proofFocusId, setProofFocusId] = useState<number | null>(null)
   const [printSheet, setPrintSheet] = useState(false)
   const [previewDoc, setPreviewDoc] = useState<ViewDoc | null>(null)
   const [insights, setInsights] = useState<Insight[]>([])
@@ -1163,10 +1164,9 @@ export default function App() {
         ])
         setReports(reportList)
         setObservations(obsLists.flat())
-        const pending = reportList.filter((r) => r.parse_status !== 'indexed')
-        const fieldLists = await Promise.all(pending.map((r) => api<ExtractedField[]>(`/reports/${r.id}/fields`).catch(() => [] as ExtractedField[])))
+        // 待确认数 = 未确认的需确认字段（后端 pending_confirm），已入库的报告若有遗漏也会提示
         const counts: Record<number, number> = {}
-        pending.forEach((r, i) => { counts[r.id] = fieldLists[i].filter((f) => f.group === 'needs_confirm').length })
+        reportList.forEach((r) => { counts[r.id] = r.pending_confirm ?? 0 })
         setReportFieldCounts(counts)
       }
       if (target === 'ai') {
@@ -1327,7 +1327,8 @@ export default function App() {
       setProofFields(fields)
       setProofJob(job)
       setProofSummaries(summaries)
-      setCheckedFields(fields.filter((f) => f.group === 'recognized').map((f) => f.id))
+      // 默认勾选已识别 + 已确认（已入库）字段；需确认项保持未勾选，便于一眼看出还差哪些没确认
+      setCheckedFields(fields.filter((f) => f.group === 'recognized' || f.group === 'confirmed').map((f) => f.id))
       setProofDate((prev) => prev || proofReport?.report_date || '')
     } catch (e) { setError((e as Error).message) }
   }
@@ -1340,6 +1341,7 @@ export default function App() {
     setConfirmResult(null)
     setActivePGroup('need')
     setDescOpen(false)
+    setProofFocusId(null)
     setError('')
     setPage('proof')
     void loadProof(report.id)
@@ -1376,6 +1378,7 @@ export default function App() {
     if (!fields.length) { setError('请至少勾选一项有效指标'); return }
     if (!proofDate) { setError('请填写检查日期后再入库（不会自动使用导入当天）'); return }
     try {
+      const backfilling = proofReport.parse_status === 'indexed'
       const result = await api<ConfirmResult>(
         `/reports/${proofReport.id}/confirm`,
         jsonInit('POST', { fields, report_date: proofDate }),
@@ -1387,6 +1390,15 @@ export default function App() {
         .then((created) => setSummary((prev) => created.member_id === memberId ? created : prev))
         .catch(() => undefined)
       void load('reports')
+      // 已入库报告补确认：不弹「已入库成功」，就地刷新校对页，字段移到「已确认」分组
+      if (backfilling) {
+        const updated = await api<Report>(`/reports/${proofReport.id}`).catch(() => ({ ...proofReport, pending_confirm: 0 }))
+        setProofReport(updated)
+        setConfirmResult(null)
+        await loadProof(proofReport.id)
+        setActivePGroup(updated.pending_confirm && updated.pending_confirm > 0 ? 'need' : 'done')
+        setNotice(`已确认并入库 ${result.inserted} 项，剩余待确认 ${updated.pending_confirm ?? 0} 项`)
+      }
     } catch (e) { setError((e as Error).message) }
   }
 
@@ -2773,8 +2785,12 @@ export default function App() {
           return <tr key={r.id}>
             <td>{r.original_name}</td><td>{r.report_type}{r.report_type_source === 'auto' || r.report_type_source === 'llm' ? <span className="muted" style={{ fontSize: 11 }}> · 自动</span> : r.report_type_source === 'manual' ? <span className="muted" style={{ fontSize: 11 }}> · 人工</span> : null}{r.report_type === '其他' && <span className="tag warn" style={{ marginLeft: 4 }}>待确认</span>}</td><td className="num">{r.report_date || '—'}</td>
             <td className="num">{observations.filter((o) => o.report_id === r.id).length}</td>
-            <td>{r.parse_status === 'indexed' ? <span className="tag">已入库</span> : <span className="tag warn">{pendingCount} 项待确认</span>}</td>
-            <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? '查看' : '校对'}</button> <button className="btn sm danger" onClick={() => deleteReport(r)}>删除</button></td>
+            <td>{r.parse_status === 'indexed'
+              ? pendingCount > 0
+                ? <><span className="tag">已入库</span><span className="tag warn" style={{ marginLeft: 4 }} title="这些字段当时没有勾选入库，可进入校对页补确认">还有 {pendingCount} 项待确认</span></>
+                : <span className="tag">已入库 · 全部已确认</span>
+              : <span className="tag warn">{pendingCount} 项待确认</span>}</td>
+            <td className="r"><button className="btn sm" onClick={() => openProof(r)}>{r.parse_status === 'indexed' ? (pendingCount > 0 ? '查看/补确认' : '查看') : '校对'}</button> <button className="btn sm danger" onClick={() => deleteReport(r)}>删除</button></td>
           </tr>
         })}
         {list.length === 0 && <tr><td colSpan={6} className="muted">还没有报告，<button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setCkModalOpen(true)}>去「常规体检」</button></td></tr>}
@@ -2787,9 +2803,56 @@ export default function App() {
     血清尿酸: 'UA', 甘油三酯: 'TG', 尿素: 'UREA', 糖化血红蛋白: 'HBA1C', 收缩压: 'SBP', 舒张压: 'DBP',
   }
 
+  // 字段「需要确认」的原因（与后端 classify_field 判定一致）
+  function confirmReason(f: ExtractedField): string {
+    if (f.group === 'confirmed') {
+      const built: string[] = []
+      if (f.flag === 'high') built.push('偏高')
+      else if (f.flag === 'low') built.push('偏低')
+      else if (f.flag === 'borderline') built.push('位于上界')
+      if (f.confidence < 0.6) built.push('低置信度')
+      return built.length ? `已确认入库（${built.join('、')}）` : '已确认入库'
+    }
+    if (f.group !== 'needs_confirm') return ''
+    const reasons: string[] = []
+    if (f.flag === 'high' || f.flag === 'low' || f.flag === 'borderline') reasons.push('异常项，需确认数值')
+    if (f.confidence < 0.6) reasons.push('识别置信度低')
+    if (f.ref_text && !/[0-9]/.test(f.ref_text)) reasons.push('参考区间解析失败')
+    if (reasons.length === 0) reasons.push('需人工确认')
+    return reasons.join('；')
+  }
+
+  // 校对联动：点击/悬停某字段 → 左右两侧对应行高亮并滚动到可见
+  // 只滚动左右两侧各自的内部容器，不滚动整个页面（保持两侧同屏可见）
+  function scrollRowIntoNearestBox(el: HTMLElement | null) {
+    if (!el) return
+    const box = el.closest('.paper, .proof-side .card') as HTMLElement | null
+    if (!box) return
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+    const bottom = top + el.offsetHeight
+    if (top < box.scrollTop + 8) box.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' })
+    else if (bottom > box.scrollTop + box.clientHeight - 8) box.scrollTo({ top: bottom - box.clientHeight + 8, behavior: 'smooth' })
+  }
+
+  function focusProofField(id: number, scroll = true) {
+    setProofFocusId(id)
+    if (!scroll) return
+    window.requestAnimationFrame(() => {
+      document.querySelectorAll(`.proof .proof-row[data-field-id="${id}"]`).forEach((n) => scrollRowIntoNearestBox(n as HTMLElement))
+    })
+  }
+
+  function proofLocateBtn(f: ExtractedField, label: string) {
+    return <button type="button" className="proof-locate" title={`定位到${label}中的「${f.item_name}」`} aria-label={`定位到${label}`}
+      onClick={(e) => { e.stopPropagation(); focusProofField(f.id) }}>
+      <Icon name="search" style={{ width: 13, height: 13 }} />
+    </button>
+  }
+
   function confTag(f: ExtractedField) {
     const cls = f.confidence_label.startsWith('高') ? 'hi' : f.confidence_label.startsWith('中') ? 'mid' : 'lo'
-    return <span className={`conf-tag ${cls}`}>{f.confidence_label}</span>
+    const reason = confirmReason(f)
+    return <span className={`conf-tag ${cls}`} title={reason || '置信度 ≥ 0.6，且非异常项'}>{f.confidence_label}</span>
   }
 
   function proofFlag(f: ExtractedField) {
@@ -2799,15 +2862,20 @@ export default function App() {
     return null
   }
 
-  function proofTable(list: ExtractedField[]) {
+  function proofTable(list: ExtractedField[], readonly = false) {
     return <table className="table"><thead><tr><th style={{ width: 28 }}></th><th>项目</th><th>结果</th><th>参考区间</th><th className="r">置信度</th></tr></thead><tbody>
-      {list.map((f) => <tr key={f.id} className={f.group === 'needs_confirm' ? 'needs-confirm' : ''}>
-        <td><input type="checkbox" className="cb proof-cb" checked={checkedFields.includes(f.id)} onChange={(e) => setCheckedFields((ids) => e.target.checked ? [...ids, f.id] : ids.filter((id) => id !== f.id))} /></td>
-        <td><input value={f.item_name} onChange={(e) => updateProofField(f.id, 'item_name', e.target.value)} style={{ width: 126, height: 28 }} />{FIELD_CODES[f.item_name] && <span className="item-code">{FIELD_CODES[f.item_name]}</span>}</td>
-        <td className="num"><input value={f.value_raw} onChange={(e) => updateProofField(f.id, 'value_raw', e.target.value)} style={{ width: 58, height: 28 }} /> {proofFlag(f)}
+      {list.map((f) => <tr key={f.id} data-field-id={f.id}
+        className={`proof-row${f.group === 'needs_confirm' ? ' needs-confirm' : ''}${f.group === 'confirmed' ? ' proof-confirmed' : ''}${proofFocusId === f.id ? ' proof-focus' : ''}`}
+        onClick={() => focusProofField(f.id)}
+        onMouseEnter={() => setProofFocusId(f.id)}>
+        {readonly
+          ? <td><span className="proof-ok-mark" title="已确认入库"><Icon name="check" style={{ width: 13, height: 13 }} /></span></td>
+          : <td><input type="checkbox" className="cb proof-cb" checked={checkedFields.includes(f.id)} onChange={(e) => setCheckedFields((ids) => e.target.checked ? [...ids, f.id] : ids.filter((id) => id !== f.id))} /></td>}
+        <td>{readonly ? <>{f.item_name}{FIELD_CODES[f.item_name] && <span className="item-code">{FIELD_CODES[f.item_name]}</span>}</> : <><input value={f.item_name} onChange={(e) => updateProofField(f.id, 'item_name', e.target.value)} style={{ width: 106, height: 28 }} />{FIELD_CODES[f.item_name] && <span className="item-code">{FIELD_CODES[f.item_name]}</span>}</>}{proofLocateBtn(f, '左侧报告')}</td>
+        <td className="num">{readonly ? <>{f.value_raw} {proofFlag(f)}</> : <><input value={f.value_raw} onChange={(e) => updateProofField(f.id, 'value_raw', e.target.value)} style={{ width: 58, height: 28 }} /> {proofFlag(f)}</>}
           {f.unit_convert_note && <span className="muted" style={{ display: 'block', fontSize: 11 }} title={f.unit_convert_note}>已换算为 {f.analysis_unit}</span>}</td>
-        <td><input value={f.ref_text} onChange={(e) => updateProofField(f.id, 'ref_text', e.target.value)} style={{ width: 92, height: 28 }} /></td>
-        <td className="r">{confTag(f)}</td>
+        <td>{readonly ? <span className="num muted">{f.ref_text || '—'}</span> : <input value={f.ref_text} onChange={(e) => updateProofField(f.id, 'ref_text', e.target.value)} style={{ width: 92, height: 28 }} />}</td>
+        <td className="r"><span className="proof-conf-cell">{readonly ? <span className="conf-tag hi">{confirmReason(f)}</span> : confTag(f)}{f.group === 'needs_confirm' && confirmReason(f) && <span className="proof-reason">{confirmReason(f)}</span>}</span></td>
       </tr>)}
       {list.length === 0 && <tr><td colSpan={5} className="muted">该分组暂无字段</td></tr>}
     </tbody></table>
@@ -2827,6 +2895,7 @@ export default function App() {
     const needsConfirm = proofFields.filter((f) => f.group === 'needs_confirm')
     const recognized = proofFields.filter((f) => f.group === 'recognized')
     const descriptive = proofFields.filter((f) => f.group === 'descriptive')
+    const confirmed = proofFields.filter((f) => f.group === 'confirmed')
     const proofMember = members.find((m) => m.id === proofReport.member_id)
     const pageNo = proofFields.find((f) => f.page_no)?.page_no ?? 1
     const sourceTag = proofJob?.source === 'llm' ? 'AI 识别' : '本地规则识别'
@@ -2879,9 +2948,14 @@ export default function App() {
             <span>姓名：{proofMember?.name || '未指定'}</span><span>性别：{proofMember?.gender || '—'}</span>
             <span>年龄：{proofMember?.birth_date ? ageText(proofMember.birth_date) : '—'}</span><span className="num">日期：{proofDate || '待确认'}</span>
           </div>
-          <table><thead><tr><th>项目</th><th>结果</th><th>单位</th><th>参考区间</th></tr></thead><tbody>
-            {proofFields.map((f) => <tr key={f.id}><td>{f.item_name}</td><td className="num">{f.value_raw}</td><td>{f.unit}</td><td className="num muted">{f.ref_text || '—'}</td></tr>)}
-            {proofFields.length === 0 && <tr><td colSpan={4} className="muted">{parsing ? '正在识别报告内容' : '没有识别到数值指标'}</td></tr>}
+          <table><thead><tr><th>项目</th><th>结果</th><th>单位</th><th>参考区间</th><th style={{ width: 34 }}></th></tr></thead><tbody>
+            {proofFields.map((f) => <tr key={f.id} data-field-id={f.id}
+              className={`proof-row${f.group === 'needs_confirm' ? ' needs-confirm' : ''}${proofFocusId === f.id ? ' proof-focus' : ''}`}
+              onClick={() => focusProofField(f.id)}
+              onMouseEnter={() => setProofFocusId(f.id)}>
+              <td>{f.item_name}{f.group === 'needs_confirm' && <span className="proof-reason" title={confirmReason(f)}>需确认</span>}{f.group === 'confirmed' && <span className="proof-done-mark" title={confirmReason(f)}>已确认</span>}</td><td className="num">{f.value_raw}</td><td>{f.unit}</td><td className="num muted">{f.ref_text || '—'}</td><td className="proof-locate-cell">{proofLocateBtn(f, '右侧校对区')}</td>
+            </tr>)}
+            {proofFields.length === 0 && <tr><td colSpan={5} className="muted">{parsing ? '正在识别报告内容' : '没有识别到数值指标'}</td></tr>}
           </tbody></table>
           <div className="report-summary" style={{ marginTop: 16, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
             <div className="card-head"><h3 className="card-title" style={{ fontSize: 13 }}>报告总结（AI 辅助提取）</h3><span className="spacer" /><span className="tag">自动入档 · 可编辑</span></div>
@@ -2903,25 +2977,41 @@ export default function App() {
         <div className="proof-side">
           <div className="card" style={{ padding: 16 }}>
             <div className="proof-tabs" role="tablist">
-              <button className={activePGroup === 'need' ? 'active' : ''} onClick={() => setActivePGroup('need')} role="tab">需确认<span className="cnt">{needsConfirm.length}</span></button>
+              <button className={activePGroup === 'need' ? 'active' : ''} onClick={() => setActivePGroup('need')} role="tab">待确认<span className="cnt">{needsConfirm.length}</span></button>
+              <button className={activePGroup === 'done' ? 'active' : ''} onClick={() => setActivePGroup('done')} role="tab">已确认<span className="cnt">{confirmed.length}</span></button>
               <button className={activePGroup === 'ok' ? 'active' : ''} onClick={() => setActivePGroup('ok')} role="tab">已识别<span className="cnt">{recognized.length}</span></button>
               <button className={activePGroup === 'desc' ? 'active' : ''} onClick={() => setActivePGroup('desc')} role="tab">描述性<span className="cnt">{descriptive.length}</span></button>
             </div>
+            {proofReport.parse_status === 'indexed' && needsConfirm.length === 0 && (
+              <div className="proof-all-done"><Icon name="check" style={{ width: 14, height: 14 }} /><span>本报告已入库，所有需确认字段都已确认（{confirmed.length} 项）</span></div>
+            )}
             <div className="proof-tools">
               <button className="btn sm" onClick={() => { setCheckedFields(recognized.map((f) => f.id)); setActivePGroup('ok') }}>全选已识别</button>
               <button className="btn sm" title="高置信（≥0.85）且非异常的字段自动通过，只保留异常与低置信字段人工确认" onClick={() => { setCheckedFields(proofFields.filter((f) => !f.descriptive && f.confidence >= 0.85 && f.flag !== 'high' && f.flag !== 'low').map((f) => f.id)); setActivePGroup('need') }}>批量通过高置信（≥85%）</button>
               <button className="btn sm" onClick={() => { setCheckedFields(needsConfirm.filter((f) => f.flag !== 'normal').map((f) => f.id)); setActivePGroup('need') }}>仅确认异常</button>
               <span className="proof-progress"><strong id="proof-count">{checkedFields.length}</strong> / {proofFields.filter((f) => !f.descriptive).length} 已勾选</span>
+              {confirmed.length > 0 && <span className="muted" style={{ fontSize: 11, marginLeft: 8 }}>其中 {confirmed.length} 项已确认入库</span>}
             </div>
             <div className={activePGroup === 'need' ? 'pgroup active' : 'pgroup'}>{proofTable(needsConfirm)}</div>
+            <div className={activePGroup === 'done' ? 'pgroup active' : 'pgroup'}>
+              <p className="muted" style={{ margin: '0 0 8px', fontSize: 11 }}>已确认并入库（或无需入库）的字段，只读展示；「已确认」表示它不会再被判为待确认。</p>
+              {proofTable(confirmed, true)}
+            </div>
             <div className={activePGroup === 'ok' ? 'pgroup active' : 'pgroup'}>{proofTable(recognized)}</div>
             <div className={activePGroup === 'desc' ? 'pgroup active' : 'pgroup'}>
               <div className="desc-fold"><Icon name="down" /><span className="grow">描述性内容 {descriptive.length} 项（阴性 / 未见明显异常等）· 默认折叠，不生成指标</span><button className="btn sm" onClick={() => setDescOpen((v) => !v)}>{descOpen ? '收起' : '展开'}</button></div>
               {descOpen && <div style={{ marginTop: 10 }}>{descTable(descriptive)}<p className="muted" style={{ fontSize: 11 }}>如需保留为记录，可手动提升为指标；默认不进入指标表。</p></div>}
             </div>
-            <div className="proof-actions"><button className="btn sm" onClick={() => setPage('reports')}>返回列表</button><button className="btn sm accent" onClick={confirmProof} disabled={parsing || checkedFields.length === 0}><Icon name="check" />确认入库</button></div>
+            <div className="proof-actions">
+              <button className="btn sm" onClick={() => setPage('reports')}>返回列表</button>
+              {needsConfirm.length > 0
+                ? <button className="btn sm accent" onClick={confirmProof} disabled={parsing || checkedFields.length === 0}><Icon name="check" />{proofReport.parse_status === 'indexed' ? '确认并补入库' : '确认入库'}</button>
+                : proofReport.parse_status === 'indexed'
+                  ? <span className="proof-done-state"><Icon name="check" style={{ width: 14, height: 14 }} />已全部入库</span>
+                  : null}
+            </div>
           </div>
-          <div className="disclaimer">异常项与低置信度字段需人工确认；已识别项默认勾选；描述性内容不生成指标。确认前不会进入时间线。</div>
+          <div className="disclaimer">异常项与低置信度字段需人工确认；已识别项默认勾选；描述性内容不生成指标。已确认入库的字段列在「已确认」分组，不会再被提示待确认。</div>
         </div>
       </div>
     </>

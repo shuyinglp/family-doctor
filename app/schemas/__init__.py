@@ -64,6 +64,8 @@ class ReportOut(ORMModel):
     # v0.3.0：所属健康记录（每日体检/生病记录），为空=未归类
     record_id: int | None = None
     created_at: datetime
+    # 待处理字段数：分组为 needs_confirm 且尚未确认（入库）的字段数；0=无待确认
+    pending_confirm: int = 0
 
 
 class ReportPatch(BaseModel):
@@ -423,7 +425,7 @@ class ExtractedFieldOut(ORMModel):
     needs_confirm: bool = False
     descriptive: bool = False
     confidence_label: str = "高"
-    group: str = "recognized"  # needs_confirm | recognized | descriptive
+    group: str = "recognized"  # needs_confirm | recognized | descriptive | confirmed（已确认/已入库）
     # FR-14：换算提示（校对页展示"原文 mg/dL，已换算为 mmol/L"）
     analysis_unit: str | None = None
     unit_convert_note: str = ""

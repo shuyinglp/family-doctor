@@ -22,6 +22,8 @@ export interface Report {
   report_date: string | null
   original_name: string
   parse_status: string
+  /** 该报告未确认（待处理）字段数：未入库的需确认项 */
+  pending_confirm?: number
   page_count?: number | null
   created_at: string
 }
@@ -109,7 +111,7 @@ export interface ExtractedField {
   needs_confirm: boolean
   descriptive: boolean
   confidence_label: string
-  group: 'needs_confirm' | 'recognized' | 'descriptive'
+  group: 'needs_confirm' | 'recognized' | 'descriptive' | 'confirmed'
   /** FR-14：换算提示 */
   analysis_unit?: string | null
   unit_convert_note?: string

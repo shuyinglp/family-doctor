@@ -46,12 +46,39 @@ def _parse_date(value: str) -> date | None:
         raise HTTPException(status_code=400, detail="报告日期格式应为 YYYY-MM-DD") from exc
 
 
+def _pending_confirm_counts(db: Session, report_ids: list[int]) -> dict[int, int]:
+    """每份报告「需确认且尚未确认」的字段数（未入库的需确认项）。
+    已确认的字段（用户校对后入库/自动入库）不再计入。"""
+    if not report_ids:
+        return {}
+    rows = (
+        db.query(ParseJob.report_id, ExtractedField)
+        .join(ExtractedField, ExtractedField.job_id == ParseJob.id)
+        .filter(ParseJob.report_id.in_(report_ids), ExtractedField.confirmed.is_(False))
+        .all()
+    )
+    counts: dict[int, int] = {rid: 0 for rid in report_ids}
+    for rid, f in rows:
+        tags = classify_field(f.item_name, f.value_raw, f.unit, f.ref_text, f.flag, f.confidence)
+        # 与校对页分组口径一致：描述性字段归 descriptive，不算「待确认」
+        if tags.get("needs_confirm") and not tags.get("descriptive"):
+            counts[rid] = counts.get(rid, 0) + 1
+    return counts
+
+
 @router.get("", response_model=list[ReportOut])
 def list_reports(member_id: int | None = None, db: Session = Depends(get_db)):
     query = db.query(Report)
     if member_id is not None:
         query = query.filter(Report.member_id == member_id)
-    return query.order_by(Report.report_date.desc(), Report.id.desc()).all()
+    reports = query.order_by(Report.report_date.desc(), Report.id.desc()).all()
+    counts = _pending_confirm_counts(db, [r.id for r in reports])
+    out = []
+    for r in reports:
+        item = ReportOut.model_validate(r)
+        # 报告未解析完成时不计待确认（正在识别中）
+        out.append(item.model_copy(update={"pending_confirm": counts.get(r.id, 0) if r.parse_status not in ("queued", "running") else 0}))
+    return out
 
 
 @router.post("/preview", response_model=ReportPreviewOut)
@@ -730,7 +757,11 @@ def get_report(report_id: int, db: Session = Depends(get_db)):
     report = db.get(Report, report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="报告不存在")
-    return report
+    item = ReportOut.model_validate(report)
+    if report.parse_status in ("queued", "running"):
+        return item
+    counts = _pending_confirm_counts(db, [report.id])
+    return item.model_copy(update={"pending_confirm": counts.get(report.id, 0)})
 
 
 @router.get("/{report_id}/impact")
@@ -795,6 +826,10 @@ def get_extracted_fields(report_id: int, db: Session = Depends(get_db)):
     out = []
     for f in sorted(fields, key=sort_key):
         tags = classify_field(f.item_name, f.value_raw, f.unit, f.ref_text, f.flag, f.confidence)
+        # 已确认的字段不再属于「需确认」：group=confirmed，needs_confirm=False，
+        # 前端据此显示「已确认」状态（入库后重新查看不会被再次当成待确认）。
+        if f.confirmed:
+            tags = {**tags, "group": "confirmed", "needs_confirm": False}
         out.append(ExtractedFieldOut.model_validate(f).model_copy(update=tags))
     return out
 
