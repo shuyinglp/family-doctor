@@ -48,6 +48,8 @@ export interface ReportBrief {
   file_url: string
   /** 用户体验5：该报告的指标名清单（时间线关键字搜索用） */
   item_names?: string[]
+  /** v0.3.3 时间线异常胶囊：高/低异常指标清单（最多 6 条） */
+  abnormal_items?: { name: string; value: string; unit: string; flag: string }[]
   summaries: {
     id: number
     summary_type: 'overall' | 'abnormal' | 'followup'

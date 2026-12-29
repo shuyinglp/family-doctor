@@ -1355,3 +1355,108 @@ label.full{flex-basis:100%}
 .member-attention .num.accent{color:var(--accent-ink)}
 .member-attention .att-arrow{font-weight:500}
 .member-attention .att-date{color:var(--muted)}
+
+/* ═══════════════ v0.3.3 健康时间线重设计（对齐 prototype/timeline-redesign.html） ═══════════════ */
+:root{ --chronic:#c26a1f; --chronic-soft:rgba(194,106,31,.10); }
+.tag.chronic{background:var(--chronic-soft);color:var(--chronic)}
+/* 顶栏筛选条改为与页头同宽（页面不再限宽），响应式下保持吸顶 */
+/* 单栏布局：页头 → 筛选 → 长期区 → 年份卡 */
+.tl-layout{display:block}
+.tl-chronic-wrap{margin-bottom:16px}
+.tl-chronic-head{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.tl-chronic-head b{font-size:13px;color:var(--chronic)}
+.tl-chronic-head span{font-size:12px;color:var(--muted)}
+.tl-chronic-head i{font-style:normal;font-size:11px;color:var(--muted);margin-left:auto}
+/* 年份卡：一张卡包住年份列 + 内容列（背景/边框/圆角在 .tl-year 上） */
+.tl-year{position:relative;display:grid;grid-template-columns:76px minmax(0,1fr);gap:0 24px;padding:14px 16px 14px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
+.tl-year:last-child{margin-bottom:0}
+.tl-year-chronic .tl-year-num{font-size:25px;font-weight:700}
+.tl-year-side{position:relative;display:flex;flex-direction:column;align-items:flex-end;padding-top:2px;padding-left:16px}
+.tl-year-num{font-family:var(--mono);font-size:25px;line-height:1;font-weight:700;color:var(--text);letter-spacing:-.02em;white-space:nowrap}
+.tl-year-num small{display:block;font-family:inherit;font-size:11px;font-weight:400;color:var(--muted);margin-top:6px;letter-spacing:.05em}
+.tl-year-axis{position:absolute;right:-11px;top:6px;bottom:14px;width:2px;border-radius:2px;background:linear-gradient(180deg, rgba(47,107,90,.55), rgba(47,107,90,.18))}
+.tl-year-dot{position:absolute;right:-15px;top:8px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--accent);z-index:1}
+.tl-year-body{min-width:0;display:flex;flex-direction:column;gap:14px}
+.tl-month-block{min-width:0}
+.tl-month-label{display:flex;align-items:center;gap:10px;margin:0 0 7px}
+.tl-month-label b{font-size:13px;font-weight:600;color:var(--text)}
+.tl-month-label span{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.tl-month-label:after{content:"";flex:1;height:1px;background:linear-gradient(90deg, rgba(31,27,22,.08), rgba(31,27,22,0))}
+.tl-month-label.cross b{color:var(--accent-ink)}
+.tl-month-label em{font-style:normal;font-size:11px;height:19px;padding:0 7px;border-radius:5px;background:var(--accent-soft);color:var(--accent-ink);display:inline-flex;align-items:center}
+.tl-month-nodes{display:flex;flex-direction:column;gap:10px}
+.tl-month-nodes .tl-item::before{display:none}
+/* 卡片三层：日期列 / 标题行 / 关键事实 + 异常胶囊 */
+.tl-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:14px;align-items:flex-start;transition:border-color .14s var(--ease), background-color .14s var(--ease)}
+.tl-card:hover{border-color:var(--raised-2);background:#fff}
+.tl-card.sick{border-left:3px solid var(--negative);padding-left:0}
+.tl-card.checkup{border-left:3px solid var(--accent);padding-left:0}
+.tl-card.chronic{border-left:3px solid var(--chronic);padding-left:0}
+.tl-card.open{border-color:rgba(47,107,90,.35);background:#fff}
+.tl-date{width:68px;flex:none;color:var(--muted);font-size:12px;font-family:var(--mono);line-height:1.35;text-align:right;padding-top:2px}
+.tl-date b{display:block;font-size:14px;font-weight:500;color:var(--text-2);white-space:nowrap}
+.tl-date i{font-style:normal;font-size:11px}
+.tl-body{flex:1;min-width:0}
+.tl-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tl-title-row h3,.tl-title{font-size:15px;font-weight:700;line-height:1.35;margin:0}
+.tl-span{font-family:var(--mono);font-size:12px;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:1px 8px;white-space:nowrap}
+.tl-fact{font-size:12.5px;color:var(--text-2);display:inline;margin-top:5px}
+.tl-fact b{font-weight:600;color:var(--text)}
+.tl-abn{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:8px;vertical-align:middle}
+.abn-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:4px;background:rgba(177,59,50,.09);color:var(--negative);font-size:12px;font-weight:500}
+.abn-pill.more{background:var(--raised);color:var(--text-2);font-weight:500}
+/* 右侧操作列：进行中（按钮左边）+ 展开按钮，固定右对齐 → 跨卡对齐成一竖列 */
+.tl-actions{flex:none;display:flex;align-items:center;gap:8px;align-self:center}
+.tl-actions .tl-open-btn{margin-top:0}
+.tl-state{flex:none;width:52px;display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;font-size:12px;color:var(--warn);font-weight:500;white-space:nowrap}
+.tl-state .st-dot{width:7px;height:7px;border-radius:50%;background:var(--warn)}
+.tl-open-btn{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text-2);font-size:12px;white-space:nowrap;transition:background-color .14s var(--ease)}
+.tl-open-btn:hover{background:var(--raised);color:var(--text)}
+.tl-open-btn .chev{display:inline-block;transition:transform .18s var(--ease)}
+.tl-card.open .tl-open-btn .chev{transform:rotate(180deg)}
+/* 展开区：病历内页，虚线/浅底分模块 */
+.tl-detail{display:none;margin:-4px 0 4px;padding:14px 16px 16px;background:var(--raised);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
+.tl-detail.open{display:block}
+.tl-detail-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.tl-detail-head b{font-size:13px}
+.tl-sec{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 14px 4px;margin-bottom:10px}
+.tl-sec:last-child{margin-bottom:0}
+.tl-sec-head{display:flex;align-items:center;gap:8px;padding:2px 0 8px;border-bottom:1px dashed var(--line);margin-bottom:4px}
+.tl-sec-head .t{font-size:13px;font-weight:600}
+.tl-sec-head .n{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--raised);border-radius:8px;padding:0 6px;line-height:18px}
+.tl-sec-head .spacer{flex:1}
+.tl-sec-head .hint{font-size:11px;color:var(--muted)}
+.tl-row{display:flex;align-items:flex-start;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.tl-row:last-child{border-bottom:0}
+.tl-row .tl-date{width:46px;padding-top:1px;text-align:left}
+.tl-row .grow{flex:1;min-width:0}
+.tl-row .row-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:500}
+.tl-row .row-sub{display:block;font-size:12px;color:var(--muted);margin-top:1px;overflow-wrap:anywhere}
+.tl-row .link-view{font-size:12px;color:var(--accent-ink);white-space:nowrap;padding-top:2px}
+.tl-row .link-view:hover{text-decoration:underline}
+.tl-sec.hosp{border-color:rgba(177,59,50,.22);background:rgba(177,59,50,.035)}
+.tl-sec.hosp .tl-sec-head .t{color:var(--negative)}
+.tl-summary-fold{border:1px solid var(--line);border-radius:10px;background:var(--card);margin-bottom:10px}
+.tl-summary-fold summary{padding:10px 14px;font-size:13px;font-weight:600;cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.tl-summary-fold summary::-webkit-details-marker{display:none}
+.tl-summary-fold summary:after{content:"▾";margin-left:auto;color:var(--muted);font-size:12px}
+.tl-summary-fold .fold-body{padding:0 14px 12px;font-size:12.5px;color:var(--text-2)}
+.tl-summary-fold .fold-body p{margin:0 0 8px}
+.tl-summary-fold .fold-body p:last-child{margin:0}
+.tl-summary-fold .fold-label{font-size:11px;color:var(--muted);margin-bottom:2px}
+.tl-detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tl-empty-hint{font-size:12px;color:var(--muted);padding:6px 0 8px}
+/* 窄屏：#tl-year 两列收窄 */
+@media (max-width:1100px){
+  .tl-year{grid-template-columns:44px minmax(0,1fr);gap:0 14px}
+  .tl-year-num{font-size:21px}
+  .tl-year-axis{right:-9px}
+  .tl-year-dot{right:-13px}
+}
+
+/* v0.3.3 用药/手术行：内容统一到一行（日期区间列 + 单行内容） */
+.tl-row-extra{font-weight:400;font-size:12px;color:var(--muted)}
+.tl-row-extra + .tl-row-extra::before{content:"· ";color:var(--muted)}
+
+/* v0.3.3 用药行：时间段右对齐（与住院「住院期间 12-11 ～ 12-13」同位置） */
+.tl-row .tl-row-period{display:block;margin-top:4px;font-size:11px;color:var(--muted);text-align:right}

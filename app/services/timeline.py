@@ -363,6 +363,26 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
         names = item_names_map.setdefault(row[0], [])
         if row[1] and row[1] not in names:
             names.append(row[1])
+    # v0.3.3 时间线异常胶囊：每份报告的高/低异常指标（名称 + 原文值 + 单位 + 方向），最多 6 条
+    abnormal_items_map: dict[int, list[dict[str, Any]]] = {rid: [] for rid in ids}
+    for row in db.execute(
+        select(
+            Observation.report_id,
+            Observation.item_name,
+            Observation.value_raw,
+            Observation.unit,
+            Observation.flag,
+        )
+        .where(
+            Observation.report_id.in_(ids),
+            Observation.superseded_by_id.is_(None),
+            Observation.flag.in_(["high", "low"]),
+        )
+        .order_by(Observation.report_id, Observation.id)
+    ).all():
+        items = abnormal_items_map.setdefault(row[0], [])
+        if len(items) < 6:
+            items.append({"name": row[1], "value": row[2], "unit": row[3] or "", "flag": row[4]})
     summary_order = {"overall": 0, "abnormal": 1, "followup": 2}
     for row in db.execute(select(ReportSummary).where(ReportSummary.report_id.in_(ids))).scalars().all():
         summary_map[row.report_id].append({
@@ -398,6 +418,7 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
             "file_url": f"/api/reports/{report.id}/file",
             "summaries": summary_map.get(report.id, []),
             "item_names": item_names_map.get(report.id, []),
+            "abnormal_items": abnormal_items_map.get(report.id, []),
         }
     return briefs
 
@@ -526,6 +547,11 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     def _is_main_node(n: TimelineNode) -> bool:
         if n.node_kind == "episode":
             return True
+        # 子记录类型（用药 / 手术）一律是健康记录卡片里的子项，不占主轴。
+        # 必须先判：create_procedure / attach_medication 派生节点时也会写 record_id=rec.id，
+        # 不能让下面的 record_id 分支提前放行。
+        if n.event_type in ("medication", "surgery"):
+            return False
         # 报告节点若本身就是某条健康记录的主节点（record.timeline_node_id == n.id）→ 主轴保留，由记录卡片代表
         if n.id in _hr_node_ids:
             return True
@@ -537,8 +563,6 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
                 return False
             if n.record_id is not None:
                 return False
-        if n.event_type in ("medication", "surgery"):
-            return False
         return True
 
     nodes = [n for n in nodes if _is_main_node(n)]

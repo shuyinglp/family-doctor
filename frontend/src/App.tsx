@@ -2436,7 +2436,7 @@ export default function App() {
         <button className="member-stat s-acc" onClick={() => setPage('timeline')}>
           <span className="member-stat-k"><span className="dot acc" />健康记录</span>
           <span className="member-stat-v"><b>{blockCount}</b><small>条{recentNodes[0]?.date ? ` · 最近 ${recentNodes[0].date}` : ''}</small></span>
-          <span className="member-stat-s">日常生病 / 常规体检 / 长期性疾病</span>
+          <span className="member-stat-s">日常生病 / 常规体检 / 长期疾病</span>
         </button>
         <button className="member-stat s-acc" onClick={() => setPage('trend')}>
           <span className="member-stat-k"><span className="dot acc" />体检次数</span>
@@ -2570,17 +2570,11 @@ export default function App() {
     </>
   }
 
-  // ── 3. 健康时间线 ────────────────────────────────────────────
-  // ── 3. 健康时间线（严格对齐原型 §550-635）──────────────────────
+  // ── 3. 健康时间线（v0.3.3：单栏 · 纸面 · 三层层级 · 展开病历内页，对齐 prototype/timeline-redesign.html）──
   function renderTimeline() {
-    // v0.3.0：时间线统一展示——主轴只放「健康记录」（一次日常生病 / 一次常规体检），
-    // 两类卡片同款（日期列 + 类型标签 + 标题 + 副标题 + 可展开子记录），子记录（报告/用药/手术）收在卡片里不占主轴。
-    // 类型筛选（全部健康记录 / 日常生病 / 常规体检）、子类标签筛选（住院 / 用药 / 手术 / 报告）
-    // 与关键字搜索（标题/机构/摘要/指标名/药名/手术名）都走服务端（q 参数），不再只过滤已加载的 200 条。
     const tlQ = tlQuery.trim().toLowerCase()
     const nodeTags = (n: TimelineNode): string[] => {
       if (n.tags && n.tags.length) return n.tags
-      // 兜底：旧接口不返回 tags 时，按字段派生
       const t: string[] = []
       if (n.is_hospitalized || n.episode_type === 'hospitalization') t.push('hospitalized')
       if ((n.medications && n.medications.length) || (n.med_names && n.med_names.length)) t.push('medication')
@@ -2588,18 +2582,9 @@ export default function App() {
       if (n.report_id != null || (n.reports && n.reports.length) || n.report) t.push('report')
       return t
     }
-    // 服务端已按 q 过滤；这里只在「输入了但请求还没回来」时保留原样展示，避免列表闪空
-    const visibleNodes = timelineNodes
-    const mainNodes = visibleNodes
-    // 方案 C：长期性疾病不按月份铺开——固定在时间线顶部「长期 / 持续中」区展示
+    const mainNodes = timelineNodes
     const chronicNodes = mainNodes.filter((n) => recordKindOf(n) === 'chronic')
     const datedNodes = mainNodes.filter((n) => recordKindOf(n) !== 'chronic')
-    const counts = mainNodes.reduce<Record<string, number>>((acc, n) => {
-      const t = n.record_kind || (n.node_kind === 'episode' ? 'sick' : 'checkup')
-      acc[t] = (acc[t] || 0) + 1
-      return acc
-    }, {})
-    // 子类标签统计（用于筛选条展示「住院 1 / 用药 2」这类数量）
     const tagCounts = mainNodes.reduce<Record<string, number>>((acc, n) => {
       for (const t of nodeTags(n)) acc[t] = (acc[t] || 0) + 1
       return acc
@@ -2621,7 +2606,6 @@ export default function App() {
       }
       entry.nodes.push(n)
     }
-    // 时间段跨月：把所在月份标签写成「8 – 9 月」+ 跨月角标（挂起始月，起始月不存在时用结束月）
     for (const n of datedNodes) {
       if (n.node_kind !== 'episode') continue
       const sd = n.start_date || ''
@@ -2645,7 +2629,6 @@ export default function App() {
     }
     const yearList = [...years.entries()].sort((a, b) => (a[0] === '日期待确认' ? 1 : 0) - (b[0] === '日期待确认' ? 1 : 0) || b[0].localeCompare(a[0]))
 
-    // v0.3.0：统一健康记录卡片——日常生病(episode 段) 与 常规体检(时间点) 同款
     function recordKindOf(n: TimelineNode): 'sick' | 'checkup' | 'chronic' {
       if (n.record_kind === 'sick' || n.record_kind === 'checkup' || n.record_kind === 'chronic') return n.record_kind
       return n.node_kind === 'episode' ? 'sick' : 'checkup'
@@ -2662,127 +2645,195 @@ export default function App() {
     function kindLabel(n: TimelineNode): string {
       const kind = recordKindOf(n)
       if (kind === 'checkup') return '常规体检'
-      if (kind === 'chronic') return '长期性疾病'
-      return n.end_status === 'ongoing' ? '日常生病 · 进行中' : '日常生病'
+      if (kind === 'chronic') return '长期疾病'
+      return '日常生病'
     }
     function kindTagClass(n: TimelineNode): string {
       const kind = recordKindOf(n)
       if (kind === 'checkup') return 'accent'
-      if (kind === 'chronic') return 'accent'
-      if (n.end_status === 'ongoing') return 'warn'
+      if (kind === 'chronic') return 'chronic'
       return 'neg'
     }
-    function subLine(n: TimelineNode): string {
+    function cardKindClass(n: TimelineNode): string {
+      const kind = recordKindOf(n)
+      if (kind === 'checkup') return 'checkup'
+      if (kind === 'chronic') return 'chronic'
+      return n.end_status === 'ongoing' ? 'sick ongoing' : 'sick'
+    }
+    function factParts(n: TimelineNode): string[] {
       const kind = recordKindOf(n)
       const parts: string[] = []
       if (kind === 'chronic') {
-        if (n.summary) parts.push(n.summary)
-        if (n.start_date) parts.push(`自 ${n.start_date.slice(0, 10)} 起 · 长期`)
-        if (n.medications?.length) parts.push(`长期用药 ${n.medications.length} 种`)
-        if (n.reports?.length || n.report_count) parts.push(`报告 ${n.report_count || (n.reports || []).length} 份`)
+        if ((n.medications && n.medications.length)) parts.push(`长期用药 ${n.medications.length} 种`)
+        if (n.report_count || (n.reports || []).length) parts.push(`报告 ${n.report_count || (n.reports || []).length} 份`)
         if (n.location) parts.push(n.location)
-        return parts.filter(Boolean).join(' · ') || '长期性疾病，点开查看长期用药'
+        return parts
       }
       if (kind === 'sick') {
-        if (n.summary) parts.push(n.summary)
-        if (n.start_date && n.end_date) parts.push(`${n.start_date.slice(5)} ～ ${n.end_date.slice(5)}`)
-        else if (n.start_date) parts.push(`自 ${n.start_date.slice(5)} 起`)
         if (n.is_hospitalized) {
-          const hs = n.hospital_start_date ? `${n.hospital_start_date.slice(5)}${n.hospital_end_date ? `~${n.hospital_end_date.slice(5)}` : ' 起'}` : ''
+          const hs = n.hospital_start_date ? `${n.hospital_start_date.slice(5)}～${n.hospital_end_date ? n.hospital_end_date.slice(5) : '至今'}` : ''
           parts.push(`住院${hs ? ` ${hs}` : ''}${n.hospital ? `（${n.hospital}）` : ''}`)
         }
-        if (n.report_count) parts.push(`报告 ${n.report_count} 份`)
         if (n.medications?.length) parts.push(`用药 ${n.medications.length} 种`)
+        if (n.reports?.length || n.report_count) parts.push(`报告 ${n.report_count || (n.reports || []).length} 份`)
         if (n.procedures?.length) parts.push(`手术 ${n.procedures.length} 项`)
-        if (n.reports?.[0]?.hospital) parts.push(n.reports[0].hospital)
       } else {
         if (n.report?.hospital || n.location) parts.push(n.report?.hospital || n.location || '')
         if (n.observation_count) parts.push(`${n.observation_count} 项指标`)
         if (n.abnormal_count > 0) parts.push(`${n.abnormal_count} 项异常`)
-        else if (n.summary) parts.push(n.summary)
       }
-      return parts.filter(Boolean).join(' · ') || '暂无明细，点开查看'
+      return parts
     }
+    function detailCount(n: TimelineNode): number {
+      return (n.is_hospitalized ? 1 : 0) + ((n.reports || []).length) + ((n.medications || []).length) + ((n.procedures || []).length)
+    }
+    function abnormalItemsOf(n: TimelineNode): { name: string; value: string; unit: string; flag: string }[] {
+      const seen = new Set<string>()
+      const out: { name: string; value: string; unit: string; flag: string }[] = []
+      const push = (list?: { name: string; value: string; unit: string; flag: string }[]) => {
+        for (const it of list || []) {
+          const k = `${it.name}|${it.value}|${it.flag}`
+          if (seen.has(k)) continue
+          seen.add(k)
+          out.push(it)
+          if (out.length >= 6) return
+        }
+      }
+      if (n.report?.abnormal_items) push(n.report.abnormal_items)
+      for (const r of n.reports || []) push(r.abnormal_items)
+      return out
+    }
+    const fmtVal = (o: { value: string; flag: string }) => `${o.value}${o.flag === 'high' ? ' ↑' : o.flag === 'low' ? ' ↓' : ''}`
+    const mmdd = (d?: string | null) => (d || '').slice(5)
 
-    function renderNodeCard(n: TimelineNode, withYear = false) {
+    function renderNodeCard(n: TimelineNode) {
       const open = tlOpen.includes(n.id)
       const isEpisode = n.node_kind === 'episode'
       const kind = recordKindOf(n)
       const toggle = () => setTlOpen((ids) => open ? ids.filter((x) => x !== n.id) : [...ids, n.id])
-      // 长期区不在年份章节里，卡片日期要带年份（2026-12-28），否则不知道是哪一年开始的
       const _dateRaw = isEpisode ? (n.end_date || n.start_date || '') : (n.event_date || '')
-      const dateTop = _dateRaw
-        ? (withYear ? _dateRaw.slice(0, 10) : _dateRaw.slice(5))
-        : '待确认'
+      const dateTop = _dateRaw ? _dateRaw.slice(5, 10) : '待确认'
       const dateSub = isEpisode
         ? (kind === 'chronic' ? '长期' : n.end_status === 'ongoing' ? '至今' : n.end_status === 'ended_unknown' ? '未知结束' : '结束')
         : '体检'
-      return <div className={`tl-item ${n.abnormal_count > 0 ? 'accent' : ''}`} key={n.id}>
-        <button className={`tl-card ${isEpisode && n.end_status === 'ongoing' ? 'ongoing' : ''}`} onClick={toggle}>
+      const facts = factParts(n)
+      const abn = abnormalItemsOf(n)
+      const shownAbn = abn.slice(0, 3)
+      const moreAbn = abn.length - shownAbn.length
+      const nCount = detailCount(n)
+      const kindCls = cardKindClass(n)
+      const reports = n.reports || []
+      const singleReport = n.report && !reports.some((r) => r.id === n.report!.id) ? n.report : null
+      return <div className="tl-item" key={n.id}>
+        <button className={`tl-card ${kindCls}${open ? ' open' : ''}`} onClick={toggle}>
           <span className={`tl-date num ${isEpisode ? 'tl-date-epi' : ''}`}>
-            {isEpisode ? <><b>{dateTop}</b><i>{dateSub}</i></> : dateTop}
+            <b>{dateTop}</b>
+            <i>{dateSub}</i>
           </span>
           <span className="tl-body">
-            <span className="row-title">
-              <span className={`tag ${kindTagClass(n)}`}>{kindLabel(n)}</span> {n.title}
-              {isEpisode && <span className="episode-span">{episodeRange(n)}</span>}
-              {n.is_hospitalized && <span className="tag neg" style={{ marginLeft: 6 }}>住院</span>}
+            <span className="tl-title-row">
+              <span className={`tag ${kindTagClass(n)}`}>{kindLabel(n)}</span>
+              <h3 className="tl-title">{n.title}</h3>
+              {isEpisode && kind !== 'chronic' && <span className="tl-span">{episodeRange(n)}</span>}
+              {isEpisode && kind === 'chronic' && n.start_date && <span className="tl-span">自 {n.start_date.slice(0, 10)} 起</span>}
+              {n.is_hospitalized && <span className="tag neg">住院</span>}
             </span>
-            <span className="row-sub">{subLine(n)}{n.date_uncertain && ' · 日期待确认'}</span>
+            <span className="tl-fact">
+              {facts.length > 0 ? facts.map((f, i) => <span key={i}>{i > 0 ? ' · ' : ''}{f}</span>) : '暂无明细，点开查看'}
+            </span>
+            {abn.length > 0 && <span className="tl-abn">
+              {shownAbn.map((o, i) => <span className="abn-pill" key={i}>{o.name} {fmtVal(o)}</span>)}
+              {moreAbn > 0 && <span className="abn-pill more">+{moreAbn} 项</span>}
+            </span>}
           </span>
-          {n.abnormal_count > 0 ? <span className="tag neg">需关注</span> : null}
-          <Icon name="down" />
+          <span className="tl-actions">
+            {kind === 'sick' && n.end_status === 'ongoing' && <span className="tl-state"><span className="st-dot warn" />进行中</span>}
+            <span className="tl-open-btn"><span className="chev">▾</span>{nCount > 0 ? `展开 ${nCount} 项` : '展开'}</span>
+          </span>
         </button>
         <div className={`tl-detail ${open ? 'open' : ''}`}>
-          <div className="episode-inner">
-            <div className="epi-note">{n.summary || n.title}{n.location ? ` · ${n.location}` : ''}</div>
-            {n.is_hospitalized && <div className="episode-report">
-              <span className="tl-date num">{(n.hospital_start_date || '').slice(5) || '—'}</span>
-              <span className="grow"><span className="row-title"><span className="tag neg">住院</span> {n.hospital || '医院未填'}</span><span className="row-sub">{n.hospital_start_date || '开始日期未填'} ～ {n.hospital_end_date || '仍在住院'}{n.hospital_end_date ? '（已出院）' : ''}</span></span>
-            </div>}
-            {(n.reports || []).map((r) => <div className="episode-report" key={r.id}>
-              <span className="tl-date num">{(r.node_event_date || r.report_date || '').slice(5)}</span>
-              <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.hospital}{r.abnormal_count > 0 ? ` · ${r.abnormal_count} 项异常` : ''}</span></span>
+          {n.summary || n.location ? <div className="tl-detail-head"><b>本次记录明细</b>{n.summary && <span className="muted" style={{ fontSize: 12 }}>{n.summary}</span>}{n.location && <span className="muted" style={{ fontSize: 12 }}>· {n.location}</span>}</div> : null}
+          {n.is_hospitalized && <div className="tl-sec hosp">
+            <div className="tl-sec-head"><span className="t">住院</span><span className="spacer" /><span className="hint">住院期间 {n.hospital_start_date ? `${mmdd(n.hospital_start_date)} ～ ${n.hospital_end_date ? mmdd(n.hospital_end_date) : '至今'}` : ''}{n.hospital_end_date ? '（已出院）' : ''}</span></div>
+            <div className="tl-row">
+              <span className="tl-date num"><b>{mmdd(n.hospital_start_date) || '—'}</b></span>
+              <span className="grow">
+                <span className="row-title">{n.hospital || '医院未填'} <span className="tag neg">住院</span> <span className="tag">{n.hospital_end_date ? '已出院' : '仍在住院'}</span></span>
+                <span className="row-sub">住院开始 {n.hospital_start_date || '未填'} · 住院结束 {n.hospital_end_date || '仍在住院'}{n.hospital_start_date && n.hospital_end_date ? ` · 共 ${Math.round((new Date(n.hospital_end_date).getTime() - new Date(n.hospital_start_date).getTime()) / 86400000) + 1} 天` : ''}</span>
+              </span>
+            </div>
+          </div>}
+          {(reports.length > 0 || singleReport) && <div className="tl-sec">
+            <div className="tl-sec-head"><span className="t">检测报告</span><span className="n">{reports.length || (singleReport ? 1 : 0)}</span><span className="spacer" /></div>
+            {reports.map((r) => <div className="tl-row" key={r.id}>
+              <span className="tl-date num">{mmdd(r.node_event_date || r.report_date)}</span>
+              <span className="grow">
+                <span className="row-title">{r.report_type} · {r.original_name}{r.abnormal_count > 0 && <span className="tag neg">{r.abnormal_count} 项异常</span>}</span>
+                <span className="row-sub">{r.hospital}{r.report_date ? ` · ${r.report_date}` : ''}{r.page_count ? ` · ${r.page_count} 页` : ''}</span>
+              </span>
               <a className="link-view" onClick={() => openViewer({ id: r.id, member_id: n.member_id, original_name: r.original_name, hospital: r.hospital, report_date: r.report_date, report_type: r.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
             </div>)}
-            {n.report && !(n.reports || []).some((r) => r.id === n.report!.id) && <div className="episode-report">
-              <span className="tl-date num">{(n.report.report_date || '').slice(5)}</span>
-              <span className="grow"><span className="row-title">{n.report.report_type} · {n.report.original_name}</span><span className="row-sub">{n.report.hospital}{n.abnormal_count > 0 ? ` · ${n.abnormal_count} 项异常` : ''}</span></span>
-              <a className="link-view" onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
+            {singleReport && <div className="tl-row">
+              <span className="tl-date num">{mmdd(singleReport.report_date)}</span>
+              <span className="grow">
+                <span className="row-title">{singleReport.report_type} · {singleReport.original_name}{singleReport.abnormal_count > 0 && <span className="tag neg">{singleReport.abnormal_count} 项异常</span>}</span>
+                <span className="row-sub">{singleReport.hospital}{singleReport.report_date ? ` · ${singleReport.report_date}` : ''}{singleReport.page_count ? ` · ${singleReport.page_count} 页` : ''}</span>
+              </span>
+              <a className="link-view" onClick={() => openViewer({ id: singleReport.id, member_id: n.member_id, original_name: singleReport.original_name, hospital: singleReport.hospital, report_date: singleReport.report_date, report_type: singleReport.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
             </div>}
-            {(n.medications || []).map((m) => <div className="episode-report" key={`med-${m.id}`}>
-              <span className="tl-date num">{(m.start_date || '').slice(5)}</span>
-              <span className="grow"><span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'} · {m.source === 'prescription' ? '医生处方' : m.source === 'pharmacy' ? '药店自购' : ''}</span></span>
+          </div>}
+          {(n.medications || []).length > 0 && <div className="tl-sec">
+            <div className="tl-sec-head"><span className="t">用药</span><span className="n">{(n.medications || []).length}</span><span className="spacer" />{(() => { const ms = n.medications || []; if (!ms.length) return null; const minStart = ms.map((m) => m.start_date).filter(Boolean).sort()[0]; const maxEnd = ms.map((m) => m.end_date).filter(Boolean).sort().reverse()[0]; const anyOngoing = ms.some((m) => m.status === 'ongoing'); return <span className="hint">用药期间 {mmdd(minStart) || '—'} ～ {anyOngoing ? '至今' : (mmdd(maxEnd) || '至今')}</span> })()}{kind === 'chronic' && <span className="hint">长期服用</span>}</div>
+            {(n.medications || []).map((m) => <div className="tl-row" key={`med-${m.id}`}>
+              <span className="tl-date num">{mmdd(m.start_date) || '—'}</span>
+              <span className="grow">
+                <span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''} <span className={`tag ${m.status === 'ongoing' ? 'accent' : ''}`}>{m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'}</span>{[m.dose || '', m.freq || '', m.days ? `${m.days} 天` : '', m.source === 'prescription' ? '医生处方' : m.source === 'pharmacy' ? '药店自购' : ''].filter(Boolean).map((t, i) => <span key={i} className="tl-row-extra">{t}</span>)}</span>
+              </span>
             </div>)}
-            {(n.procedures || []).map((p) => <div className="episode-report" key={`proc-${p.id}`}>
-              <span className="tl-date num">{(p.procedure_date || '').slice(5)}</span>
-              <span className="grow"><span className="row-title"><span className="tag">手术</span> {p.name}</span><span className="row-sub">{[p.approach, p.hospital].filter(Boolean).join(' · ') || '手术'}</span></span>
+          </div>}
+          {(n.procedures || []).length > 0 && <div className="tl-sec">
+            <div className="tl-sec-head"><span className="t">手术</span><span className="n">{(n.procedures || []).length}</span><span className="spacer" /></div>
+            {(n.procedures || []).map((p) => <div className="tl-row" key={`proc-${p.id}`}>
+              <span className="tl-date num">{mmdd(p.procedure_date) || '—'}</span>
+              <span className="grow">
+                <span className="row-title"><span className="tag">手术</span> {p.name}{p.approach ? ` · ${p.approach}` : ''}{p.hospital ? ` · ${p.hospital}` : ''}</span>
+              </span>
             </div>)}
-            {n.report?.summaries?.map((s) => <div className="summary-block" key={s.id} style={{ marginTop: 10 }}>
-              <div className="summary-label">{SUMMARY_LABEL[s.summary_type] || s.summary_type}<span className="muted" style={{ marginLeft: 8, fontSize: 11 }}>{s.source === 'llm' ? 'AI 辅助提取' : '本地规则兜底'}</span></div>
-              <p style={{ margin: 0, fontSize: 12 }}>{s.text}{s.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, s.source_page)}>第 {s.source_page} 页</a>}</p>
-            </div>)}
-            {n.report_id != null && n.record_id == null && <p style={{ margin: '10px 0 0' }}><a className="link-view" onClick={() => setPage('reports')}>去报告与校对</a></p>}
-            {isEpisode && n.record_id != null && <button className="episode-add" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（检测报告 / 用药 / 手术）</button>}
-            {kind === 'sick' && n.record_id == null && <div className="epi-note">旧病程段（早期数据）· 可在「健康记录管理」里整理</div>}
+          </div>}
+          {(n.report?.summaries || []).length > 0 && <details className="tl-summary-fold">
+            <summary>报告总结（AI 辅助提取）<span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{(n.report?.summaries || []).length} 段</span></summary>
+            <div className="fold-body">
+              {(n.report?.summaries || []).map((su) => <p key={su.id}>
+                <span className="fold-label">{SUMMARY_LABEL[su.summary_type] || su.summary_type}</span>
+                {su.text}
+                {su.source_page && <a className="link-view" style={{ marginLeft: 8 }} onClick={() => openViewer({ id: n.report!.id, member_id: n.member_id, original_name: n.report!.original_name, hospital: n.report!.hospital, report_date: n.report!.report_date, report_type: n.report!.report_type, parse_status: 'indexed', created_at: '' }, su.source_page)}>第 {su.source_page} 页</a>}
+              </p>)}
+            </div>
+          </details>}
+          {!n.summary && !n.is_hospitalized && reports.length === 0 && !singleReport && (n.medications || []).length === 0 && (n.procedures || []).length === 0 && <div className="tl-empty-hint">暂无明细</div>}
+          <div className="tl-detail-actions">
+            {isEpisode && n.record_id != null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（检测报告 / 用药 / 手术）</button>}
+            <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('healthdata') }}>去健康记录管理</button>
+            {n.report_id != null && n.record_id == null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('reports') }}>去报告与校对</button>}
           </div>
+          {kind === 'sick' && n.record_id == null && <div className="tl-empty-hint">旧病程段（早期数据）· 可在「健康记录管理」里整理</div>}
         </div>
       </div>
     }
 
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 日常生病 / 常规体检 / 长期性疾病统一记录 · 按类型 / 标签 / 年份筛选</p></div>
+        <div><h1 className="page-title">健康时间线</h1><p className="page-sub">{memberName(selectedMember)} · 日常生病 / 常规体检 / 长期疾病统一记录 · 按类型 / 标签 / 年份筛选</p></div>
         <span className="spacer" />
         <button className="btn sm accent hr-add-btn" onClick={() => { setHrPreselect(null); setHrEditId(null); setHrModalOpen(true) }}><Icon name="plus" />增加健康记录</button>
       </div>
       <div className="tl-viewbar">
-        <div className="tl-search"><Icon name="search" /><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标、药名" aria-label="搜索时间线" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
+        <div className="tl-search"><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标、药名" aria-label="搜索时间线" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
         <select className="field" aria-label="健康记录类型" value={tlKind} onChange={(e) => setTlKind(e.target.value as '' | 'sick' | 'checkup' | 'chronic')}>
           <option value="">全部健康记录</option>
           <option value="sick">日常生病</option>
           <option value="checkup">常规体检</option>
-          <option value="chronic">长期性疾病</option>
+          <option value="chronic">长期疾病</option>
         </select>
         <select className="field" aria-label="年份" value={tlYear} onChange={(e) => setTlYear(e.target.value)}><option value="">全部年份</option>{tlYears.map((y) => <option key={y} value={y}>{y} 年</option>)}</select>
         <span className="tl-tagbar" role="group" aria-label="按标签快速筛选">
@@ -2794,52 +2845,41 @@ export default function App() {
           {tlTags.length > 0 && <button type="button" className="tl-tagclear" onClick={() => setTlTags([])}>清空标签</button>}
         </span>
         <span className="spacer" style={{ flex: 1 }} />
-        <span className="muted" style={{ fontSize: 12 }}>{tlQ ? `搜索到 ${mainNodes.length} 条` : `共 ${mainNodes.length} 条健康记录`}{tlTags.length > 0 && ` · 标签：${tlTags.map((t) => TAG_LABEL[t]).join(' + ')}`} · 日常生病 / 常规体检 / 长期性疾病统一展示</span>
+        <span className="muted" style={{ fontSize: 12 }}>{tlQ ? `搜索到 ${mainNodes.length} 条` : `共 ${mainNodes.length} 条健康记录`}{tlTags.length > 0 && ` · 标签：${tlTags.map((t) => TAG_LABEL[t]).join(' + ')}`} · 日常生病 / 常规体检 / 长期疾病统一展示</span>
       </div>
-      <div className="two-col">
-        <div>
-          {chronicNodes.length > 0 && <div className="tl-chronic">
-            <div className="tl-chronic-head"><b>长期 / 持续中</b><span>{chronicNodes.length} 项</span><i>长期性疾病，不按月份铺开</i></div>
-            <div className="tl-chronic-list">{chronicNodes.map((n) => renderNodeCard(n, true))}</div>
-          </div>}
-          {yearList.length === 0 && chronicNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无健康记录；点右上角「增加健康记录」记录一次日常生病 / 常规体检，或 <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setCkModalOpen(true)}>常规体检</button> 快速上传体检报告</p></div>}
-          {yearList.map(([year, months]) => {
-            const total = months.reduce((a, m) => a + m.nodes.length, 0)
-            return <div className="tl-year" key={year}>
-              <div className="tl-year-side">
-                <div className="tl-year-num">{year === '日期待确认' ? '?' : year}<small>{total} 条记录</small></div>
-                <span className="tl-year-dot" />
-                <span className="tl-year-axis" />
-              </div>
-              <div className="tl-year-body">
-                {months.map((m) => <div className="tl-month-block" key={m.key}>
-                  <div className={`tl-month-label ${m.cross ? 'cross' : ''}`}>
-                    <b>{m.label}</b>
-                    {m.cross && <em>跨月</em>}
-                    <span>{m.month ? MONTH_EN[m.month - 1] : 'UNKNOWN'}</span>
-                  </div>
-                  <div className="tl-month-nodes">{m.nodes.map((n) => renderNodeCard(n))}</div>
-                </div>)}
-              </div>
+      <div className="tl-layout">
+        {chronicNodes.length > 0 && <div className="tl-chronic-wrap">
+          <div className="tl-chronic-head"><b>长期 / 持续中</b><span>{chronicNodes.length} 项</span><i>长期疾病，不按月份铺开</i></div>
+          <div className="tl-year tl-year-chronic">
+            <div className="tl-year-side">
+              <div className="tl-year-num">{(() => { const ds = chronicNodes.map((n) => (n.start_date || n.event_date || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)).sort().reverse(); return ds[0] || new Date().getFullYear() })()}<small>长期疾病</small></div>
+              <span className="tl-year-dot" />
+              <span className="tl-year-axis" />
             </div>
-          })}
-        </div>
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">健康记录分布</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>共 {mainNodes.length} 条</span></div>
-            <ul className="ul-reset">
-              <li className="list-row"><span className="dot accent" /><span className="grow">日常生病</span><span className="num muted">{counts.sick || 0}</span></li>
-              <li className="list-row"><span className="dot accent" /><span className="grow">常规体检</span><span className="num muted">{counts.checkup || 0}</span></li>
-              <li className="list-row"><span className="dot accent" /><span className="grow">长期性疾病</span><span className="num muted">{counts.chronic || 0}</span></li>
-            </ul>
-            <div className="tl-tagmini">{Object.entries(TAG_LABEL).map(([t, label]) => <span key={t} className={`tl-tagchip sm ${tlTags.includes(t) ? 'on' : ''}`} role="button" tabIndex={0} onClick={() => toggleTag(t)}>{label} {tagCounts[t] || 0}</span>)}</div>
+            <div className="tl-year-body"><div className="tl-month-nodes">{chronicNodes.map((n) => renderNodeCard(n))}</div></div>
           </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">报告原件</h2><span className="spacer" /><span className="num muted" style={{ fontSize: 12 }}>{reports.filter((r) => r.member_id === selectedMember).length} 份</span></div>
-            <p style={{ margin: '0 0 4px', fontSize: 13 }}>点任一卡片展开，可在<strong>系统内直接查看</strong>原件（翻页 · 缩放，不下载）。</p>
-            <p className="muted" style={{ margin: 0, fontSize: 12 }}>时间线只展示「健康记录」（一次日常生病 / 一次常规体检），报告、用药、手术作为子记录收在卡片里；新增/修改请用页头「增加健康记录」或去「健康记录管理」。</p>
+        </div>}
+        {yearList.length === 0 && chronicNodes.length === 0 && <div className="tl-empty card"><p style={{ margin: 0 }}>当前筛选下暂无健康记录；点右上角「增加健康记录」记录一次日常生病 / 常规体检，或 <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setCkModalOpen(true)}>常规体检</button> 快速上传体检报告</p></div>}
+        {yearList.map(([year, months]) => {
+          const total = months.reduce((a, m) => a + m.nodes.length, 0)
+          return <div className="tl-year" key={year}>
+            <div className="tl-year-side">
+              <div className="tl-year-num">{year === '日期待确认' ? '?' : year}<small>{total} 条记录</small></div>
+              <span className="tl-year-dot" />
+              <span className="tl-year-axis" />
+            </div>
+            <div className="tl-year-body">
+              {months.map((m) => <div className="tl-month-block" key={m.key}>
+                <div className={`tl-month-label ${m.cross ? 'cross' : ''}`}>
+                  <b>{m.label}</b>
+                  {m.cross && <em>跨月</em>}
+                  <span>{m.month ? MONTH_EN[m.month - 1] : 'UNKNOWN'}</span>
+                </div>
+                <div className="tl-month-nodes">{m.nodes.map((n) => renderNodeCard(n))}</div>
+              </div>)}
+            </div>
           </div>
-        </div>
+        })}
       </div>
     </>
   }

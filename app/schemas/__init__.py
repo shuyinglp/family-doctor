@@ -200,6 +200,15 @@ class ReportSummaryPatch(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class AbnormalItemOut(BaseModel):
+    """报告里的单条异常指标（时间线异常胶囊用，最多 6 条）。"""
+
+    name: str
+    value: str
+    unit: str = ""
+    flag: str = "high"
+
+
 class ReportBriefOut(ORMModel):
     """报告摘要：节点内联返回，避免前端为拿报告元信息二次请求。"""
 
@@ -215,6 +224,8 @@ class ReportBriefOut(ORMModel):
     summaries: list[ReportSummaryOut] = Field(default_factory=list)
     # 用户体验5：时间线关键字搜索用——该报告的指标名清单
     item_names: list[str] = Field(default_factory=list)
+    # v0.3.3 时间线异常胶囊：高/低异常指标清单（最多 6 条）
+    abnormal_items: list[AbnormalItemOut] = Field(default_factory=list)
     # 段内报告清单专用：报告节点自身的日期与精度（供段时间轴渲染）
     node_event_date: date | None = None
     node_date_precision: str | None = None
