@@ -72,15 +72,24 @@ def _copy_assets(pkg: Path) -> None:
 
 
 def _ensure_wrappers(pkg: Path, version: str, saved: dict[str, bytes]) -> None:
-    """确保一键启动脚本存在：优先取仓库 packaging/（版本可追溯），再取发布目录里的旧文件。"""
+    """确保一键启动脚本存在：优先取仓库 packaging/（版本可追溯），再取发布目录里的旧文件。
+
+    统一把脚本里写死的「vX.Y.Z」替换为当前版本号（版本号单一事实源 = app/config.py），
+    避免改版本时漏改 bat / command / txt 导致启动界面显示旧版本。
+    """
+    import re
+    ver_tag = f"v{version}"
     for name in ("启动.bat", "启动桌面版.bat", "创建桌面图标.bat", "install_python.bat", "start.command", "使用说明.txt"):
         cand = ROOT / "packaging" / name
         if cand.exists():
-            shutil.copy2(cand, pkg / name)
+            data = cand.read_bytes()
         elif name in saved:
-            (pkg / name).write_bytes(saved[name])
+            data = saved[name]
         else:
             raise SystemExit(f"缺少启动脚本 {name}：请在 packaging/ 下准备（或发布目录 dist-package/family-doctor-v{version}）")
+        text = data.decode("utf-8", errors="ignore")
+        text = re.sub(r"v\d+\.\d+\.\d+", ver_tag, text)
+        (pkg / name).write_text(text, encoding="utf-8")
 
 
 def _make_data_dirs(pkg: Path) -> None:
