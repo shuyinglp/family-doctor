@@ -747,6 +747,7 @@ label.full{flex-basis:100%}
 .home-grid > .card{display:flex;flex-direction:column;min-width:0}
 .home-grid > .card > .ul-reset{flex:1}
 .home-grid > .card > .home-more{margin-top:auto;padding-top:12px}
+.home-grid > .card > .todo-groups{flex:1}
 .home-grid .card{margin-bottom:0}
 .home-section-head{display:flex;align-items:center;gap:8px;margin:24px 0 12px}
 .home-section-head .spacer{flex:1}
@@ -758,6 +759,8 @@ label.full{flex-basis:100%}
 .home-timeline{margin-top:0}
 @media (max-width:1100px){
   .home-grid,.home-bottom-grid{grid-template-columns:1fr}
+  .home-members{grid-template-columns:1fr}
+  .cal-heat-dow{display:none}
 }
 
 /* v5.27：待办/预警行的按钮不被长标题挤到下一行 */
@@ -765,25 +768,138 @@ label.full{flex-basis:100%}
 .home-grid .list-row .grow{min-width:0}
 .home-grid .list-row .row-title{overflow-wrap:anywhere}
 
-/* v5.28 成员主页重排：左历程+摘要，右需关注+提醒，关键指标通栏 */
-/* v5.30 两栏完全等高：grid 行高由内容较高一栏决定，另一栏的卡片 flex 拉伸填满到同一高度 */
-.member-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:stretch}
-.member-grid > .stack{align-self:stretch;height:100%}
-.member-grid > .stack > .card{margin-bottom:0}
-.member-grid > .stack > .card:last-child{flex:1;display:flex;flex-direction:column}
-.member-grid > .stack > .card .ul-reset{flex:1}
-.member-grid .card{margin-bottom:0}
-.member-metrics{margin-top:0}
+/* v0.3.3 家庭总览：家庭成员卡（3 列，带最重要一条）→ 全家健康日历 → 需要关注 ‖ 复查提醒 → 全家健康时间线 */
+.home-members-row{margin-bottom:16px}
+.home-members{grid-template-columns:repeat(3,minmax(0,1fr))}
+.home-members .member-card{padding:14px 16px;align-items:flex-start;gap:10px}
+.member-meta{min-width:0;flex:1}
+.member-line{display:block;font-size:12px;color:var(--text-2);margin-top:2px}
+.member-top-problem{display:block;font-size:12px;color:var(--negative);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.member-top-problem.ok{color:var(--accent-ink)}
+.member-top-problem.wait{color:var(--warn)}
+.home-members .member-foot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+.cal-sec{margin-bottom:16px}
+.cal-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.cal-head .card-title{font-size:15px}
+.cal-head .muted{font-size:12px}
+.cal-spacer{flex:1}
+.cal-year-switch{display:inline-flex;background:var(--raised);border-radius:8px;padding:2px;gap:2px}
+.cal-year-switch button{height:26px;padding:0 12px;border-radius:6px;font-size:12px;color:var(--text-2);font-family:var(--mono);cursor:pointer;border:0;background:none}
+.cal-year-switch button.on{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06);font-weight:500}
+.cal-view-switch{display:inline-flex;background:var(--raised);border-radius:8px;padding:2px;gap:2px}
+.cal-view-switch button{height:28px;padding:0 12px;border-radius:6px;font-size:12px;color:var(--text-2);display:inline-flex;align-items:center;gap:5px;cursor:pointer;border:0;background:none}
+.cal-view-switch button.on{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06);font-weight:500}
+.cal-card{padding:18px 20px;height:300px;display:flex;flex-direction:column}
+.cal-panel{display:none;height:100%;flex-direction:column;min-height:0}
+.cal-panel.on{display:flex}
+.cal-heat{padding-bottom:4px}
+.cal-heat-wrap{display:flex;gap:5px}
+.cal-heat-dow{display:grid;grid-template-rows:repeat(7,17px);gap:3px;font-size:10px;color:var(--muted);width:28px;flex:none}
+.cal-heat-dow span{display:flex;align-items:center;justify-content:flex-end;line-height:1}
+.cal-heat-grid{flex:1;display:grid;grid-template-columns:repeat(53,minmax(0,1fr));grid-template-rows:repeat(7,17px);gap:3px;align-content:start}
+.cal-heat-cell{border-radius:3px;background:var(--raised);position:relative;min-width:0;min-height:0}
+.cal-heat-cell.none{background:transparent}
+.cal-heat-cell.sick{background:var(--negative)}
+.cal-heat-cell.chronic{background:var(--warn)}
+.cal-heat-cell.checkup{background:var(--accent)}
+.cal-heat-cell.both{background:linear-gradient(180deg,var(--negative) 0 50%,var(--accent) 50% 100%)}
+.cal-heat-cell.today{box-shadow:0 0 0 1.5px var(--text);z-index:1}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.cal-legend{display:flex;gap:14px;align-items:center;margin-top:auto;padding-top:12px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+.cal-legend span{display:inline-flex;align-items:center;gap:5px}
+.cal-legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
+.cal-legend i.none{background:var(--raised)}
+.cal-legend i.sick{background:var(--negative)}
+.cal-legend i.chronic{background:var(--warn)}
+.cal-legend i.checkup{background:var(--accent)}
+.cal-legend i.both{background:linear-gradient(180deg,var(--negative) 0 50%,var(--accent) 50% 100%)}
+.cal-legend .sp{flex:1}
+.cal-legend .hint{font-size:11px;color:var(--muted)}
+.cal-chart{width:100%;height:222px;display:block;min-width:0}
+.cal-legend-inline{display:flex;gap:16px;align-items:center;margin-top:8px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+.cal-legend-inline .ln-neg{display:inline-block;width:18px;height:3px;background:var(--negative);border-radius:2px}
+.cal-legend-inline .b-neg{display:inline-block;width:8px;height:12px;background:var(--negative);border-radius:2px}
+.cal-legend-inline .b-acc{display:inline-block;width:8px;height:12px;background:var(--accent);border-radius:2px}
+.cal-legend-inline .sp{flex:1}
+.todo-item{display:flex;align-items:center;gap:10px;min-height:48px;padding:7px 0;border-bottom:1px solid var(--line)}
+.todo-item:last-child{border-bottom:0}
+.todo-item .grow{flex:1;min-width:0}
+.todo-item .btn{flex:none;white-space:nowrap}
+.todo-item .row-title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo-item .row-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.due-neg{color:var(--negative);font-weight:500}
+.due-warn{color:var(--warn);font-weight:500}
+.due-normal{color:var(--muted);font-weight:500}
+.home-timeline{margin-top:16px}
+/* v0.3.3 成员主页重设计：页头 / 概览格 / 两行并排卡片 / 折叠摘要 / 最近一次体检指标 */
+.member-head-v2{align-items:flex-start}
+.member-who{display:flex;align-items:center;gap:14px;min-width:0}
+.member-facts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.member-facts .tag{margin-left:2px}
+/* 概览格 */
+.member-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.member-stat{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:14px 16px;display:flex;flex-direction:column;gap:2px;cursor:pointer;font:inherit;color:inherit;transition:border-color 140ms ease,box-shadow 140ms ease}
+.member-stat:hover{border-color:rgba(47,107,90,.35);box-shadow:0 2px 10px rgba(31,27,22,.05)}
+.member-stat-k{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.member-stat-v{display:flex;align-items:baseline;gap:6px;margin-top:2px}
+.member-stat-v b{font-family:var(--mono);font-size:24px;font-weight:500;line-height:1.1;letter-spacing:-.02em}
+.member-stat-v small{font-size:12px;color:var(--muted);font-family:inherit}
+.member-stat-s{font-size:11px;color:var(--muted);line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.member-stat.s-neg .member-stat-v b{color:var(--negative)}
+.member-stat.s-warn .member-stat-v b{color:var(--warn)}
+.member-stat.s-acc .member-stat-v b{color:var(--accent-ink)}
+/* 第一主区：两行并排。第一行 需关注 / 健康历程 → 本行两卡等高；第二行 复查提醒 / 最近用药 → 本行两卡等高；
+   两行各自独立高度（第二行不再被拉伸去填满第一行的高度） */
+.member-v2-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-bottom:16px}
+.member-v2-row{min-width:0;display:flex;align-items:stretch;gap:16px}
+.member-v2-row > .card{flex:1 1 0;display:flex;flex-direction:column;min-width:0;min-height:0}
+.member-v2-row > .card > .card-head{flex:none;min-height:32px;margin-bottom:10px}
+.member-v2-rows{flex:1;display:flex;flex-direction:column;min-height:0}
+.member-v2-row-item{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line)}
+.member-v2-row-item:last-child{border-bottom:0}
+.member-v2-row-item .grow{flex:1;min-width:0}
+.member-v2-row-item .row-title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.member-v2-row-item .row-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.member-v2-row-item .btn{flex:none;white-space:nowrap}
+.member-v2-row-item .btn.danger{padding:0 8px}
+.member-v2-empty{flex:1;display:flex;align-items:center;justify-content:center;min-height:110px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px;text-align:center;padding:16px}
+.member-v2-row > .card > .home-more{margin-top:auto;padding-top:10px}
 .member-attention{border-left:3px solid var(--negative)}
-.summary-preview{margin:0;font-size:13px;color:var(--text-2);line-height:1.7;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.summary-card .card-head{margin-bottom:12px}
+.member-attention .num.neg{color:var(--negative)}
+.member-attention .num.accent{color:var(--accent-ink)}
+.member-attention .att-arrow{font-weight:500}
+.member-attention .att-date{color:var(--muted)}
+/* 健康历程区（复用 archive-tl，收窄行高） */
+.member-v2-tl{flex:1;min-height:0}
+.member-v2-tl .ar-row{padding:7px 0}
+.member-v2-tl .ar-year{margin:10px 0 6px}
+.member-v2-tl > div:first-child .ar-year{margin-top:0}
+.member-v2-tl .ar-main .row-title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.member-v2-tl .ar-main .row-sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 健康摘要：默认收起；展开后正文直接铺在当前卡片里（不再嵌套 SummaryCard 外壳） */
+.member-v2-summary{margin-bottom:16px}
+.member-v2-summary-body{margin-top:10px;border-top:1px solid var(--line);padding-top:12px}
+/* 关键指标（最近一次体检） */
+.member-v2-metrics{margin-top:0}
+.member-v2-metrics-head{flex-wrap:wrap;row-gap:8px}
+.member-v2-chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--text-2);background:var(--bg);cursor:pointer;font-family:inherit}
+.chip:hover{border-color:var(--raised-2)}
+.chip.on{background:var(--accent-soft);border-color:rgba(47,107,90,.45);color:var(--accent-ink);font-weight:500}
+.chip i{font-style:normal;color:var(--muted);font-size:11px}
+.chip.on i{color:var(--accent-ink)}
+.member-v2-search{display:flex;align-items:center;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);min-width:180px}
+.member-v2-search input{border:0;background:none;outline:none;font:inherit;font-size:12.5px;color:var(--text);width:100%}
+.member-v2-table td{vertical-align:middle}
+.member-v2-table tr.abn td{background:rgba(177,59,50,.035)}
+.member-v2-table tr.abn:first-child td{border-top:0}
+.member-v2-table td .num.neg{color:var(--negative);font-weight:500}
+.member-v2-table td .num.accent{color:var(--accent-ink);font-weight:500}
+.member-v2-table tr.more td{text-align:center;border-bottom:0;padding:12px 0}
 @media (max-width:1100px){
-  .member-grid{grid-template-columns:1fr}
+  .member-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .member-v2-cols{grid-template-columns:1fr}
 }
-
-/* v5.29 成员主页两栏高度对齐：左栏两张卡各自贴顶，右栏两张卡；摘要导语用主文本样式 */
-.summary-lead{margin:0 0 10px;font-size:13px;line-height:1.7;color:var(--text)}
-.member-grid .stack > .card:last-child{margin-bottom:0}
 
 /* v5.32 时间线重排：年度章节（左侧大年份 + 时间轴）→ 月份 → 普通卡片（时间段与时间点同款） */
 .tl-year{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 20px;padding:0 0 18px}
