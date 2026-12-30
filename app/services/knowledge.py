@@ -46,6 +46,17 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
             .all()
         ):
             chronic_by_member.setdefault(hr.member_id, []).append(hr)
+    # DB-01：手术史统一查健康记录的手术子记录（Procedure）
+    from ..models import Procedure
+    procedures_by_member: dict[int, list] = {}
+    if member_ids:
+        for pr in (
+            db.query(Procedure)
+            .filter(Procedure.member_id.in_(member_ids))
+            .order_by(Procedure.id)
+            .all()
+        ):
+            procedures_by_member.setdefault(pr.member_id, []).append(pr)
 
     findings: dict[int, list[dict]] = {}
     if report_ids:
@@ -107,7 +118,10 @@ def build_knowledge_context(db: Session, member_ids: list[int]) -> dict[str, Any
             "chronic_conditions": "、".join(
                 (hr.title or "") for hr in chronic_by_member.get(m.id, []) if hr.title
             ),
-            "past_surgeries": m.past_surgeries or "",
+            # DB-01：手术史统一查健康记录（procedures 子记录），不再读 members.past_surgeries
+            "past_surgeries": "、".join(
+                (p.name or "") for p in procedures_by_member.get(m.id, []) if p.name
+            ),
             "note": m.note or "",
             "report_dates": sorted(dates.get(m.id, [])),
             "reports": sorted(reports_by_member.get(m.id, []), key=lambda x: x["date"]),

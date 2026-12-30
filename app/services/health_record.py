@@ -2,13 +2,10 @@
 
 唯一一等实体：健康记录 = 一次生病(kind=sick) 或 一次常规体检(kind=checkup)。
 子记录：检测报告(Report.record_id) / 用药(Medication.record_id) / 手术(Procedure.record_id)。
-时间线主轴只显示健康记录对应的节点（Episode / 体检点），子记录展开可见、不占主轴。
+时间线主轴只显示健康记录（DB-06：健康记录是时间线唯一数据源），子记录展开可见、不占主轴。
 
 约定：
-  - 生病健康记录 → 时间线 Episode(episode_type=illness/hospitalization 由 is_hospitalized 决定, end_status)
-  - 体检健康记录 → 时间线 PointEvent(event_type=checkup, report_id 可空)
-  - 子记录（检测/用药/手术）先建「子节点」挂在段内（parent_episode_id）或体检点下；
-    用药另保留旧 MedicationCourse 关联（兼容旧接口）。
+  - DB-06：健康记录本身就是时间线节点（不再派生 timeline_nodes），子记录（检测/用药/手术）通过 record_id 关联。
 """
 
 from __future__ import annotations
@@ -20,15 +17,11 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..models import (
-    Episode,
     HealthRecord,
     Medication,
-    MedicationCourse,
     Member,
-    PointEvent,
     Procedure,
     Report,
-    TimelineNode,
 )
 
 HR_KINDS = ("sick", "checkup", "chronic")  # chronic = 长期性疾病（方案 C）
@@ -103,9 +96,6 @@ def _hospitalization_dict(rec: HealthRecord) -> dict:
     }
 
 
-# 兼容旧的导入：健康记录与用药不单独存在规则一致
-from ..models import MedicationCourse as _MC  # noqa: E402
-
 # ─────────────────────────── 健康记录 CRUD ───────────────────────────
 
 def create_record(db: Session, payload) -> HealthRecord:
@@ -148,80 +138,8 @@ def create_record(db: Session, payload) -> HealthRecord:
     )
     db.add(rec)
     db.flush()
-
-    node = _ensure_record_node(db, rec, start)
-    rec.timeline_node_id = node.id
-    db.flush()
+    # DB-06：健康记录本身就是时间线节点，不再派生 timeline_nodes 节点
     return rec
-
-
-def _ensure_record_node(db: Session, rec: HealthRecord, event_date: date | None = None) -> TimelineNode:
-    """健康记录 → 时间线主轴节点（幂等）：生病=病程段 Episode；体检=体检点 PointEvent。"""
-    if rec.timeline_node_id is not None:
-        node = db.get(TimelineNode, rec.timeline_node_id)
-        if node is not None:
-            _update_record_node(node, rec)
-            return node
-    start = event_date or rec.start_date or date.today()
-    if rec.kind == "chronic":
-        # 方案 C：长期性疾病是进行中的病程段（episode_type=other 标记为长期）
-        node = Episode(
-            member_id=rec.member_id, title=rec.title or "长期性疾病",
-            summary=rec.symptoms or "", location=rec.hospital or "",
-            source="manual", start_date=start, start_precision="day",
-            end_date=None, end_precision=None,
-            end_status="ongoing", episode_type="other",
-        )
-        db.add(node)
-        db.flush()
-        node.record_id = rec.id
-        return node
-    if rec.kind == "checkup":
-        node = PointEvent(
-            member_id=rec.member_id, event_date=start, date_precision="day",
-            event_type="checkup", title=rec.title or "常规体检",
-            summary=rec.symptoms or "", location=rec.hospital or "",
-            source="manual", report_id=None, parent_episode_id=None,
-        )
-        db.add(node)
-        db.flush()
-        node.record_id = rec.id
-        return node
-    node = Episode(
-        member_id=rec.member_id, title=rec.title or rec.symptoms or "生病",
-        summary=rec.symptoms or "", location=rec.hospital or "",
-        source="manual", start_date=start, start_precision="day",
-        end_date=rec.end_date, end_precision=("day" if rec.end_date else None),
-        end_status=rec.end_status or "ongoing",
-        episode_type=("hospitalization" if rec.is_hospitalized else "illness"),
-    )
-    db.add(node)
-    db.flush()
-    node.record_id = rec.id
-    return node
-
-
-def _update_record_node(node: TimelineNode, rec: HealthRecord) -> None:
-    node.title = rec.title or rec.symptoms or node.title
-    node.summary = rec.symptoms or node.summary
-    node.location = rec.hospital or node.location
-    if node.node_kind == "episode":
-        if rec.start_date:
-            node.start_date = rec.start_date
-        if rec.kind == "chronic":
-            # 长期性疾病：始终进行中、无结束日期、类型固定 other（不因编辑改成 illness/hospitalization）
-            node.end_date = None
-            node.end_status = "ongoing"
-            node.episode_type = "other"
-            return
-        node.end_date = rec.end_date
-        # 与时间线约束一致：ended_dated 必须有结束日期；日期为空时一律回到 ongoing，
-        # 避免历史脏数据（已结束但无日期）在保存时触发 CHECK 约束 500。
-        if rec.end_status == "ended_dated" and rec.end_date is None:
-            node.end_status = "ongoing"
-        else:
-            node.end_status = rec.end_status or node.end_status
-        node.episode_type = "hospitalization" if rec.is_hospitalized else "illness"
 
 
 def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
@@ -272,10 +190,6 @@ def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
         rec.end_date = None
         rec.end_status = "ongoing"
         rec.is_hospitalized = False
-    if rec.timeline_node_id is not None:
-        node = db.get(TimelineNode, rec.timeline_node_id)
-        if node is not None:
-            _update_record_node(node, rec)
     db.flush()
     return rec
 
@@ -285,19 +199,6 @@ def delete_record(db: Session, rec: HealthRecord) -> None:
     db.query(Medication).filter(Medication.record_id == rec.id).update({"record_id": None})
     db.query(Report).filter(Report.record_id == rec.id).update({"record_id": None})
     db.query(Procedure).filter(Procedure.record_id == rec.id).delete()
-    if rec.timeline_node_id is not None:
-        node = db.get(TimelineNode, rec.timeline_node_id)
-        if node is not None:
-            # 子节点（挂段内的）一起删：只删 source=manual 的派生节点
-            db.query(PointEvent).filter(PointEvent.parent_episode_id == rec.timeline_node_id).delete()
-            db.delete(node)
-    # 方案 C：删掉 chronic 记录时，它对应的旧 chronic course 也一并清掉（否则迁移每次会重建）
-    if rec.kind == "chronic" and rec.legacy_course_id is not None:
-        leftover = db.query(Medication).filter(Medication.record_id == rec.id).count()
-        if leftover == 0:
-            old = db.get(MedicationCourse, rec.legacy_course_id)
-            if old is not None and old.kind == "chronic":
-                db.delete(old)
     db.delete(rec)
 
 
@@ -370,7 +271,6 @@ def record_detail(db: Session, rec: HealthRecord) -> dict:
         "end_status": rec.end_status, "is_hospitalized": rec.is_hospitalized,
         "hospital_start_date": rec.hospital_start_date, "hospital_end_date": rec.hospital_end_date,
         "hospital_status": (_hospitalization_dict(rec)["hospital_status"]),
-        "timeline_node_id": rec.timeline_node_id,
         "reports": [{"id": r.id, "report_type": r.report_type, "original_name": r.original_name,
                      "report_date": r.report_date, "hospital": r.hospital, "parse_status": r.parse_status} for r in reports],
         "medications": [{"id": m.id, "name": m.name, "spec": m.spec, "dose": m.dose, "freq": m.freq,
@@ -413,35 +313,14 @@ def create_procedure(db: Session, rec: HealthRecord, payload) -> Procedure:
     )
     db.add(proc)
     db.flush()
-    # 时间线：挂进生病段（子节点）；体检记录不挂手术
-    if rec.kind == "sick" and rec.timeline_node_id is not None:
-        node = PointEvent(
-            member_id=rec.member_id, event_date=pdate or rec.start_date or date.today(),
-            date_precision="day", event_type="surgery",
-            title=f"手术 · {name}",
-            summary=" · ".join([x for x in [proc.approach, proc.hospital] if x]) or "手术",
-            source="manual", report_id=None,
-            parent_episode_id=rec.timeline_node_id,
-        )
-        db.add(node)
-        db.flush()
-        node.record_id = rec.id
-        proc.timeline_node_id = node.id
-    db.flush()
+    # DB-06：手术通过 record_id 归属健康记录，时间线查询按 record_id 聚合，不再派生节点
     return proc
 
 
 # ─────────────────────────── 子记录：用药（转为健康记录挂载） ───────────────────────────
 
 def attach_medication(db: Session, rec: HealthRecord, med: Medication) -> Medication:
-    """把用药挂到健康记录下（同时兼容旧 MedicationCourse 的 episode_id）。"""
+    """把用药挂到健康记录下。"""
     med.record_id = rec.id
-    if rec.kind == "sick" and rec.timeline_node_id is not None:
-        course = db.get(MedicationCourse, med.course_id) if med.course_id else None
-        if course is not None and course.episode_id is None:
-            course.episode_id = rec.timeline_node_id
-        node = db.get(PointEvent, med.timeline_node_id) if med.timeline_node_id else None
-        if node is not None:
-            node.parent_episode_id = rec.timeline_node_id
     db.flush()
     return med

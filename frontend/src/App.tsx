@@ -25,7 +25,6 @@ import {
   type Insight,
   type Member,
   type Medication,
-  type MedicationCourse,
   uploadCheckupReport,
   importBackup,
   listMedications,
@@ -308,7 +307,7 @@ const EVENT_LABEL: Record<string, string> = { checkup: '体检', lab: '检验', 
 // FR-13：7 大类报告类型（与后端 report_type.REPORT_TYPES 一致；旧文案「影像报告」已统一为「检查影像」）
 const REPORT_TYPE_OPTIONS = ['体检报告', '检验单', '检查影像', '病理报告', '出院小结', '门诊病历', '其他']
 
-const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '', past_surgeries: '', note: '' }
+const emptyMember = { name: '', relation: '', gender: '', birth_date: '', blood_type: '', allergies: '', note: '' }
 const emptyObservation = {
   item_code: '', item_name: '', category: '', value_raw: '', unit: '',
   ref_low: '', ref_high: '', ref_text: '', measured_at: new Date().toISOString().slice(0, 10),
@@ -1505,7 +1504,6 @@ export default function App() {
       birth_date: m.birth_date || '',
       blood_type: m.blood_type || '',
       allergies: m.allergies || '',
-      past_surgeries: m.past_surgeries || '',
       note: m.note || '',
     })
     setMemberEditing(true)
@@ -2783,11 +2781,11 @@ export default function App() {
             </div>}
           </div>}
           {(n.medications || []).length > 0 && <div className="tl-sec">
-            <div className="tl-sec-head"><span className="t">用药</span><span className="n">{(n.medications || []).length}</span><span className="spacer" />{(() => { const ms = n.medications || []; if (!ms.length) return null; const minStart = ms.map((m) => m.start_date).filter(Boolean).sort()[0]; const maxEnd = ms.map((m) => m.end_date).filter(Boolean).sort().reverse()[0]; const anyOngoing = ms.some((m) => m.status === 'ongoing'); return <span className="hint">用药期间 {mmdd(minStart) || '—'} ～ {anyOngoing ? '至今' : (mmdd(maxEnd) || '至今')}</span> })()}{kind === 'chronic' && <span className="hint">长期服用</span>}</div>
+            <div className="tl-sec-head"><span className="t">用药</span><span className="n">{(n.medications || []).length}</span><span className="spacer" />{kind === 'chronic' && <span className="hint">长期服用</span>}</div>
             {(n.medications || []).map((m) => <div className="tl-row" key={`med-${m.id}`}>
               <span className="tl-date num">{mmdd(m.start_date) || '—'}</span>
               <span className="grow">
-                <span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''} <span className={`tag ${m.status === 'ongoing' ? 'accent' : ''}`}>{m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'}</span>{[m.dose || '', m.freq || '', m.days ? `${m.days} 天` : '', m.source === 'prescription' ? '医生处方' : m.source === 'pharmacy' ? '药店自购' : ''].filter(Boolean).map((t, i) => <span key={i} className="tl-row-extra">{t}</span>)}</span>
+                <span className="row-title"><span className="tag">用药</span> {m.name}{m.spec ? ` · ${m.spec}` : ''} <span className={`tag ${m.status === 'ongoing' ? 'accent' : ''}`}>{m.status === 'ongoing' ? '在吃' : m.status === 'finished' ? '已用完' : '已停用'}</span>{[m.dose || '', m.freq || '', m.days ? `${m.days} 天` : '', m.source === 'prescription' ? '医生处方' : m.source === 'pharmacy' ? '药店自购' : ''].filter(Boolean).map((t, i) => <span key={i} className="tl-row-extra">{t}</span>)}<span className="tl-row-period">用药期间 {mmdd(m.start_date) || '—'} ～ {m.status === 'ongoing' ? '至今' : (mmdd(m.end_date) || '至今')}</span></span>
               </span>
             </div>)}
           </div>}
@@ -2796,7 +2794,7 @@ export default function App() {
             {(n.procedures || []).map((p) => <div className="tl-row" key={`proc-${p.id}`}>
               <span className="tl-date num">{mmdd(p.procedure_date) || '—'}</span>
               <span className="grow">
-                <span className="row-title"><span className="tag">手术</span> {p.name}{p.approach ? ` · ${p.approach}` : ''}{p.hospital ? ` · ${p.hospital}` : ''}</span>
+                <span className="row-title"><span className="tag">手术</span> {p.name}{p.approach ? ` · ${p.approach}` : ''}{p.hospital ? ` · ${p.hospital}` : ''}<span className="tl-row-period">手术日期 {mmdd(p.procedure_date) || '—'}</span></span>
               </span>
             </div>)}
           </div>}
@@ -2813,7 +2811,7 @@ export default function App() {
           {!n.summary && !n.is_hospitalized && reports.length === 0 && !singleReport && (n.medications || []).length === 0 && (n.procedures || []).length === 0 && <div className="tl-empty-hint">暂无明细</div>}
           <div className="tl-detail-actions">
             {isEpisode && n.record_id != null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（检测报告 / 用药 / 手术）</button>}
-            <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('healthdata') }}>去健康记录管理</button>
+            <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrEditId(n.record_id ?? null); setPage('healthdata') }}>去健康记录管理</button>
             {n.report_id != null && n.record_id == null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('reports') }}>去报告与校对</button>}
           </div>
           {kind === 'sick' && n.record_id == null && <div className="tl-empty-hint">旧病程段（早期数据）· 可在「健康记录管理」里整理</div>}
@@ -3938,7 +3936,6 @@ export default function App() {
             <label>出生日期<input type="date" value={memberForm.birth_date} onChange={(e) => setMemberForm({ ...memberForm, birth_date: e.target.value })} /></label>
             <label>血型<input value={memberForm.blood_type} onChange={(e) => setMemberForm({ ...memberForm, blood_type: e.target.value })} placeholder="A / B / AB / O" /></label>
             <label>过敏史<input value={memberForm.allergies} onChange={(e) => setMemberForm({ ...memberForm, allergies: e.target.value })} placeholder="如 青霉素" /></label>
-            <label>既往手术史<input value={memberForm.past_surgeries} onChange={(e) => setMemberForm({ ...memberForm, past_surgeries: e.target.value })} /></label>
             <label style={{ gridColumn: '1 / -1' }}>备注<input value={memberForm.note} onChange={(e) => setMemberForm({ ...memberForm, note: e.target.value })} /></label>
           </div>
           <div className="member-form-actions">

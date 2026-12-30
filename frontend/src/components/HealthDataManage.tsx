@@ -262,7 +262,6 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
         start_date: medNew.start_date || detail.start_date || null,
         end_date: medNew.end_date || null,
         source: medNew.source || undefined,
-        kind: 'sick', course_title: detail.title,
         record_id: detail.id,
       } as never)
       setAddingMed(false); setMedNew({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', source: '' }); setNotice('用药已添加'); await reload()

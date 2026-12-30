@@ -1,6 +1,7 @@
 """用药记录 API（v0.3.0，FR-MED）。
 
-路由顺序：静态路径（/parse、/search、/courses）放在 /{id} 之前。
+用药是健康记录（HealthRecord）的子记录，通过 record_id 归属一次生病/慢病。
+路由顺序：静态路径（/parse、/search）放在 /{id} 之前。
 """
 
 from __future__ import annotations
@@ -11,12 +12,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Medication, MedicationCourse, Member
+from ..models import HealthRecord, Medication, Member
 from ..schemas import (
     MedicationBatchCreate,
-    MedicationCourseCreate,
-    MedicationCourseOut,
-    MedicationCourseUpdate,
     MedicationCreate,
     MedicationOut,
     MedicationParseResult,
@@ -29,52 +27,26 @@ from ..services.storage import save_upload
 router = APIRouter(prefix="/medications", tags=["medications"])
 
 
-def _course_out(db: Session, c: MedicationCourse) -> MedicationCourseOut:
-    count = db.query(Medication).filter(Medication.course_id == c.id).count()
-    data = MedicationCourseOut.model_validate(c).model_dump()
-    data["medication_count"] = count
-    return MedicationCourseOut(**data)
-
-
 def _med_out(db: Session, m: Medication) -> MedicationOut:
-    c = db.get(MedicationCourse, m.course_id)
+    rec = db.get(HealthRecord, m.record_id) if m.record_id else None
     data = MedicationOut.model_validate(m).model_dump()
     # v0.3.1：状态按「开始日期 + 天数」自动推导（不再手动选）；中途停 = 把天数改小
     data["status"] = med_svc.effective_status(m)
-    data["course_kind"] = c.kind if c else ""
-    data["course_title"] = (c.title if c else "") or ""
-    data["symptoms"] = (c.symptoms if c else "") or ""
-    data["episode_id"] = c.episode_id if c else None
+    data["course_kind"] = rec.kind if rec else ""
+    data["course_title"] = (rec.title if rec else "") or ""
+    data["symptoms"] = (rec.symptoms if rec else "") or ""
+    data["episode_id"] = rec.id if rec else None
     return MedicationOut(**data)
 
 
-def _record_for(db: Session, payload) -> "object | None":
-    """找到/复用这条用药所属的健康记录（v0.3.0）：显式 record_id 优先，其次按 episode/title 匹配。"""
-    from ..models import HealthRecord
-    rid = getattr(payload, "record_id", None)
-    if rid:
-        rec = db.get(HealthRecord, rid)
-        if rec is not None and rec.member_id == payload.member_id:
-            return rec
-    episode_id = getattr(payload, "episode_id", None)
-    if episode_id:
-        rec = db.query(HealthRecord).filter(
-            HealthRecord.member_id == payload.member_id,
-            HealthRecord.timeline_node_id == episode_id,
-        ).first()
-        if rec is not None:
-            return rec
-    title = (getattr(payload, "course_title", "") or "").strip()
-    if title:
-        kind = getattr(payload, "kind", None) or "sick"
-        rec = db.query(HealthRecord).filter(
-            HealthRecord.member_id == payload.member_id,
-            HealthRecord.kind == kind,
-            HealthRecord.title == title,
-        ).first()
-        if rec is not None:
-            return rec
-    return None
+def _require_record(db: Session, member_id: int, record_id: int | None) -> HealthRecord:
+    """用药必须挂到一条健康记录（必填 record_id，且必须属于该成员）。"""
+    if record_id is None:
+        raise HTTPException(status_code=422, detail="用药必须归属于一条健康记录（请指定 record_id）")
+    rec = db.get(HealthRecord, record_id)
+    if rec is None or rec.member_id != member_id:
+        raise HTTPException(status_code=404, detail="所属健康记录不存在或不属于该成员")
+    return rec
 
 
 def _member_or_404(db: Session, member_id: int) -> Member:
@@ -82,47 +54,6 @@ def _member_or_404(db: Session, member_id: int) -> Member:
     if member is None:
         raise HTTPException(status_code=404, detail="成员不存在")
     return member
-
-
-# ─────────────────────────── 课程（生病/慢病归属） ───────────────────────────
-
-@router.get("/courses", response_model=list[MedicationCourseOut])
-def list_courses(member_id: int | None = None, kind: str | None = None, db: Session = Depends(get_db)):
-    q = db.query(MedicationCourse)
-    if member_id is not None:
-        q = q.filter(MedicationCourse.member_id == member_id)
-    if kind:
-        q = q.filter(MedicationCourse.kind == kind)
-    rows = q.order_by(MedicationCourse.start_date.desc().nullslast(), MedicationCourse.id.desc()).all()
-    return [_course_out(db, c) for c in rows]
-
-
-@router.post("/courses", response_model=MedicationCourseOut)
-def create_course(payload: MedicationCourseCreate, db: Session = Depends(get_db)):
-    _member_or_404(db, payload.member_id)
-    if payload.kind not in med_svc.COURSE_KINDS:
-        raise HTTPException(status_code=422, detail=f"kind: 必须是 {list(med_svc.COURSE_KINDS)} 之一")
-    course = med_svc.get_or_create_course(
-        db, payload.member_id, payload.kind,
-        title=payload.title, symptoms=payload.symptoms,
-        start_date=payload.start_date, end_date=payload.end_date,
-        episode_id=payload.episode_id, report_id=payload.report_id,
-    )
-    db.commit()
-    db.refresh(course)
-    return _course_out(db, course)
-
-
-@router.patch("/courses/{course_id}", response_model=MedicationCourseOut)
-def update_course(course_id: int, payload: MedicationCourseUpdate, db: Session = Depends(get_db)):
-    course = db.get(MedicationCourse, course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="用药归属不存在")
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        setattr(course, k, v)
-    db.commit()
-    db.refresh(course)
-    return _course_out(db, course)
 
 
 # ─────────────────────────── 拍照解析（草稿，不落库） ───────────────────────────
@@ -145,7 +76,7 @@ async def parse_photo(member_id: int = Form(...), file: UploadFile = File(...), 
 @router.get("", response_model=list[MedicationOut])
 def list_medications(
     member_id: int | None = None,
-    course_id: int | None = None,
+    record_id: int | None = None,
     status: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -153,7 +84,7 @@ def list_medications(
     limit: int = 200,
     db: Session = Depends(get_db),
 ):
-    rows = med_svc.list_medications(db, member_id, course_id, None, date_from, date_to, q, limit)
+    rows = med_svc.list_medications(db, member_id, record_id, None, date_from, date_to, q, limit)
     if status:
         # v0.3.1：按推导后的状态筛选（开始日期+天数）
         rows = [m for m in rows if med_svc.effective_status(m) == status]
@@ -181,32 +112,20 @@ def _validate_med_dates(start: date | None, end: date | None) -> None:
 def create_medication(payload: MedicationCreate, db: Session = Depends(get_db)):
     _member_or_404(db, payload.member_id)
     _validate_med_dates(payload.start_date, payload.end_date)
-    kind = payload.kind or "sick"
-    if payload.course_id is None and not (payload.course_title or payload.symptoms or payload.episode_id):
-        raise HTTPException(status_code=422, detail="用药必须归属于一次生病或慢病（course_id / kind+course_title），不能单独存在")
-    course = med_svc.get_or_create_course(
-        db, payload.member_id, kind,
-        title=payload.course_title, symptoms=payload.symptoms,
-        start_date=payload.start_date, end_date=payload.end_date,
-        episode_id=payload.episode_id, report_id=payload.report_id,
-        course_id=payload.course_id,
-    )
-    record = _record_for(db, payload)
+    record = _require_record(db, payload.member_id, payload.record_id)
     med = Medication(
         member_id=payload.member_id,
-        course_id=course.id,
-        record_id=(record.id if record is not None else None),
+        record_id=record.id,
         name=payload.name,
         spec=payload.spec, form=payload.form, dose=payload.dose, freq=payload.freq,
         route=payload.route, days=payload.days,
-        start_date=payload.start_date or course.start_date,
+        start_date=payload.start_date or record.start_date,
         end_date=payload.end_date,
         status=payload.status, stop_reason=payload.stop_reason,
         source=payload.source, photo_hash=payload.photo_hash, note=payload.note,
     )
     db.add(med)
     db.flush()
-    med_svc.sync_medication_node(db, med)
     db.commit()
     db.refresh(med)
     return _med_out(db, med)
@@ -214,32 +133,22 @@ def create_medication(payload: MedicationCreate, db: Session = Depends(get_db)):
 
 @router.post("/batch", response_model=list[MedicationOut])
 def create_medications_batch(payload: MedicationBatchCreate, db: Session = Depends(get_db)):
-    """拍照确认页一次保存同一次生病/慢病下的多种药。"""
+    """拍照确认页一次保存同一健康记录下的多种药。"""
     _member_or_404(db, payload.member_id)
     for item in payload.medications:
         _validate_med_dates(item.start_date, item.end_date)
     if not payload.medications:
         raise HTTPException(status_code=422, detail="至少要有一种药")
-    kind = payload.kind or "sick"
-    if payload.course_id is None and not (payload.course_title or payload.symptoms or payload.episode_id):
-        raise HTTPException(status_code=422, detail="用药必须归属于一次生病或慢病（course_title / episode_id），不能单独存在")
-    course = med_svc.get_or_create_course(
-        db, payload.member_id, kind,
-        title=payload.course_title, symptoms=payload.symptoms,
-        episode_id=payload.episode_id, report_id=payload.report_id,
-        course_id=payload.course_id,
-    )
+    record = _require_record(db, payload.member_id, payload.record_id)
     created: list[Medication] = []
-    record = _record_for(db, payload)
     for item in payload.medications:
         med = Medication(
             member_id=payload.member_id,
-            course_id=course.id,
-            record_id=(record.id if record is not None else None),
+            record_id=record.id,
             name=item.name,
             spec=item.spec, form=item.form, dose=item.dose, freq=item.freq,
             route=item.route, days=item.days,
-            start_date=item.start_date or course.start_date,
+            start_date=item.start_date or record.start_date,
             end_date=item.end_date,
             status=item.status, stop_reason=item.stop_reason,
             source=item.source or ("pharmacy" if payload.photo_hash else "manual"),
@@ -247,7 +156,6 @@ def create_medications_batch(payload: MedicationBatchCreate, db: Session = Depen
         )
         db.add(med)
         db.flush()
-        med_svc.sync_medication_node(db, med)
         created.append(med)
     db.commit()
     for m in created:

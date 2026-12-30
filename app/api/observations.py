@@ -42,7 +42,7 @@ def _resolve_flag(value_num: float | None, low: float | None, high: float | None
 
 
 def _sync_timeline(db: Session, observation: Observation) -> None:
-    """v1 兼容入口：委托 services.timeline.ensure_report_node，不再写 TimelineEvent。
+    """v1 兼容入口：委托 services.timeline.ensure_report_node。
 
     手动录入的指标（report_id 为空）按 U2 首版不生成节点。
     """
@@ -114,7 +114,6 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         flag=payload.flag if payload.flag != "unknown" else _resolve_flag(value_num, low, high),
         confidence=payload.confidence,
         page_no=payload.page_no,
-        region=payload.region,
         measured_at=payload.measured_at,
         analysis_value=unit_norm["analysis_value"],
         analysis_unit=unit_norm["analysis_unit"],
@@ -166,7 +165,6 @@ def update_observation(observation_id: int, payload: ObservationUpdate, db: Sess
         flag=values["flag"],
         confidence=old.confidence,
         page_no=old.page_no,
-        region=old.region,
         measured_at=old.measured_at,
         analysis_value=new_unit_norm["analysis_value"],
         analysis_unit=new_unit_norm["analysis_unit"],

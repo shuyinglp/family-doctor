@@ -4,16 +4,17 @@ from sqlalchemy.orm import Session
 from ..models import (
     ChatMessage,
     ExtractedField,
+    HealthRecord,
     Insight,
+    Medication,
     Member,
     Observation,
     ObservationEditLog,
     ParseJob,
+    Procedure,
     Reminder,
     Report,
     ReportSummary,
-    TimelineEvent,  # deprecated：旧表备份清理保留兼容
-    TimelineNode,
 )
 from .seed import seed_reference_ranges
 from .storage import remove_file
@@ -29,9 +30,10 @@ def purge_member(db: Session, member_id: int) -> None:
     if observation_ids:
         db.execute(delete(ObservationEditLog).where(ObservationEditLog.observation_id.in_(observation_ids)))
     db.execute(delete(Observation).where(Observation.member_id == member_id))
-    # 先删新节点：段删除后其下节点经 FK SET NULL 回零散（整体删除无孤儿）
-    db.execute(delete(TimelineNode).where(TimelineNode.member_id == member_id))
-    db.execute(delete(TimelineEvent).where(TimelineEvent.member_id == member_id))
+    # DB-06：先删子记录再删健康记录
+    db.execute(delete(Procedure).where(Procedure.member_id == member_id))
+    db.execute(delete(Medication).where(Medication.member_id == member_id))
+    db.execute(delete(HealthRecord).where(HealthRecord.member_id == member_id))
     db.execute(delete(Insight).where(Insight.member_id == member_id))
     db.execute(delete(Reminder).where(Reminder.member_id == member_id))
     if job_ids:
@@ -51,8 +53,6 @@ def purge_report(db: Session, report_id: int) -> None:
         return
     job_ids = [r[0] for r in db.query(ParseJob.id).filter(ParseJob.report_id == report_id).all()]
     observation_ids = [r[0] for r in db.query(Observation.id).filter(Observation.report_id == report_id).all()]
-    node_ids = [r[0] for r in db.query(TimelineNode.id).filter(TimelineNode.report_id == report_id).all()]
-
     if job_ids:
         db.execute(delete(ExtractedField).where(ExtractedField.job_id.in_(job_ids)))
     if observation_ids:
@@ -62,8 +62,6 @@ def purge_report(db: Session, report_id: int) -> None:
         evidence = insight.evidence_json or ""
         if any(str(oid) in evidence for oid in observation_ids):
             db.delete(insight)
-    if node_ids:
-        db.execute(delete(TimelineNode).where(TimelineNode.id.in_(node_ids)))
     db.execute(delete(Observation).where(Observation.report_id == report_id))
     db.execute(delete(ReportSummary).where(ReportSummary.report_id == report_id))
     if job_ids:
@@ -82,8 +80,9 @@ def purge_all(db: Session) -> None:
         ParseJob,
         ObservationEditLog,
         Observation,
-        TimelineNode,
-        TimelineEvent,  # deprecated：兼容旧表残留数据
+        Procedure,
+        Medication,
+        HealthRecord,
         Insight,
         Reminder,
         ReportSummary,

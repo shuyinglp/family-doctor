@@ -30,7 +30,6 @@ def get_db():
 # 说明：已有用户库是旧版本建的表，create_all 不会 ALTER 已有表，
 # 因此这里按“模型里定义、库里缺少”的列自动 ADD COLUMN，避免升级后接口 500。
 _ADDED_COLUMNS = (
-    ("timeline_nodes", "record_id", "INTEGER"),
     ("reports", "record_id", "INTEGER"),
     ("medications", "record_id", "INTEGER"),
     ("health_records", "title_locked", "BOOLEAN NOT NULL DEFAULT 0"),

@@ -134,7 +134,7 @@ export interface MedicationSummary {
   end_date: string | null
   status: string
   source: string
-  course_id: number
+  record_id: number | null
 }
 
 export interface TimelineList {

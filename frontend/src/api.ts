@@ -6,7 +6,6 @@ export interface Member {
   birth_date: string | null
   blood_type: string | null
   allergies: string | null
-  past_surgeries: string | null
   note: string | null
   archived: boolean
 }
@@ -67,16 +66,6 @@ export interface Observation {
   unit_source?: string
 }
 
-export interface TimelineEvent {
-  id: number
-  member_id: number
-  event_type: string
-  event_date: string
-  title: string
-  summary: string
-  report_id: number | null
-}
-
 export interface TrendPoint {
   date: string
   value: number
@@ -106,7 +95,6 @@ export interface ExtractedField {
   flag: string
   confidence: number
   page_no: number | null
-  region: string | null
   confirmed: boolean
   needs_confirm: boolean
   descriptive: boolean
@@ -431,7 +419,6 @@ export async function listTimeline(params: {
 export interface Medication {
   id: number
   member_id: number
-  course_id: number
   name: string
   spec: string
   form: string
@@ -453,21 +440,6 @@ export interface Medication {
   episode_id: number | null
 }
 
-export interface MedicationCourse {
-  id: number
-  member_id: number
-  kind: 'sick' | 'chronic' | string
-  title: string
-  symptoms: string
-  chronic_key: string
-  start_date: string | null
-  end_date: string | null
-  end_status: string
-  episode_id: number | null
-  report_id: number | null
-  medication_count: number
-}
-
 export interface MedicationParseResult {
   medications: { name: string; spec: string; form: string; dose: string; freq: string; days: number | null; confidence: number; raw: string }[]
   warnings: string[]
@@ -483,7 +455,7 @@ export async function parseMedicationPhoto(memberId: number, file: File): Promis
   return api<MedicationParseResult>('/medications/parse', { method: 'POST', body: fd })
 }
 
-export async function listMedications(params: { member_id?: number; course_id?: number; status?: string; date_from?: string; date_to?: string; q?: string } = {}): Promise<Medication[]> {
+export async function listMedications(params: { member_id?: number; record_id?: number; status?: string; date_from?: string; date_to?: string; q?: string } = {}): Promise<Medication[]> {
   const qs = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== '') qs.set(k, String(v))
@@ -494,14 +466,9 @@ export async function listMedications(params: { member_id?: number; course_id?: 
 
 export async function createMedicationsBatch(body: {
   member_id: number
-  course_id?: number | null
-  kind: 'sick' | 'chronic'
-  course_title: string
-  symptoms?: string
-  episode_id?: number | null
+  record_id?: number | null
   report_id?: number | null
   photo_hash?: string
-  record_id?: number | null
   medications: {
     member_id: number
     name: string
@@ -535,11 +502,6 @@ export async function createMedication(body: {
   status?: string
   source?: string
   note?: string
-  course_id?: number | null
-  kind?: 'sick' | 'chronic' | string | null
-  course_title?: string
-  symptoms?: string
-  episode_id?: number | null
   report_id?: number | null
   record_id?: number | null
 }): Promise<Medication> {
@@ -557,11 +519,6 @@ export async function stopMedication(id: number, reason = '', status: 'stopped' 
 
 export async function deleteMedication(id: number): Promise<void> {
   return api<void>(`/medications/${id}`, { method: 'DELETE' })
-}
-
-export async function listMedicationCourses(member_id?: number): Promise<MedicationCourse[]> {
-  const suffix = member_id ? `?member_id=${member_id}` : ''
-  return api<MedicationCourse[]>(`/medications/courses${suffix}`)
 }
 
 // ── v0.3.0 健康记录（HealthRecord）：一次生病 / 一次常规体检 ──

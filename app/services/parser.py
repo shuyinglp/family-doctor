@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
-from ..models import ExtractedField, ParseJob, PointEvent, Report, ReportSummary
+from ..models import ExtractedField, ParseJob, Report, ReportSummary
 from .date_extract import extract_report_date, extract_report_location
 from .deident import deidentify
 from .llm import extract_fields, extract_summaries
@@ -103,13 +103,8 @@ def process_report(report_id: int) -> None:
             report.report_type = detected_type
             report.report_type_source = type_source
             report.report_type_confidence = type_conf
-            # 类型定下来后同步时间线 event_type（映射在 ensure_report_node 内）
-            node = db.query(PointEvent).filter(PointEvent.report_id == report.id).first()
-            if node is not None:
-                from .timeline import _event_type_for_report
-                node.event_type = _event_type_for_report(report.report_type)
-                node.title = f"{report.report_type}记录" if report.report_type else "检验记录"
-        # 报告日期/地点一旦识别，立即同步时间线节点；时间线只认报告日期。
+            # DB-06：报告类型直接落 Report.report_type，时间线读报告聚合，不再同步节点
+        # 报告日期/地点一旦识别，立即同步所属健康记录（时间线只认健康记录）。
         ensure_report_node(db, report)
         job.stage = "extracting_fields"
         db.commit()

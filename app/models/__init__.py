@@ -1,26 +1,21 @@
 from .entities import (  # noqa: F401
     Base,
     ChatMessage,
-    Episode,
     HealthRecord,
     ExtractedField,
     Insight,
     Medication,
-    MedicationCourse,
     Member,
     ModelConfig,
     Observation,
     ObservationEditLog,
     ParseJob,
     Procedure,
-    PointEvent,
     ReferenceRange,
     Reminder,
     Report,
     ReportFinding,
     ReportSummary,
-    TimelineEvent,
-    TimelineNode,
 )
 
 __all__ = [
@@ -28,7 +23,6 @@ __all__ = [
     "ChatMessage",
     "Member",
     "Medication",
-    "MedicationCourse",
     "ModelConfig",
     "Report",
     "ReportFinding",
@@ -38,12 +32,8 @@ __all__ = [
     "Observation",
     "ObservationEditLog",
     "ReferenceRange",
-    "TimelineNode",
-    "PointEvent",
-    "Episode",
     "HealthRecord",
     "Procedure",
-    "TimelineEvent",  # deprecated，保留兼容（旧表备份/回滚）
     "Insight",
     "Reminder",
 ]

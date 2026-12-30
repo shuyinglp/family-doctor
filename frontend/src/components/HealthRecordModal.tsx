@@ -307,8 +307,7 @@ export default function HealthRecordModal({
     if (items.some((d) => d.end_date && (d.start_date || newDate) && d.end_date < (d.start_date || newDate))) { setErr('结束日期不能早于开始日期'); return false }
     if (rec.kind === 'sick' || rec.kind === 'chronic') {
       await createMedicationsBatch({
-        member_id: memberId, kind: rec.kind === 'chronic' ? 'chronic' : 'sick', course_title: rec.title, symptoms: rec.symptoms,
-        episode_id: rec.kind === 'sick' ? rec.timeline_node_id : null, record_id: rec.id, photo_hash: photoHash,
+        member_id: memberId, record_id: rec.id, photo_hash: photoHash,
         medications: items.map((d) => ({
           member_id: memberId, name: d.name.trim(), dose: d.dose.trim(),
           freq: d.freq.trim(),
@@ -326,7 +325,7 @@ export default function HealthRecordModal({
           start_date: d.start_date || newDate || null,
           end_date: d.end_date || null,
           source: d.source || (photoHash ? 'pharmacy' : 'manual'),
-          kind: 'sick', course_title: rec.title, record_id: rec.id,
+          record_id: rec.id,
         } as never)
       }
     }

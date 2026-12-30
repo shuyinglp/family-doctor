@@ -30,7 +30,6 @@ class Member(Base):
     birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     blood_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
     allergies: Mapped[str | None] = mapped_column(Text, nullable=True)
-    past_surgeries: Mapped[str | None] = mapped_column(Text, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
@@ -112,7 +111,6 @@ class ExtractedField(Base):
     flag: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False)
     confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    region: Mapped[str | None] = mapped_column(String(64), nullable=True)
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
@@ -152,7 +150,6 @@ class Observation(Base):
     flag: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False)
     confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    region: Mapped[str | None] = mapped_column(String(64), nullable=True)
     measured_at: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     # FR-14：单位归一化结果（原文 value_num/unit 保持唯一事实源，归一结果写这些列）
     analysis_value: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -176,203 +173,6 @@ class ObservationEditLog(Base):
     new_value: Mapped[str] = mapped_column(String(128), nullable=False)
     reason: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
-
-
-class TimelineEvent(Base):
-    """v1 单点事件模型。
-
-    DEPRECATED（自 v2 起）：仅供 0001 建旧表与回滚使用，代码冻结、不再写入。
-    存量数据由 0006 迁移无损转入 ``timeline_nodes``；旧表保留为回滚备份。
-    """
-
-    __tablename__ = "timeline_events"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
-    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    title: Mapped[str] = mapped_column(String(128), nullable=False)
-    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
-
-    member: Mapped[Member] = relationship()
-
-
-# ---------------------------------------------------------------------------
-# 健康时间线 v2：单表 + single-table inheritance（STI）
-#   物理表 timeline_nodes，node_kind 判别列；
-#   TimelineNode（根）→ PointEvent(point) / Episode(episode)。
-#   CHECK 约束与索引见 TimelineNode.__table_args__，与 0006 迁移保持一致。
-#
-#   实现说明：SQLAlchemy 声明式在解析 __table_args__ 的 Index 时会立即按列名查列，
-#   而 STI 子类的列此时尚未加入表，因此所有物理列统一声明在基类上（物理仍是单表）。
-#   "point/episode 专有" 的语义由 CHECK 约束 + 条件默认值保证，不会串味。
-# ---------------------------------------------------------------------------
-
-
-def _point_precision_default(context: Any) -> str | None:
-    """point 节点精度默认 'day'；episode 必须保持 NULL（形态互斥 CHECK）。"""
-    node_kind = context.get_current_parameters().get("node_kind")
-    return "day" if node_kind == "point" else None
-
-
-def _episode_precision_default(context: Any) -> str | None:
-    """episode 起止精度默认 'day'；point 必须保持 NULL（形态互斥 CHECK）。"""
-    node_kind = context.get_current_parameters().get("node_kind")
-    return "day" if node_kind == "episode" else None
-
-
-class TimelineNode(Base):
-    """时间线节点基类（STI 根，不直接实例化）。
-
-    一张 ``timeline_nodes`` 表同时承载时间点与时间段两类节点，由 ``node_kind``
-    判别列区分。全部物理列映射在基类上；两类节点的专有字段由 CHECK 约束保证
-    互斥，由 PointEvent / Episode 子类在 ORM 层表达类型语义。
-    """
-
-    __tablename__ = "timeline_nodes"
-    __table_args__ = (
-        # §3.4-1 形态互斥：point 专有字段就位、episode 专有字段为空
-        CheckConstraint(
-            "node_kind <> 'point' OR ("
-            "event_date IS NOT NULL AND "
-            "start_date IS NULL AND end_date IS NULL AND end_status IS NULL AND "
-            "episode_type IS NULL AND start_precision IS NULL AND end_precision IS NULL"
-            ")",
-            name="ck_tn_point_shape",
-        ),
-        # §3.4-1 形态互斥：episode 专有字段就位、point 专有字段为空
-        CheckConstraint(
-            "node_kind <> 'episode' OR ("
-            "start_date IS NOT NULL AND end_status IS NOT NULL AND "
-            "event_date IS NULL AND date_precision IS NULL AND event_type IS NULL AND "
-            "report_id IS NULL AND parent_episode_id IS NULL"
-            ")",
-            name="ck_tn_episode_shape",
-        ),
-        # §3.4-2 end_status 与 end_date 合法组合（仅 episode 生效）
-        CheckConstraint(
-            "node_kind <> 'episode' OR ("
-            "(end_status = 'ended_dated' AND end_date IS NOT NULL) OR "
-            "(end_status IN ('ongoing', 'ended_unknown') AND end_date IS NULL)"
-            ")",
-            name="ck_tn_end_status_date",
-        ),
-        # §3.4-3 精度值域
-        CheckConstraint(
-            "date_precision IS NULL OR date_precision IN ('day','month','year')",
-            name="ck_tn_date_precision",
-        ),
-        CheckConstraint(
-            "start_precision IS NULL OR start_precision IN ('day','month','year')",
-            name="ck_tn_start_precision",
-        ),
-        CheckConstraint(
-            "end_precision IS NULL OR end_precision IN ('day','month','year')",
-            name="ck_tn_end_precision",
-        ),
-        # §3.4-3 判别列值域
-        CheckConstraint("node_kind IN ('point','episode')", name="ck_tn_node_kind"),
-        # 1 个部分唯一索引（report ↔ 节点 1:1）+ 5 个普通索引
-        Index(
-            "uq_tn_report",
-            "report_id",
-            unique=True,
-            sqlite_where=text("report_id IS NOT NULL"),
-        ),
-        Index("ix_tn_member", "member_id"),
-        Index("ix_tn_kind", "node_kind"),
-        Index("ix_tn_event_date", "event_date"),
-        Index("ix_tn_start_date", "start_date"),
-        Index("ix_tn_parent", "parent_episode_id"),
-        {"sqlite_autoincrement": True},
-    )
-
-    # ---- 通用字段 ----
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    member_id: Mapped[int] = mapped_column(
-        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
-    )
-    node_kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
-    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    # v5.18：体检机构/地点（手动录入的测量没有 Report，地点单独存在节点上）
-    location: Mapped[str] = mapped_column(String(128), default="", nullable=False)
-    # v0.3.0：主轴节点所属健康记录（健康记录 = 一次生病/一次体检），子记录节点为空
-    record_id: Mapped[int | None] = mapped_column(
-        ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
-    )
-    source: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
-    )
-    # ---- point 专有字段（episode 行为 NULL，由 CHECK 保证）----
-    event_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    date_precision: Mapped[str | None] = mapped_column(
-        String(8), default=_point_precision_default, nullable=True
-    )
-    event_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    report_id: Mapped[int | None] = mapped_column(
-        ForeignKey("reports.id", ondelete="CASCADE"), nullable=True
-    )
-    parent_episode_id: Mapped[int | None] = mapped_column(
-        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
-    )
-    # ---- episode 专有字段（point 行为 NULL，由 CHECK 保证）----
-    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    start_precision: Mapped[str | None] = mapped_column(
-        String(8), default=_episode_precision_default, nullable=True
-    )
-    end_precision: Mapped[str | None] = mapped_column(
-        String(8), default=_episode_precision_default, nullable=True
-    )
-    end_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    episode_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
-
-    member: Mapped[Member] = relationship()
-
-    __mapper_args__ = {
-        "polymorphic_on": "node_kind",
-        # 基类 identity 仅作占位，实际节点都落 point/episode，不产生该值行。
-        "polymorphic_identity": "timeline_node",
-    }
-
-
-class PointEvent(TimelineNode):
-    """时间点节点（node_kind='point'）。
-
-    单日期 + 三级精度；报告型节点以 ``report_id`` 1:1 绑定 Report；
-    ``parent_episode_id`` 单值归属某一 Episode（NULL 即零散节点）。
-    """
-
-    report: Mapped[Report | None] = relationship()
-    parent_episode: Mapped["Episode | None"] = relationship(
-        "Episode",
-        foreign_keys=[TimelineNode.parent_episode_id],
-        remote_side="TimelineNode.id",
-        back_populates="child_nodes",
-    )
-
-    __mapper_args__ = {"polymorphic_identity": "point"}
-
-
-class Episode(TimelineNode):
-    """时间段节点（node_kind='episode'）。
-
-    起止日期 + 三级精度 + ``end_status`` 三态；段内报告由 PointEvent 的
-    ``parent_episode_id`` 反向聚合，段本身不直接挂报告（单一归属）。
-    """
-
-    child_nodes: Mapped[list["PointEvent"]] = relationship(
-        "PointEvent",
-        foreign_keys="PointEvent.parent_episode_id",
-        back_populates="parent_episode",
-    )
-
-    __mapper_args__ = {"polymorphic_identity": "episode"}
 
 
 class Insight(Base):
@@ -483,55 +283,8 @@ class ReportFinding(Base):
 
 # ---------------------------------------------------------------------------
 # v0.3.0：用药记录（FR-MED）
-#   - 用药不单独存在：每一条 Medication 必须归属于一个 MedicationCourse
-#     （kind='sick' 生病事件 / 'chronic' 慢病长期用药），不允许孤点。
-#   - 长期用药挂在 chronic 课程下，可关联一个慢病名称（chronic_key）；
-#     生病期间用药挂在 sick 课程下，可关联时间线病程段（episode_id）。
+#   - 用药是健康记录（HealthRecord）的子记录：通过 record_id 归属一次生病/慢病健康记录。
 # ---------------------------------------------------------------------------
-
-
-class MedicationCourse(Base):
-    """一次生病 / 一个慢病：用药的归属容器，也是时间线用药节点的依据。"""
-
-    __tablename__ = "medication_courses"
-    __table_args__ = (
-        Index("ix_mc_member", "member_id"),
-        Index("ix_mc_episode", "episode_id"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    member_id: Mapped[int] = mapped_column(
-        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
-    )
-    # sick = 一次生病（可大病住院 / 小病感冒发烧 / 药店自购）；chronic = 慢病长期用药
-    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="sick")
-    title: Mapped[str] = mapped_column(String(128), default="", nullable=False)
-    # 症状/主诉（如「喉咙痛 · 低烧」），小病往往没有报告，靠它表达“为什么吃这个药”
-    symptoms: Mapped[str] = mapped_column(String(128), default="", nullable=False)
-    # 慢病名称（仅 chronic）或生病标准名（sick 也可复用），用于展示与去重
-    chronic_key: Mapped[str] = mapped_column(String(64), default="", nullable=False)
-    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    # ongoing / ended_dated / ended_unknown（与时间线段一致语义）
-    end_status: Mapped[str] = mapped_column(String(16), default="ongoing", nullable=False)
-    # 关联时间线病程段（sick 大病用）；SET NULL 与时间线段一致
-    episode_id: Mapped[int | None] = mapped_column(
-        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
-    )
-    # 关联门诊/处方报告（可选），保留“这次生病看了哪张单子”
-    report_id: Mapped[int | None] = mapped_column(
-        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
-    )
-    source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.now, onupdate=datetime.now, nullable=False
-    )
-
-    member: Mapped[Member] = relationship()
-    medications: Mapped[list["Medication"]] = relationship(
-        back_populates="course", cascade="all, delete-orphan"
-    )
 
 
 class Medication(Base):
@@ -540,17 +293,12 @@ class Medication(Base):
     __tablename__ = "medications"
     __table_args__ = (
         Index("ix_med_member", "member_id"),
-        Index("ix_med_course", "course_id"),
         Index("ix_med_name", "name"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     member_id: Mapped[int] = mapped_column(
         ForeignKey("members.id", ondelete="CASCADE"), nullable=False
-    )
-    # 非空：用药必须归属于某次生病/慢病（FR-MED-2 用药不单独存在）
-    course_id: Mapped[int] = mapped_column(
-        ForeignKey("medication_courses.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)      # 药名（通用名）
     spec: Mapped[str] = mapped_column(String(128), default="", nullable=False)  # 规格
@@ -569,10 +317,6 @@ class Medication(Base):
     # 原图出处（uploads 下的相对路径 hash），保留可追溯
     photo_hash: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    # 时间线节点（长期用药 = 开始日一个点；生病期间由 course.episode_id 归属）
-    timeline_node_id: Mapped[int | None] = mapped_column(
-        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
-    )
     # v0.3.0：所属健康记录（用药是健康记录的子记录；长期用药/旧数据可为空）
     record_id: Mapped[int | None] = mapped_column(
         ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
@@ -583,7 +327,6 @@ class Medication(Base):
     )
 
     member: Mapped[Member] = relationship()
-    course: Mapped[MedicationCourse] = relationship(back_populates="medications")
     record: Mapped["HealthRecord | None"] = relationship(back_populates="medications")
 
 
@@ -602,7 +345,6 @@ class HealthRecord(Base):
     __tablename__ = "health_records"
     __table_args__ = (
         Index("ix_hr_member", "member_id"),
-        Index("ix_hr_node", "timeline_node_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -627,12 +369,6 @@ class HealthRecord(Base):
     hospital_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     # v0.3.0：用户手工改过标题 → 解析回填不得再覆盖（区分「系统自动建、还没被改过」与「用户起过名」）
     title_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # 关联时间线主轴节点（一次生病 = 病程段 Episode；一次体检 = 体检点 PointEvent）
-    timeline_node_id: Mapped[int | None] = mapped_column(
-        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
-    )
-    # 关联旧 MedicationCourse（兼容，迁移用）
-    legacy_course_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -670,9 +406,6 @@ class Procedure(Base):
     approach: Mapped[str] = mapped_column(String(64), default="", nullable=False)  # 术式（腹腔镜…）
     doctor: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    timeline_node_id: Mapped[int | None] = mapped_column(
-        ForeignKey("timeline_nodes.id", ondelete="SET NULL"), nullable=True
-    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now, nullable=False

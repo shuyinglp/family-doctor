@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import UPLOAD_DIR
 from ..db import SessionLocal, get_db
-from ..models import ExtractedField, Member, Observation, ParseJob, Report, ReportSummary, TimelineNode
+from ..models import ExtractedField, HealthRecord, Member, Observation, ParseJob, Report, ReportSummary
 from ..schemas import (
     CheckupUploadResult,
     ConfirmField,
@@ -119,7 +119,7 @@ def preview_report(
     )
     db.add(report)
     db.flush()
-    node = ensure_report_node(db, report)
+    ensure_report_node(db, report)
     db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
     db.commit()
     db.refresh(report)
@@ -295,8 +295,8 @@ def upload_report(
     )
     db.add(report)
     db.flush()
-    # 报告入库即生成报告型时间点节点（report_id 1:1，重复调用幂等）
-    node = ensure_report_node(db, report)
+    # DB-06：报告不单独生成节点，归属健康记录后由 query_nodes 聚合展示
+    ensure_report_node(db, report)
     db.add(ParseJob(report_id=report.id, stage="queued", status="queued"))
     # v0.3.0：上传报告归属——
     #   ① 显式 record_id：挂到指定健康记录（如「生病」下的「检测报告」子记录）；
@@ -310,30 +310,23 @@ def upload_report(
         if rec is None or rec.member_id != member_id:
             raise HTTPException(status_code=404, detail="健康记录不存在或不属于该成员")
         report.record_id = rec.id
-        if node is not None and node.record_id is None:
-            node.record_id = rec.id
-        if rec.kind == "checkup":
-            # 给已有体检记录再补一份报告：保持记录与节点关联
-            pass
+        ensure_report_node(db, report)
     # 注意：常规体检快车道（/reports/checkup）依赖「不带 record_id 的普通上传自动建 checkup 记录」，
     # 因此这里保留该行为；「增加健康记录」走的是 /reports/checkup 之外的另一个入口——
     # 它在确认上传时自己建/选好记录并通过 record_id 上传，不会走到这个 else 分支。
     else:
         try:
-            if node is not None and node.record_id is None:
-                rec = HealthRecord(
-                    member_id=member_id, kind="checkup",
-                    title=(report.original_name or "常规体检").rsplit(".", 1)[0][:60] or "常规体检",
-                    hospital=report.hospital or "",
-                    start_date=report.report_date or date.today(),
-                    end_date=report.report_date or date.today(),
-                    end_status="ended_dated",
-                    timeline_node_id=node.id, source="auto",
-                )
-                db.add(rec)
-                db.flush()
-                report.record_id = rec.id
-                node.record_id = rec.id
+            rec = HealthRecord(
+                member_id=member_id, kind="checkup",
+                title=(report.original_name or "常规体检").rsplit(".", 1)[0][:60] or "常规体检",
+                hospital=report.hospital or "",
+                start_date=report.report_date or date.today(),
+                end_date=report.report_date or date.today(),
+                end_status="ended_dated", source="auto",
+            )
+            db.add(rec)
+            db.flush()
+            report.record_id = rec.id
         except Exception:
             pass
     db.commit()
@@ -461,9 +454,6 @@ def _finish_checkup_record(db: Session, rec, report=None) -> None:
     用户自己起的标题（如「年度体检」）不会被覆盖。
     参数是健康记录本身（HealthRecord）；report 不传时取 rec.id 关联的最新一份。
     """
-    from ..models import HealthRecord
-    from ..services.health_record import _ensure_record_node
-
     if rec is None:
         return
     if not isinstance(rec, HealthRecord):
@@ -497,15 +487,6 @@ def _finish_checkup_record(db: Session, rec, report=None) -> None:
         rec.start_date = report.report_date
         rec.end_date = report.report_date
         rec.end_status = "ended_dated"
-    db.flush()
-    if rec.timeline_node_id is not None:
-        node = db.get(TimelineNode, rec.timeline_node_id)
-        if node is not None:
-            _ensure_record_node(db, rec, rec.start_date)
-            # 体检记录的主节点（record.timeline_node_id）要挂着这份报告：
-            # 时间线主轴只留记录节点、过滤掉独立报告节点，节点不挂 report_id 就会“没有体检报告”。
-            if node.report_id is None:
-                node.report_id = report.id
     db.flush()
 
 
@@ -727,15 +708,9 @@ def patch_report(report_id: int, payload: ReportPatch, db: Session = Depends(get
         report.report_type = normalized_type
         report.report_type_source = "manual"
         report.report_type_confidence = 1.0
-        node = db.query(TimelineNode).filter(TimelineNode.report_id == report_id).first()
-        if node is not None:
-            from ..services.timeline import _event_type_for_report
-            node.event_type = _event_type_for_report(normalized_type)
-            node.title = f"{normalized_type}记录"
-    # v5.19：体检机构/地点（时间线节点「报告 · 机构」读取 Report.hospital）
+    # v5.19：体检机构/地点（时间线读 Report.hospital）
     if payload.hospital is not None and payload.hospital.strip():
         report.hospital = payload.hospital.strip()[:128]
-    db.query(TimelineNode).filter(TimelineNode.report_id == report_id).update({TimelineNode.member_id: payload.member_id})
     db.commit()
     db.refresh(report)
     return report
@@ -773,7 +748,8 @@ def report_delete_impact(report_id: int, db: Session = Depends(get_db)):
     return {
         "observations": db.query(Observation.id).filter(Observation.report_id == report_id).count(),
         "summaries": db.query(ReportSummary.id).filter(ReportSummary.report_id == report_id).count(),
-        "nodes": db.query(TimelineNode.id).filter(TimelineNode.report_id == report_id).count(),
+        # DB-06：节点即健康记录，报告不再单独占节点 → 0（保留字段兼容前端）
+        "nodes": 0,
     }
 
 
@@ -940,7 +916,6 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
             flag=flag,
             confidence=field.confidence,
             page_no=field.page_no,
-            region=field.region,
             measured_at=measured_at,
             analysis_value=unit_norm["analysis_value"],
             analysis_unit=unit_norm["analysis_unit"],

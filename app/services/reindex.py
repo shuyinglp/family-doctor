@@ -18,7 +18,7 @@
 import argparse
 
 from ..db import SessionLocal
-from ..models import Observation, PointEvent, Report, ReportSummary
+from ..models import HealthRecord, Observation, Report, ReportSummary
 from ..services.date_extract import extract_report_date, extract_report_location
 from ..services.deident import deidentify
 from ..services.llm import extract_summaries
@@ -88,9 +88,9 @@ def reindex(dry_run: bool = False) -> dict:
                 except Exception:
                     pass  # 原件缺失/解析失败时跳过，不阻断重算
 
-            # ② 时间线节点日期同步回报告正文日期
-            node = db.query(PointEvent).filter(PointEvent.report_id == report.id).first()
-            if node is not None and report.report_date is not None and node.event_date != report.report_date:
+            # ② 报告日期同步回所属健康记录（DB-06：时间线只认健康记录）
+            rec = db.get(HealthRecord, report.record_id) if report.record_id else None
+            if rec is not None and rec.kind == "checkup" and report.report_date is not None and rec.start_date != report.report_date:
                 stats["nodes_date_fixed"] += 1
                 if not dry_run:
                     ensure_report_node(db, report)

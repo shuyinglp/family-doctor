@@ -7,7 +7,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Member, Observation, Report, TimelineNode
+from ..models import Member, Observation, Report
 from ..schemas import HealthStats
 from ..services import backup as backup_svc
 from ..services.purge import purge_all

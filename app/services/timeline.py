@@ -12,15 +12,14 @@ API 只返回一份数据；聚合/平铺是前端展示差异，本层不重复
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Iterable
 
-from fastapi import HTTPException
 from sqlalchemy import and_, case, event, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import engine as _app_engine
-from ..models import Episode, Medication, MedicationCourse, Member, Observation, PointEvent, Report, ReportSummary, TimelineNode
+from ..models import HealthRecord, Medication, Member, Observation, Procedure, Report, ReportSummary
 from ..schemas import TimelineNodeOut
 from .medication import effective_status as _eff_med_status
 
@@ -70,19 +69,6 @@ _REPORT_TYPE_TO_EVENT_TYPE = (
     ("化验", "lab"),
 )
 
-# TimelineNodeOut 中逐字段拷贝的通用字段
-_COMMON_FIELDS = ("id", "node_kind", "member_id", "title", "summary", "location", "source", "created_at")
-_POINT_FIELDS = ("event_date", "date_precision", "event_type", "report_id", "parent_episode_id")
-_EPISODE_FIELDS = (
-    "start_date", "end_date", "start_precision", "end_precision", "end_status", "episode_type",
-)
-
-
-def _fail(field: str, message: str) -> None:
-    """抛出指明字段的 422 错误。"""
-    raise HTTPException(status_code=422, detail=f"{field}: {message}")
-
-
 def _event_type_for_report(report_type: str | None) -> str:
     """把报告类型文本映射为合法的 point event_type（默认 lab）。"""
     normalized = (report_type or "").strip().lower()
@@ -92,143 +78,70 @@ def _event_type_for_report(report_type: str | None) -> str:
     return "lab"
 
 
-def validate_node(node: TimelineNode) -> None:
-    """校验节点形态与枚举值域（DB CHECK 之外的业务校验，错误返回 422）。
+def ensure_report_node(db: Session, report: Report) -> HealthRecord | None:
+    """DB-06：报告不再单独生成时间线节点，统一归属健康记录。
 
-    Args:
-        node: 待校验的 TimelineNode / PointEvent / Episode 实例。
+    - 报告已挂到健康记录（report.record_id）→ 把日期/机构同步回体检记录的 start_date 等；
+    - 没挂（刚上传、还没选记录）→ 返回 None，等保存时建记录并关联 report.record_id。
 
-    Raises:
-        HTTPException: 字段不合法时抛出 422，detail 指明字段名。
+    时间线日期只认报告正文确认的 report_date；为空时体检记录用 created_at 日期兜底
+    （U3 日期待确认语义）。
     """
-    if node.node_kind not in NODE_KINDS:
-        _fail("node_kind", f"必须是 {list(NODE_KINDS)} 之一")
-    if node.source not in SOURCES:
-        _fail("source", f"必须是 {list(SOURCES)} 之一")
-
-    if node.node_kind == "point":
-        if node.event_date is None:
-            _fail("event_date", "时间点节点必填")
-        if node.date_precision not in PRECISIONS:
-            _fail("date_precision", f"必须是 {list(PRECISIONS)} 之一")
-        if node.event_type not in EVENT_TYPES:
-            _fail("event_type", f"必须是 {list(EVENT_TYPES)} 之一")
-        for field in _EPISODE_FIELDS:
-            if getattr(node, field) is not None:
-                _fail(field, "时间点节点不得携带时间段专有字段")
-        return
-
-    # episode：start_date 可空（U9），其余字段受 end_status 约束
-    if node.start_date is None and node.end_date is not None:
-        _fail("start_date", "存在 end_date 时开始日期不能为空")
-    if node.start_precision not in PRECISIONS:
-        _fail("start_precision", f"必须是 {list(PRECISIONS)} 之一")
-    if node.end_precision not in PRECISIONS:
-        _fail("end_precision", f"必须是 {list(PRECISIONS)} 之一")
-    if node.end_status not in END_STATUSES:
-        _fail("end_status", f"必须是 {list(END_STATUSES)} 之一")
-    if node.episode_type not in EPISODE_TYPES:
-        _fail("episode_type", f"必须是 {list(EPISODE_TYPES)} 之一")
-    if node.end_status == "ended_dated":
-        if node.end_date is None:
-            _fail("end_date", "end_status=ended_dated 时必填")
-    elif node.end_date is not None:
-        _fail("end_date", f"end_status={node.end_status} 时必须为空")
-    if node.end_date is not None and node.end_date < node.start_date:
-        _fail("end_date", "结束日期不能早于开始日期")
-    for field in _POINT_FIELDS:
-        if getattr(node, field) is not None:
-            _fail(field, "时间段节点不得携带时间点专有字段")
-
-
-def _check_parent_episode(db: Session, parent_episode_id: int | None) -> None:
-    """归属锚点只能指向存在的 episode 节点。"""
-    if parent_episode_id is None:
-        return
-    target = db.get(TimelineNode, parent_episode_id)
-    if target is None:
-        raise HTTPException(status_code=404, detail="归属时间段不存在")
-    if target.node_kind != "episode":
-        _fail("parent_episode_id", "只能归属到时间段节点")
-
-
-def ensure_report_node(db: Session, report: Report) -> PointEvent:
-    """按 report_id 查重，幂等地生成/更新报告型时间点节点。
-
-    时间线日期只认报告正文确认的 report_date；report_date 为空时才按 U3
-    暂用 created_at 日期，并由前端标记“日期待确认”。后续解析/校对补齐
-    report_date 后，这里会立即把已存在的节点改回报告日期。
-
-    Args:
-        db: 数据库会话（调用方负责 commit）。
-        report: 已 flush 并持有 id 的报告对象。
-
-    Returns:
-        对应的 PointEvent（新建或已存在）。
-    """
-    node = (
-        db.query(PointEvent)
-        .filter(PointEvent.report_id == report.id)
-        .first()
-    )
-    if node is None:
-        event_date = report.report_date or report.created_at.date()
-        node = PointEvent(
-            member_id=report.member_id,
-            event_date=event_date,
-            date_precision="day",
-            event_type=_event_type_for_report(report.report_type),
-            title=f"{report.report_type}记录" if report.report_type else "检验记录",
-            summary="",
-            source="auto",
-            report_id=report.id,
-            parent_episode_id=None,
-        )
-        validate_node(node)
-        db.add(node)
-        db.flush()
-    else:
-        # 解析/校对回填 report_date 后，覆盖上传时暂用的导入日期。
-        if report.report_date is not None and node.event_date != report.report_date:
-            node.event_date = report.report_date
-        if node.member_id != report.member_id:
-            node.member_id = report.member_id
-
-    # 指标数变化时更新摘要，保持与 v1 外观一致（"N 项指标"）
-    count = (
-        db.query(func.count(Observation.id))
-        .filter(
-            Observation.report_id == report.id,
-            Observation.superseded_by_id.is_(None),
-        )
-        .scalar()
-        or 0
-    )
-    node.summary = f"{count} 项指标"
-    return node
+    rec = db.get(HealthRecord, report.record_id) if report.record_id else None
+    if rec is None:
+        return None
+    if rec.kind == "checkup":
+        if report.report_date is not None:
+            rec.start_date = report.report_date
+            rec.end_date = report.report_date
+            rec.end_status = "ended_dated"
+        if report.hospital and not (rec.hospital or "").strip():
+            rec.hospital = report.hospital
+    return rec
 
 
 # v5.17：手动录入的测量（report_id 为空、指标为身高/体重/头围等）也应在时间线上有记录。
-# 按「成员 + 测量日期」聚合为一个节点（幂等：节点由 _sync_growth_nodes 派生，随数据变化更新/清理）。
-# v5.20：用户反馈「这不是生长测量，就是体检」——类型不能自己编造：
-#   手动录入的测量（体重/身高/头围等）归到「体检」(event_type=checkup)，标题也不用「生长测量」，
-#   改为「体检记录 · 身高体重头围」；location 仍显示在副标题（体检机构）。
+# DB-06：时间线唯一数据源是健康记录 —— 每个（成员, 测量日期）对应一条 checkup 健康记录。
 _GROWTH_CODES = ("WEIGHT", "HEIGHT", "HEAD_CIRC")
 _GROWTH_TITLE = "体检记录"
-_GROWTH_TYPE = "checkup"
-# 历史遗留的「生长测量」类型（v5.17 生成），统一迁移为体检
-_LEGACY_GROWTH_TYPE = "growth"
+
+
+def _measure_summary_for(db: Session, member_id: int, measured: date | None) -> str:
+    """用手动测量（同成员同日、report_id 空）拼「身高 / 体重 / 头围」摘要。"""
+    if measured is None:
+        return ""
+    rows = (
+        db.query(Observation)
+        .filter(
+            Observation.member_id == member_id,
+            Observation.report_id.is_(None),
+            Observation.superseded_by_id.is_(None),
+            Observation.measured_at == measured,
+            Observation.item_code.in_(_GROWTH_CODES),
+            Observation.value_num.is_not(None),
+        )
+        .order_by(Observation.id)
+        .all()
+    )
+    vals: dict[str, float] = {}
+    for o in rows:
+        vals.setdefault(o.item_code, o.value_num)
+    parts = []
+    if "HEIGHT" in vals:
+        parts.append(f"身高 {vals['HEIGHT']:g} cm")
+    if "WEIGHT" in vals:
+        parts.append(f"体重 {vals['WEIGHT']:g} kg")
+    if "HEAD_CIRC" in vals:
+        parts.append(f"头围 {vals['HEAD_CIRC']:g} cm")
+    return " · ".join(parts)
 
 
 def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict[date, str] | None = None) -> None:
-    """把「手动录入的测量数据」（report_id 为空）同步为时间线上的「体检」节点（幂等）。
+    """把「手动录入的测量数据」（report_id 为空）同步为 checkup 健康记录（幂等）。
 
-    - 每个（成员, 测量日期）一个节点；summary 如「身高 53 cm · 体重 4.1 kg · 头围 34 cm」；
-    - location：体检机构/地点（用户口述「在 XX 医院体检」时写入；按日期或全量）；
-    - 已存在则更新摘要；数据被删/改后对应节点也同步移除；
-    - 只处理 report_id IS NULL 的观测（报告导入的由 ensure_report_node 负责）。
-    - 类型固定为「体检」(checkup)——不自行编造「生长测量」等其他类型；用户若明确说是别的类型，
-      通过对话更改节点类型（已有 timeline 编辑接口）。
+    DB-06：健康记录是时间线唯一数据源 —— 每个（成员, 测量日期）对应一条 kind='checkup'
+    的健康记录（start_date=end_date=测量日，hospital=地点）。数据被删/改后对应记录也同步移除
+    （只清理「来源=手动测量」的记录：无报告、无用药、无手术、标题为体检记录）。
     """
     q = db.query(Observation).filter(
         Observation.report_id.is_(None),
@@ -238,74 +151,51 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
     if member_id is not None:
         q = q.filter(Observation.member_id == member_id)
     rows = q.order_by(Observation.measured_at).all()
-    grouped: dict[tuple[int, date], dict[str, float]] = {}
+    days: set[tuple[int, date]] = set()
     for o in rows:
-        if o.value_num is None:
+        if o.value_num is None or o.measured_at is None:
             continue
-        key = (o.member_id, o.measured_at)
-        grouped.setdefault(key, {})[o.item_code] = o.value_num
+        days.add((o.member_id, o.measured_at))
 
-    existing = (
-        db.query(PointEvent)
-        .filter(
-            PointEvent.event_type.in_((_GROWTH_TYPE, _LEGACY_GROWTH_TYPE)),
-            PointEvent.report_id.is_(None),
-            # v0.3.0：健康记录节点（生病/体检）不是手动测量派生的，不参与清理
-            PointEvent.record_id.is_(None),
-        )
-    )
+    existing = db.query(HealthRecord).filter(HealthRecord.kind == "checkup")
     if member_id is not None:
-        existing = existing.filter(PointEvent.member_id == member_id)
-    by_key: dict[tuple[int, date], PointEvent] = {}
-    for n in existing.all():
-        # 历史「生长测量」节点：同一 (成员, 日期) 只保留一条（优先已迁移为 checkup 的）
-        k = (n.member_id, n.event_date)
-        prev = by_key.get(k)
-        if prev is not None:
-            if prev.event_type == _LEGACY_GROWTH_TYPE and n.event_type == _GROWTH_TYPE:
-                db.delete(prev)
-                by_key[k] = n
-            else:
-                db.delete(n)
+        existing = existing.filter(HealthRecord.member_id == member_id)
+    by_key: dict[tuple[int, date], HealthRecord] = {}
+    for rec in existing.all():
+        if rec.start_date is None:
             continue
-        by_key[k] = n
-
-    def _summary(vals: dict[str, float]) -> str:
-        parts = []
-        if "HEIGHT" in vals:
-            parts.append(f"身高 {vals['HEIGHT']:g} cm")
-        if "WEIGHT" in vals:
-            parts.append(f"体重 {vals['WEIGHT']:g} kg")
-        if "HEAD_CIRC" in vals:
-            parts.append(f"头围 {vals['HEAD_CIRC']:g} cm")
-        return " · ".join(parts)
+        by_key.setdefault((rec.member_id, rec.start_date), rec)
 
     loc_map = locations or {}
-    for key, vals in grouped.items():
-        node = by_key.get(key)
-        summary = _summary(vals)
+    for key in days:
+        rec = by_key.get(key)
         loc = loc_map.get(key[1], "")
-        if node is None:
-            node = PointEvent(
-                member_id=key[0], event_date=key[1], date_precision="day", event_type=_GROWTH_TYPE,
-                title=_GROWTH_TITLE, summary=summary, location=loc, source="auto", report_id=None,
+        if rec is None:
+            rec = HealthRecord(
+                member_id=key[0], kind="checkup", title=_GROWTH_TITLE,
+                symptoms="", hospital=loc, start_date=key[1], end_date=key[1],
+                end_status="ended_dated", is_hospitalized=False, source="auto",
             )
-            validate_node(node)
-            db.add(node)
-        else:
-            if node.summary != summary:
-                node.summary = summary
-            # v5.20：标题/类型不保留历史「生长测量」——统一为体检（不自行编造类型）
-            if node.title != _GROWTH_TITLE:
-                node.title = _GROWTH_TITLE
-            if node.event_type != _GROWTH_TYPE:
-                node.event_type = _GROWTH_TYPE
-            if loc and node.location != loc:
-                node.location = loc
-    # 数据已删的节点清理掉
-    for key, node in by_key.items():
-        if key not in grouped:
-            db.delete(node)
+            db.add(rec)
+            by_key[key] = rec
+        elif loc and not (rec.hospital or "").strip():
+            rec.hospital = loc
+    # 测量已删的体检记录清理掉（只清无任何子记录、且不是用户手工建的）
+    for key, rec in by_key.items():
+        if key in days:
+            continue
+        if rec.source == "manual" or rec.title_locked:
+            continue
+        if (rec.hospital or "").strip() != "" and not loc_map:
+            # 有地点（用户口述过）的记录保留，避免误删
+            continue
+        has_children = (
+            db.query(Report.id).filter(Report.record_id == rec.id).first() is not None
+            or db.query(Medication.id).filter(Medication.record_id == rec.id).first() is not None
+            or db.query(Procedure.id).filter(Procedure.record_id == rec.id).first() is not None
+        )
+        if not has_children:
+            db.delete(rec)
     db.flush()
 
 
@@ -323,7 +213,7 @@ def _med_item(m: Medication) -> dict[str, Any]:
         "end_date": m.end_date.isoformat() if m.end_date else None,
         "status": _eff_med_status(m),
         "source": m.source,
-        "course_id": m.course_id,
+        "record_id": m.record_id,
     }
 
 
@@ -423,461 +313,236 @@ def _report_brief(db: Session, report_ids: Iterable[int]) -> dict[int, dict[str,
     return briefs
 
 
-def _reverse_aggregate(db: Session, episodes: Iterable[TimelineNode]) -> dict[int, list[PointEvent]]:
-    """SQL3：按 parent_episode_id 反向聚合段内节点（一次查询，非 N+1）。"""
-    episode_ids = [ep.id for ep in episodes]
-    if not episode_ids:
-        return {}
-    grouped: dict[int, list[PointEvent]] = {eid: [] for eid in episode_ids}
-    children = (
-        db.query(PointEvent)
-        .filter(PointEvent.parent_episode_id.in_(episode_ids))
-        .order_by(PointEvent.event_date.desc(), PointEvent.id.desc())
-        .all()
-    )
-    for child in children:
-        grouped.setdefault(child.parent_episode_id, []).append(child)
-    return grouped
-
-
-def _span_days(node: TimelineNode) -> int | None:
-    """段跨度天数：ongoing 算到今天；ended_unknown / 缺日期为 None。"""
-    if node.start_date is None:
+def _span_days_record(rec: HealthRecord) -> int | None:
+    """段跨度天数（按健康记录）：ongoing 算到今天；ended_unknown / 缺日期为 None。"""
+    if rec.start_date is None:
         return None
-    if node.end_status == "ongoing":
-        return (date.today() - node.start_date).days
-    if node.end_status == "ended_dated" and node.end_date is not None:
-        return (node.end_date - node.start_date).days
+    if rec.end_status == "ongoing":
+        return (date.today() - rec.start_date).days
+    if rec.end_status == "ended_dated" and rec.end_date is not None:
+        return (rec.end_date - rec.start_date).days
     return None
 
 
-def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[TimelineNodeOut]:
-    """一次查询返回两类节点 + 段内聚合 + 报告摘要 + file_url（design §6.2 SQL1–SQL4）。
+def _node_kind_of(rec: HealthRecord) -> str:
+    """健康记录 → 节点形态：体检(checkup)恒为时间点；生病/长期疾病为时间段。"""
+    return "point" if rec.kind == "checkup" else "episode"
 
-    sort_key = event_date(point) / start_date(episode)，倒序，NULL 排最后，同键 id 倒序。
-    计数以 report_id 去重；聚合/平铺不改变返回数据。
+
+def _event_type_of_record(rec: HealthRecord, report: Report | None) -> str:
+    if rec.kind == "checkup":
+        return "checkup"
+    if rec.kind == "chronic":
+        return "chronic"
+    # 生病：报告/就诊之类默认按 visit 展示（兼容旧 event_type 查询）
+    if report is not None and report.report_type:
+        et = _event_type_for_report(report.report_type)
+        return et if et in ("lab", "imaging", "visit", "surgery") else "visit"
+    return "visit"
+
+
+def _episode_type_of(rec: HealthRecord) -> str:
+    if rec.kind == "chronic":
+        return "other"
+    if rec.kind == "sick" and rec.is_hospitalized:
+        return "hospitalization"
+    return "illness"
+
+
+def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[TimelineNodeOut]:
+    """健康时间线（DB-06 阶段 A）：**以 HealthRecord 为唯一数据源**。
+
+    - 一次常规体检（checkup）→ 时间点（node_kind='point'，event_date=start_date，event_type='checkup'）
+    - 一次生病（sick）/ 长期疾病（chronic）→ 时间段（node_kind='episode'，start_date/end_date/end_status）
+    - 子记录（报告/用药/手术）通过 record_id 归属健康记录，收进记录卡片，不占主轴。
+    返回契约（TimelineNodeOut）保持不变，旧 timeline_nodes 表不再参与查询。
     """
     filters = filters or {}
-    conditions: list[Any] = []
 
+    q_stmt = db.query(HealthRecord)
     member_id = filters.get("member_id")
     if member_id is not None:
-        conditions.append(TimelineNode.member_id == member_id)
-    node_kind = filters.get("node_kind")
-    if node_kind:
-        conditions.append(TimelineNode.node_kind == node_kind)
-    # v0.3.0：统一主语是健康记录（一次生病 / 一次体检），record_kind 在内存里按统一口径过滤（见下）
-    # event_type 仅保留兼容（旧调用方传入）；时间线主筛选不再暴露旧的 7 类 event_type。
+        q_stmt = q_stmt.filter(HealthRecord.member_id == member_id)
     record_kind = filters.get("record_kind")
-    event_type = filters.get("event_type")
-    if event_type and not record_kind:
-        conditions.append(
-            and_(TimelineNode.node_kind == "point", TimelineNode.event_type == event_type)
-        )
-    episode_type = filters.get("episode_type")
-    if episode_type:
-        conditions.append(
-            and_(TimelineNode.node_kind == "episode", TimelineNode.episode_type == episode_type)
-        )
     node_id = filters.get("node_id")
     if node_id is not None:
-        conditions.append(TimelineNode.id == node_id)
-
+        q_stmt = q_stmt.filter(HealthRecord.id == node_id)
     date_from = filters.get("date_from")
     if date_from is not None:
-        conditions.append(
-            or_(
-                and_(TimelineNode.node_kind == "point", TimelineNode.event_date >= date_from),
-                and_(TimelineNode.node_kind == "episode", TimelineNode.start_date >= date_from),
-            )
-        )
+        q_stmt = q_stmt.filter(HealthRecord.start_date >= date_from)
     date_to = filters.get("date_to")
     if date_to is not None:
-        conditions.append(
-            or_(
-                and_(TimelineNode.node_kind == "point", TimelineNode.event_date <= date_to),
-                and_(TimelineNode.node_kind == "episode", TimelineNode.start_date <= date_to),
-            )
-        )
-
+        q_stmt = q_stmt.filter(HealthRecord.start_date <= date_to)
     limit = int(filters.get("limit") or 200)
-    sort_key = func.coalesce(TimelineNode.event_date, TimelineNode.start_date)
-    stmt = (
-        select(TimelineNode)
-        .where(*conditions)
-        .order_by(sort_key.desc(), TimelineNode.id.desc())
-        .limit(limit)
+    records = list(
+        q_stmt.order_by(
+            func.coalesce(HealthRecord.start_date, HealthRecord.created_at).desc(),
+            HealthRecord.id.desc(),
+        ).all()
     )
-    # v5.17：查询前同步「手动录入测量 → 体检节点」（幂等；覆盖历史数据与直接改库的情况）
-    # v5.20：同时把历史「生长测量」(growth) 迁移为「体检」(checkup)
-    try:
-        sync_growth_nodes(db, filters.get("member_id"))
-        try:
-            from .medication import migrate_chronic_records, migrate_orphan_sick_medications
-            migrate_orphan_sick_medications(db, filters.get("member_id"))
-            # 方案 C：旧长期用药归到 chronic 健康记录下（幂等）
-            migrate_chronic_records(db, filters.get("member_id"))
-            from .reports_fixup import fixup_checkup_node_report_id
-            fixup_checkup_node_report_id(db)
-        except Exception:
-            pass
-        db.commit()
-    except Exception:
-        db.rollback()
-    nodes = list(db.execute(stmt).scalars().all())
 
-    # SQL3：段内报告节点独立于筛选条件取全，保证 node_kind=episode 时 reports 仍完整
-    episodes = [n for n in nodes if n.node_kind == "episode"]
-    children_by_parent = _reverse_aggregate(db, episodes)
-    all_children = [child for children in children_by_parent.values() for child in children]
+    rec_ids = [r.id for r in records]
+    reports_by_rec: dict[int, list[Report]] = {}
+    meds_by_rec: dict[int, list[dict[str, Any]]] = {}
+    procs_by_rec: dict[int, list[dict[str, Any]]] = {}
+    if rec_ids:
+        for rep in db.query(Report).filter(Report.record_id.in_(rec_ids)).order_by(Report.id).all():
+            reports_by_rec.setdefault(rep.record_id, []).append(rep)
+        for m in db.query(Medication).filter(Medication.record_id.in_(rec_ids)).order_by(Medication.id).all():
+            meds_by_rec.setdefault(m.record_id, []).append(_med_item(m))
+        for p in db.query(Procedure).filter(Procedure.record_id.in_(rec_ids)).order_by(Procedure.id).all():
+            procs_by_rec.setdefault(p.record_id, []).append({
+                "id": p.id, "name": p.name,
+                "procedure_date": p.procedure_date.isoformat() if p.procedure_date else None,
+                "hospital": p.hospital, "approach": p.approach,
+            })
+    briefs = _report_brief(db, [r.id for reps in reports_by_rec.values() for r in reps])
+    # 报告节点的 node_id：DB-06 起节点就是健康记录本身，报告所属记录即其 node_id
+    for reps in reports_by_rec.values():
+        for rp in reps:
+            if rp.id in briefs and rp.record_id is not None:
+                briefs[rp.id]["node_id"] = rp.record_id
+    obs_counts: dict[int, int] = {}
+    if reports_by_rec:
+        for rec in records:
+            reps = reports_by_rec.get(rec.id) or []
+            obs_counts[rec.id] = sum((briefs.get(rp.id) or {}).get("observation_count", 0) for rp in reps)
 
-    # v0.3.0：主轴只保留「健康记录」= 健康记录节点（record_id 非空 / episode 段 / 体检时间点）
-    # + 独立的旧手动节点（体温等）。子记录节点（用药 / 手术 / 挂在病程段或健康记录下的检查报告点）
-    # 一律收进所属健康记录卡片，不占主轴——只按节点形态判定，避免依赖 record_id 残留成孤点。
-    child_episode_ids = {n.id for n in nodes if n.node_kind == "episode"}
-
-    # 带 report_id 的节点是“报告节点”，它若已挂在某条健康记录下（owner 记录的 timeline_node_id 指向它）
-    # 就不再单独占主轴——否则一条体检记录会同时显示成「常规体检」+「体检报告记录」两张卡。
-    from ..models import HealthRecord as _HealthRecord
-    _hr_node_ids = {
-        r.timeline_node_id
-        for r in db.query(_HealthRecord).filter(_HealthRecord.timeline_node_id.is_not(None)).all()
-    }
-
-    def _is_main_node(n: TimelineNode) -> bool:
-        if n.node_kind == "episode":
-            return True
-        # 子记录类型（用药 / 手术）一律是健康记录卡片里的子项，不占主轴。
-        # 必须先判：create_procedure / attach_medication 派生节点时也会写 record_id=rec.id，
-        # 不能让下面的 record_id 分支提前放行。
-        if n.event_type in ("medication", "surgery"):
-            return False
-        # 报告节点若本身就是某条健康记录的主节点（record.timeline_node_id == n.id）→ 主轴保留，由记录卡片代表
-        if n.id in _hr_node_ids:
-            return True
-        if n.record_id is not None and n.report_id is None:
-            return True
-        if n.node_kind == "point" and n.report_id is not None:
-            # 报告节点但不是任何健康记录的主节点：挂在病程段下 / 挂在某条健康记录下（record_id 指向别的记录）→ 子记录
-            if n.parent_episode_id in child_episode_ids:
-                return False
-            if n.record_id is not None:
-                return False
-        return True
-
-    nodes = [n for n in nodes if _is_main_node(n)]
-    report_ids = {n.report_id for n in nodes if n.report_id is not None}
-    child_episode_ids = {n.id for n in nodes if n.node_kind == "episode"}
-    children_by_parent = {eid: kids for eid, kids in children_by_parent.items() if eid in child_episode_ids}
-    all_children = [child for kids in children_by_parent.values() for child in kids]
-    # 段内报告节点（挂在病程段下的报告点）的简报也要取，供卡片「段内报告」展示
-    report_ids |= {c.report_id for c in all_children if c.report_id is not None}
-    briefs = _report_brief(db, report_ids)
-
-    # v0.3.0：用药聚合（生病段内用药 + point 节点用药），以及按药名搜索用
-    meds_by_node: dict[int, list[dict[str, Any]]] = {}
-    meds_by_episode: dict[int, list[dict[str, Any]]] = {}
-    med_names_by_node: dict[int, list[str]] = {}
-    med_names_by_episode: dict[int, list[str]] = {}
-    node_ids = [n.id for n in nodes]
-    episode_ids_all = [n.id for n in nodes if n.node_kind == "episode"]
-    if node_ids:
-        for m in db.query(Medication).filter(Medication.timeline_node_id.in_(node_ids)).all():
-            item = _med_item(m)
-            meds_by_node.setdefault(m.timeline_node_id, []).append(item)
-            if m.name:
-                med_names_by_node.setdefault(m.timeline_node_id, []).append(m.name)
-    if episode_ids_all:
-        # 段内用药：通过 course.episode_id 关联，或用药节点 parent_episode_id 指向该段
-        child_med_node_ids = [c.id for c in all_children if c.node_kind == "point"]
-        for m in db.query(Medication).filter(Medication.timeline_node_id.in_(child_med_node_ids or [-1])).all():
-            node_to_ep = {c.id: c.parent_episode_id for c in all_children if c.node_kind == "point"}
-            ep_id = node_to_ep.get(m.timeline_node_id)
-            if ep_id:
-                meds_by_episode.setdefault(ep_id, []).append(_med_item(m))
-                if m.name:
-                    med_names_by_episode.setdefault(ep_id, []).append(m.name)
-        for course in db.query(MedicationCourse).filter(MedicationCourse.episode_id.in_(episode_ids_all)).all():
-            for m in db.query(Medication).filter(Medication.course_id == course.id).all():
-                ep_id = course.episode_id
-                existing_ids = {x["id"] for x in meds_by_episode.get(ep_id, [])}
-                if m.id not in existing_ids:
-                    meds_by_episode.setdefault(ep_id, []).append(_med_item(m))
-                    if m.name:
-                        med_names_by_episode.setdefault(ep_id, []).append(m.name)
-
-    # v0.3.0：健康记录聚合（主轴节点 → 健康记录；子记录：手术 + 绑定 record 的用药）
-    from ..models import HealthRecord, Procedure
-    hr_by_node: dict[int, HealthRecord] = {}
-    procs_by_record: dict[int, list[dict]] = {}
-    meds_by_record: dict[int, list[dict]] = {}
-    node_ids_all = [n.id for n in nodes]
-    if node_ids_all:
-        for hr in db.query(HealthRecord).filter(HealthRecord.timeline_node_id.in_(node_ids_all)).all():
-            hr_by_node[hr.timeline_node_id] = hr
-        hr_ids = [hr.id for hr in hr_by_node.values()]
-        if hr_ids:
-            for p in db.query(Procedure).filter(Procedure.record_id.in_(hr_ids)).all():
-                procs_by_record.setdefault(p.record_id, []).append({
-                    "id": p.id, "name": p.name,
-                    "procedure_date": p.procedure_date.isoformat() if p.procedure_date else None,
-                    "hospital": p.hospital, "approach": p.approach,
-                })
-            for m in db.query(Medication).filter(Medication.record_id.in_(hr_ids)).all():
-                meds_by_record.setdefault(m.record_id, []).append(_med_item(m))
-
-    # v0.3.0：统一记录类型（record_kind）与子类标签（tags）过滤。
-    # 主轴只保留「健康记录」：有 HealthRecord 用其 kind（sick/checkup）；旧数据按节点形态归类
-    # （episode / illness·hospitalization 段 → sick；其余 report/手动体检时间点 → checkup）。
-    # 兼容：旧 event_type 过滤仍按原语义生效。
-    def _record_kind(node: TimelineNode) -> str:
-        hr = hr_by_node.get(node.id)
-        if hr is not None:
-            return hr.kind or "sick"
-        if node.node_kind == "episode":
-            # 方案 C：长期性疾病病程段（episode_type=other 且 ongoing 无结束日）→ chronic
-            if node.episode_type == "other" and node.start_date is not None and node.end_status == "ongoing":
-                return "chronic"
-            return "sick"
-        if node.event_type == "checkup":
-            return "checkup"
-        return "sick" if node.event_type in ("visit", "medication", "surgery", "lab", "imaging", "vaccine") else "checkup"
-
-    def _node_tags(node: TimelineNode) -> set[str]:
-        """节点具备的子类标签：住院 / 用药 / 手术 / 报告。"""
-        tags: set[str] = set()
-        hr = hr_by_node.get(node.id)
-        if hr is not None and hr.is_hospitalized:
-            tags.add("hospitalized")
-        if node.node_kind == "episode" and node.episode_type == "hospitalization":
-            tags.add("hospitalized")
-        if meds_by_node.get(node.id) or meds_by_episode.get(node.id):
-            tags.add("medication")
-        if hr is not None and meds_by_record.get(hr.id):
-            tags.add("medication")
-        if procs_by_record.get(hr.id if hr is not None else -1):
-            tags.add("procedure")
-        if node.node_kind == "point" and node.event_type == "surgery":
-            tags.add("procedure")
-        if node.report_id is not None or any(c.report_id is not None for c in children_by_parent.get(node.id, [])):
-            tags.add("report")
-        return tags
-
-    # 关键字搜索：q 命中标题/摘要/药名/指标名
+    out: list[TimelineNodeOut] = []
     q = filters.get("q")
-    if q:
-        ql = str(q).strip().lower()
-        def _hit(node: TimelineNode) -> bool:
-            hay = [node.title or "", node.summary or "", node.location or ""]
-            if node.node_kind == "point" and node.report_id is not None:
-                b = briefs.get(node.report_id) or {}
-                hay += [b.get("hospital") or "", b.get("original_name") or "", b.get("report_type") or ""]
-                hay += [x for x in (b.get("item_names") or [])]
-            hay += med_names_by_node.get(node.id, [])
-            hay += med_names_by_episode.get(node.id, [])
-            _hr = hr_by_node.get(node.id)
-            if _hr is not None:
-                hay += [_hr.title or "", _hr.symptoms or "", _hr.hospital or ""]
-                hay += [x.get("name") or "" for x in procs_by_record.get(_hr.id, [])]
-                hay += [m.get("name") or "" for m in meds_by_record.get(_hr.id, [])]
-            return ql in " ".join(str(x) for x in hay).lower()
-        nodes = [n for n in nodes if _hit(n)]
-
-    # 统一筛选放在 q 之后：保证 q + record_kind + tags 叠加生效
-    if record_kind in ("sick", "checkup", "chronic"):
-        nodes = [n for n in nodes if _record_kind(n) == record_kind]
+    ql = str(q).strip().lower() if q else ""
     tag_filter = filters.get("tags")
     if isinstance(tag_filter, str):
         tag_filter = [tag_filter]
-    tag_filter = [t for t in (tag_filter or []) if t]
-    if tag_filter:
-        wanted = set(tag_filter)
-        nodes = [n for n in nodes if wanted & _node_tags(n)]
+    wanted_tags = set(t for t in (tag_filter or []) if t)
+    event_type = filters.get("event_type")
+    episode_type = filters.get("episode_type")
 
-    report_to_node: dict[int, int] = {}
-    for item in nodes + all_children:
-        if item.report_id is not None:
-            report_to_node[item.report_id] = item.id
-    for report_id, brief in briefs.items():
-        brief["node_id"] = report_to_node.get(report_id)
-
-    results: list[TimelineNodeOut] = []
-    for node in nodes:
-        payload: dict[str, Any] = {field: getattr(node, field) for field in _COMMON_FIELDS}
-        hr = hr_by_node.get(node.id)
-        payload["record_id"] = hr.id if hr is not None else None
-        payload["record_kind"] = _record_kind(node)
-        payload["tags"] = sorted(_node_tags(node))
-        payload["is_hospitalized"] = bool(hr.is_hospitalized) if hr is not None else False
-        # v0.3.1：住院属性（住院名称=生病标题；医院=hospital；结束为空=仍在住院）
-        payload["hospital"] = (hr.hospital or "") if (hr is not None and hr.is_hospitalized) else ""
-        payload["hospital_start_date"] = hr.hospital_start_date if (hr is not None and hr.is_hospitalized) else None
-        payload["hospital_end_date"] = hr.hospital_end_date if (hr is not None and hr.is_hospitalized) else None
-        payload["procedures"] = procs_by_record.get(hr.id, []) if hr is not None else []
-        if node.node_kind == "point":
-            payload.update({field: getattr(node, field) for field in _POINT_FIELDS})
-            brief = dict(briefs[node.report_id]) if node.report_id in briefs else None
-            payload["report"] = brief
-            payload["observation_count"] = brief.get("observation_count", 0) if brief else 0
-            payload["abnormal_count"] = brief.get("abnormal_count", 0) if brief else 0
-            # U3：报告本身没有 report_date 时，节点日期取自 created_at，标记为待确认
-            payload["date_uncertain"] = bool(
-                brief is not None and brief.get("report_date") is None
-            )
-            p_meds = list(meds_by_node.get(node.id, []))
-            if hr is not None:
-                seen_p = {m["id"] for m in p_meds}
-                for m in meds_by_record.get(hr.id, []):
-                    if m["id"] not in seen_p:
-                        p_meds.append(m)
-                        seen_p.add(m["id"])
-            payload["medications"] = p_meds
-            payload["med_names"] = [m["name"] for m in p_meds if m.get("name")]
-        else:
-            payload.update({field: getattr(node, field) for field in _EPISODE_FIELDS})
-            children = children_by_parent.get(node.id, [])
-            distinct_report_ids = sorted({c.report_id for c in children if c.report_id is not None})
-            report_items: list[dict[str, Any]] = []
-            for child in children:
-                if child.report_id is None or child.report_id not in briefs:
-                    continue
-                item = dict(briefs[child.report_id])
-                item["node_event_date"] = child.event_date
-                item["node_date_precision"] = child.date_precision
-                report_items.append(item)
-            payload["reports"] = report_items
-            payload["report_count"] = len(distinct_report_ids)
-            payload["abnormal_count"] = sum(
-                briefs[rid]["abnormal_count"] for rid in distinct_report_ids if rid in briefs
-            )
-            payload["span_days"] = _span_days(node)
-            payload["date_uncertain"] = False
-            ep_meds = list(meds_by_episode.get(node.id, []))
-            if hr is not None:
-                extra = meds_by_record.get(hr.id, [])
-                seen = {m["id"] for m in ep_meds}
-                for m in extra:
-                    if m["id"] not in seen:
-                        ep_meds.append(m)
-                        seen.add(m["id"])
-            names = list(med_names_by_episode.get(node.id, []))
-            for m in ep_meds:
-                if m.get("name") and m["name"] not in names:
-                    names.append(m["name"])
-            payload["medications"] = ep_meds
-            payload["med_names"] = names
-        results.append(TimelineNodeOut(**payload))
-    return results
-
-
-def create_node(db: Session, payload: Any) -> TimelineNode:
-    """创建手动节点：强制 source='manual'，不接受客户端传入 report_id。"""
-    node_kind = payload.node_kind
-    if node_kind not in NODE_KINDS:
-        _fail("node_kind", f"必须是 {list(NODE_KINDS)} 之一")
-
-    member_id = getattr(payload, "member_id", None)
-    if member_id is None:
-        _fail("member_id", "创建节点必须指定 member_id")
-    if db.get(Member, member_id) is None:
-        raise HTTPException(status_code=404, detail="成员不存在")
-    common = dict(
-        member_id=member_id,
-        title=payload.title,
-        summary=payload.summary or "",
-        source="manual",
-    )
-
-    if node_kind == "point":
-        node = PointEvent(
-            **common,
-            event_date=payload.event_date,
-            date_precision=payload.date_precision or "day",
-            event_type=payload.event_type,
-            parent_episode_id=payload.parent_episode_id,
-        )
-    else:
-        node = Episode(
-            **common,
-            start_date=payload.start_date,
-            end_date=payload.end_date,
-            start_precision=payload.start_precision or "day",
-            end_precision=payload.end_precision or "day",
-            end_status=payload.end_status,
-            episode_type=payload.episode_type,
-        )
-        if payload.parent_episode_id is not None:
-            _fail("parent_episode_id", "时间段节点不可归属到其他时间段")
-
-    if getattr(payload, "report_id", None) is not None:
-        _fail("report_id", "报告节点只能由报告入库链路生成")
-    _check_parent_episode(db, getattr(payload, "parent_episode_id", None))
-    validate_node(node)
-    db.add(node)
-    db.flush()
-    db.refresh(node)
-    return node
-
-
-def update_node(db: Session, node_id: int, payload: Any) -> TimelineNode:
-    """编辑节点（含归属变更）；所有字段可选，合并后做完整校验。"""
-    node = db.get(TimelineNode, node_id)
-    if node is None:
-        raise HTTPException(status_code=404, detail="节点不存在")
-
-    changes = payload.model_dump(exclude_unset=True)
-    changes.pop("node_kind", None)
-    changes.pop("source", None)
-    changes.pop("report_id", None)
-
-    if node.node_kind == "episode" and changes.get("parent_episode_id") is not None:
-        _fail("parent_episode_id", "时间段节点不可归属到其他时间段")
-    if node.node_kind == "point":
-        for field in _EPISODE_FIELDS:
-            if field in changes and changes[field] is not None:
-                _fail(field, "时间点节点不得携带时间段专有字段")
-    else:
-        for field in _POINT_FIELDS:
-            if field in changes and changes[field] is not None:
-                _fail(field, "时间段节点不得携带时间点专有字段")
-
-    for field, value in changes.items():
-        if not hasattr(node, field):
+    for rec in records:
+        kind = rec.kind or "sick"
+        if record_kind in ("sick", "checkup", "chronic") and kind != record_kind:
             continue
-        setattr(node, field, value)
+        nkind = _node_kind_of(rec)
+        if filters.get("node_kind") and nkind != filters["node_kind"]:
+            continue
+        reps = reports_by_rec.get(rec.id) or []
+        rep_briefs = [(r, briefs.get(r.id)) for r in reps if r.id in briefs]
+        meds = meds_by_rec.get(rec.id, [])
+        procs = procs_by_rec.get(rec.id, [])
+        primary = rep_briefs[0][1] if rep_briefs else None
+        et = _event_type_of_record(rec, reps[0] if reps else None)
+        if event_type and et != event_type:
+            continue
+        ept = _episode_type_of(rec)
+        if episode_type and ept != episode_type:
+            continue
 
-    _check_parent_episode(db, getattr(node, "parent_episode_id", None))
-    validate_node(node)
-    node.updated_at = datetime.now()
-    db.flush()
-    db.refresh(node)
-    return node
+        title = rec.title or rec.symptoms or ("常规体检" if kind == "checkup" else "生病")
+        summary = rec.symptoms or ""
+        if kind == "checkup":
+            msum = _measure_summary_for(db, rec.member_id, rec.start_date)
+            if msum:
+                summary = msum
+            elif primary is not None:
+                cnt = (primary or {}).get("observation_count") or 0
+                if cnt:
+                    summary = f"{cnt} 项指标"
+        location = rec.hospital or ""
+        report_items = []
+        for rp, b in rep_briefs:
+            if b is None:
+                continue
+            item = dict(b)
+            item["node_event_date"] = rp.report_date or rec.start_date
+            item["node_date_precision"] = "day"
+            report_items.append(item)
+
+        tags: set[str] = set()
+        if rec.is_hospitalized and kind == "sick":
+            tags.add("hospitalized")
+        if meds:
+            tags.add("medication")
+        if procs:
+            tags.add("procedure")
+        if report_items:
+            tags.add("report")
+        if wanted_tags and not (wanted_tags & tags):
+            continue
+        if ql:
+            hay = [title, summary, location, rec.symptoms or ""]
+            hay += [m.get("name") or "" for m in meds]
+            hay += [p.get("name") or "" for p in procs]
+            for b in report_items:
+                hay += [b.get("hospital") or "", b.get("original_name") or "", b.get("report_type") or ""]
+                hay += [x for x in (b.get("item_names") or [])]
+            if ql not in " ".join(str(x) for x in hay).lower():
+                continue
+
+        payload: dict[str, Any] = {
+            "id": rec.id,
+            "node_kind": nkind,
+            "member_id": rec.member_id,
+            "title": title,
+            "summary": summary,
+            "location": location,
+            "source": rec.source or "manual",
+            "created_at": rec.created_at,
+            "record_id": rec.id,
+            "record_kind": kind if kind in ("sick", "checkup", "chronic") else "sick",
+            "tags": sorted(tags),
+            "is_hospitalized": bool(rec.is_hospitalized) if kind == "sick" else False,
+            "hospital": (rec.hospital or "") if (kind == "sick" and rec.is_hospitalized) else "",
+            "hospital_start_date": rec.hospital_start_date if (kind == "sick" and rec.is_hospitalized) else None,
+            "hospital_end_date": rec.hospital_end_date if (kind == "sick" and rec.is_hospitalized) else None,
+            "procedures": procs,
+            "medications": meds,
+            "med_names": [m["name"] for m in meds if m.get("name")],
+        }
+        if nkind == "point":
+            payload.update({
+                "event_date": rec.start_date,
+                "date_precision": "day",
+                "event_type": et,
+                "report_id": (rep_briefs[0][0].id if rep_briefs else None),
+                "parent_episode_id": None,
+                "report": primary,
+                "observation_count": obs_counts.get(rec.id, 0),
+                "abnormal_count": sum((b or {}).get("abnormal_count", 0) for _, b in rep_briefs),
+                "date_uncertain": bool(primary is not None and primary.get("report_date") is None),
+            })
+        else:
+            payload.update({
+                "start_date": rec.start_date,
+                "end_date": rec.end_date,
+                "start_precision": "day",
+                "end_precision": "day",
+                "end_status": rec.end_status or "ongoing",
+                "episode_type": ept,
+                "span_days": _span_days_record(rec),
+                "report_count": len({it["id"] for it in report_items}),
+                "reports": report_items,
+                "report_id": None,
+                "abnormal_count": sum(it.get("abnormal_count", 0) for it in report_items),
+                "date_uncertain": False,
+            })
+        out.append(TimelineNodeOut(**payload))
+    return out
 
 
-def delete_node(db: Session, node_id: int) -> None:
-    """删除节点：报告节点禁删（409）；段删除由 FK SET NULL 让子节点回零散区。"""
-    node = db.get(TimelineNode, node_id)
-    if node is None:
-        raise HTTPException(status_code=404, detail="节点不存在")
-    if node.node_kind == "point" and node.report_id is not None:
-        raise HTTPException(status_code=409, detail="报告节点不可单独删除，请删除对应报告")
-    db.delete(node)
-    db.flush()
-
-
-def episode_candidates(db: Session, member_id: int, report_date: date) -> list[Episode]:
-    """推荐覆盖 report_date 的时间段（含 ongoing；ended_unknown 按 U8 也参与）。"""
+def episode_candidates(db: Session, member_id: int, report_date: date) -> list[HealthRecord]:
+    """推荐覆盖 report_date 的健康记录（生病/长期疾病，含 ongoing 与 ended_unknown）。"""
     return list(
-        db.query(Episode)
+        db.query(HealthRecord)
         .filter(
-            Episode.member_id == member_id,
-            or_(Episode.start_date.is_(None), Episode.start_date <= report_date),
+            HealthRecord.member_id == member_id,
+            HealthRecord.kind.in_(("sick", "chronic")),
+            or_(HealthRecord.start_date.is_(None), HealthRecord.start_date <= report_date),
             or_(
-                Episode.end_status == "ongoing",
-                Episode.end_status == "ended_unknown",
-                and_(Episode.end_status == "ended_dated", Episode.end_date >= report_date),
+                HealthRecord.end_status == "ongoing",
+                HealthRecord.end_status == "ended_unknown",
+                and_(HealthRecord.end_status == "ended_dated", HealthRecord.end_date >= report_date),
             ),
         )
-        .order_by(Episode.start_date.desc(), Episode.id.desc())
+        .order_by(HealthRecord.start_date.desc(), HealthRecord.id.desc())
         .all()
     )

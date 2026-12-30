@@ -1458,5 +1458,5 @@ label.full{flex-basis:100%}
 .tl-row-extra{font-weight:400;font-size:12px;color:var(--muted)}
 .tl-row-extra + .tl-row-extra::before{content:"· ";color:var(--muted)}
 
-/* v0.3.3 用药行：时间段右对齐（与住院「住院期间 12-11 ～ 12-13」同位置） */
-.tl-row .tl-row-period{display:block;margin-top:4px;font-size:11px;color:var(--muted);text-align:right}
+/* v0.3.3 用药行：时间段右对齐、同一行显示（与住院「住院期间 12-11 ～ 12-13」同位置） */
+.tl-row .row-title .tl-row-period{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}

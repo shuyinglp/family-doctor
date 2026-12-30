@@ -3,7 +3,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Member, Observation, Reminder, Report, TimelineNode
+from ..models import HealthRecord, Member, Observation, Reminder, Report
 from ..schemas import MemberCreate, MemberOut, MemberUpdate
 from ..services.purge import purge_member
 
@@ -18,7 +18,7 @@ def member_delete_impact(member_id: int, db: Session = Depends(get_db)):
     return {
         "reports": [r[0] for r in db.query(Report.id).filter(Report.member_id == member_id).all()],
         "observations": [o[0] for o in db.query(Observation.id).filter(Observation.member_id == member_id).all()],
-        "nodes": {"total": db.query(func.count(TimelineNode.id)).filter(TimelineNode.member_id == member_id).scalar() or 0},
+        "nodes": {"total": db.query(func.count(HealthRecord.id)).filter(HealthRecord.member_id == member_id).scalar() or 0},
         "reminders": [r[0] for r in db.query(Reminder.id).filter(Reminder.member_id == member_id).all()],
     }
 

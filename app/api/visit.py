@@ -36,6 +36,18 @@ def _chronic_names(db: Session, member_id: int) -> list[str]:
     return [t[0] for t in rows if t[0]]
 
 
+def _surgery_names(db: Session, member_id: int) -> list[str]:
+    """DB-01：手术史统一查健康记录的手术子记录（Procedure），不再读 members.past_surgeries。"""
+    from ..models import Procedure
+    rows = (
+        db.query(Procedure.name)
+        .filter(Procedure.member_id == member_id)
+        .order_by(Procedure.id)
+        .all()
+    )
+    return [r[0] for r in rows if r[0]]
+
+
 def _normalize_questions(raw) -> list[str]:
     out: list[str] = []
     for q in raw or []:
@@ -98,7 +110,7 @@ def prepare_visit(payload: VisitRequest, db: Session = Depends(get_db)):
 
     # v0.3.0：当前用药（长期用药 + 正在进行的生病用药）——医生第一句常问“现在吃什么药”
     try:
-        from ..models import Medication, MedicationCourse
+        from ..models import HealthRecord, Medication
         from ..services.medication import effective_status
         meds = [
             m for m in (
@@ -111,7 +123,7 @@ def prepare_visit(payload: VisitRequest, db: Session = Depends(get_db)):
         ]
         medications = []
         for m in meds:
-            c = db.get(MedicationCourse, m.course_id)
+            c = db.get(HealthRecord, m.record_id) if m.record_id else None
             medications.append({
                 "id": m.id, "name": m.name, "dose": m.dose, "freq": m.freq,
                 "days": m.days,
@@ -194,6 +206,7 @@ def digest_from_chat(payload: VisitRequest, db: Session = Depends(get_db)):
 
     knowledge = _member_knowledge(db, member.id)
     chronic_names = _chronic_names(db, member.id)
+    surgery_names = _surgery_names(db, member.id)
     data: dict = {}
     try:
         user_payload = {
@@ -201,7 +214,7 @@ def digest_from_chat(payload: VisitRequest, db: Session = Depends(get_db)):
                 "name": "本人", "relation": member.relation, "gender": member.gender,
                 "birth_date": member.birth_date.isoformat() if member.birth_date else None,
                 "allergies": member.allergies, "chronic_conditions": "、".join(chronic_names),
-                "past_surgeries": member.past_surgeries,
+                "past_surgeries": "、".join(surgery_names),
             },
             "abnormal": [
                 {"item": o.item_name, "value": o.value_raw, "unit": o.unit, "flag": o.flag,
@@ -235,8 +248,8 @@ def digest_from_chat(payload: VisitRequest, db: Session = Depends(get_db)):
             lines.append(f"过敏史：{member.allergies}")
         if chronic_names:
             lines.append(f"慢性病：{'、'.join(chronic_names)}")
-        if member.past_surgeries:
-            lines.append(f"既往手术：{member.past_surgeries}")
+        if surgery_names:
+            lines.append(f"既往手术：{'、'.join(surgery_names)}")
         if abnormal:
             lines.append("【相关异常指标】")
             for o in abnormal[:10]:

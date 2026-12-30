@@ -138,23 +138,24 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
                 parsed = _parse_date(str(d))
                 if parsed:
                     dates.append(parsed)
-        from ..models import Observation, PointEvent, Report
+        from ..models import HealthRecord, Report
         from .timeline import sync_growth_nodes
         from sqlalchemy import or_
 
-        # ① 手动录入的测量节点（report_id 为空，类型归为体检）
+        # ① 手动录入的测量（report_id 为空）→ 对应的 checkup 健康记录写 hospital
         locs = {d: location for d in dates} if dates else {}
-        sync_growth_nodes(db, member.id, locations=locs)
+        if dates:
+            sync_growth_nodes(db, member.id, locations=locs)
         growth_changed = 0
+        rec_q = db.query(HealthRecord).filter(HealthRecord.member_id == member.id, HealthRecord.kind == "checkup")
         if not dates:
-            nodes = db.query(PointEvent).filter(PointEvent.member_id == member.id,
-                                                PointEvent.event_type == "checkup", PointEvent.report_id.is_(None)).all()
-            for n in nodes:
-                if n.location != location:
-                    n.location = location
-                    growth_changed += 1
-        else:
-            growth_changed = 0
+            rec_q = rec_q.filter(HealthRecord.title == "体检记录")  # 手动测量生成的记录（无报告）
+        for hrec in rec_q.all():
+            if not dates and db.query(Report.id).filter(Report.record_id == hrec.id).first() is not None:
+                continue
+            if hrec.hospital != location:
+                hrec.hospital = location
+                growth_changed += 1
 
         # ② 报告节点（体检报告记录 · 机构）：改 Report.hospital，时间线列表直接读 report.hospital
         rq = db.query(Report).filter(Report.member_id == member.id)
@@ -173,26 +174,15 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
                 "message": f"已把 {member.name} 的体检机构记为「{location}」（报告 {report_changed} 份、测量节点 {max(growth_changed, 0)} 个）"}
 
     if typ == "add_medication":
-        # v0.3.0：对话录入用药（用药不单独存在，必须带生病/慢病归属）
+        # v0.3.0：对话录入用药（用药不单独存在，必须挂到一条已有的健康记录下）
+        # 规则：用户明确是哪一次健康记录（record_id/标题+日期可唯一确定）→ 挂上；
+        #      否则不自动新建记录，返回 ok=False 让智能医生反问用户（"是哪一次生病/体检？"）。
         member = _member_for(db, str(raw.get("member") or ""), name_map, member_names, default_member)
         name = str(raw.get("name") or "").strip()
         if member is None:
             return {"type": typ, "ok": False, "message": "找不到对应的家庭成员"}
         if not name:
             return {"type": typ, "ok": False, "message": "缺少药名（name）"}
-        course_kind = str(raw.get("kind") or "sick").strip() or "sick"
-        if course_kind not in ("sick", "chronic"):
-            course_kind = "sick"
-        course_title = str(raw.get("course_title") or raw.get("disease") or "").strip()
-        symptoms = str(raw.get("symptoms") or "").strip()
-        episode_id = raw.get("episode_id")
-        try:
-            episode_id = int(episode_id) if episode_id not in (None, "") else None
-        except Exception:
-            episode_id = None
-        if not course_title and not symptoms and episode_id is None:
-            return {"type": typ, "ok": False,
-                    "message": "用药必须归属于一次生病或慢病（请说明是感冒/喉咙痛/住院，还是长期高血压/糖尿病）"}
         start = _parse_date(str(raw.get("start_date") or "")) or today
         end = _parse_date(str(raw.get("end_date") or "")) if raw.get("end_date") else None
         days = raw.get("days")
@@ -201,37 +191,44 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         except Exception:
             days = None
         try:
-            from ..models import Medication
-            from . import medication as med_svc
+            from ..models import HealthRecord, Medication
 
-            course = med_svc.get_or_create_course(
-                db, member.id, course_kind, title=course_title, symptoms=symptoms,
-                start_date=start, end_date=end, episode_id=episode_id,
-            )
-            # v0.3.0 健康记录：对话录入用药 = 给一次生病/慢病追加子记录
+            # 1) 定位所属健康记录：record_id 优先；否则按标题匹配该成员的健康记录（唯一命中才算明确）
             rec = None
-            try:
-                from ..models import HealthRecord
-                rec = db.query(HealthRecord).filter(
-                    HealthRecord.member_id == member.id, HealthRecord.kind == course_kind,
-                    HealthRecord.title == (course_title or symptoms),
-                ).first()
-                if rec is None and course_kind in ("sick", "chronic"):
-                    rec = HealthRecord(
-                        member_id=member.id, kind=("sick" if course_kind == "sick" else "checkup"),
-                        title=(course_title or symptoms or "生病"), symptoms=symptoms,
-                        start_date=start, end_status="ongoing", source="manual",
-                    )
-                    db.add(rec); db.flush()
-                    from .health_record import _ensure_record_node
-                    node = _ensure_record_node(db, rec, start)
-                    rec.timeline_node_id = node.id
-                    db.flush()
-            except Exception:
-                rec = None
+            rid = raw.get("record_id")
+            if rid not in (None, ""):
+                try:
+                    rec = db.get(HealthRecord, int(rid))
+                except Exception:
+                    rec = None
+                if rec is not None and rec.member_id != member.id:
+                    rec = None
+            if rec is None:
+                title = str(raw.get("course_title") or raw.get("disease") or raw.get("title") or "").strip()
+                if title:
+                    hits = db.query(HealthRecord).filter(
+                        HealthRecord.member_id == member.id,
+                        HealthRecord.title == title,
+                    ).all()
+                    if len(hits) == 1:
+                        rec = hits[0]
+            if rec is None:
+                # 没明确是哪一次健康记录 → 不编造，交给对话反问用户
+                candidates = db.query(HealthRecord).filter(
+                    HealthRecord.member_id == member.id,
+                    HealthRecord.kind.in_(["sick", "chronic"]),
+                ).order_by(HealthRecord.start_date.desc().nullslast(), HealthRecord.id.desc()).limit(5).all()
+                hint = "、".join(
+                    f"《{c.title or c.symptoms or c.kind}》（{c.start_date.isoformat() if c.start_date else '日期未填'}）" for c in candidates
+                )
+                return {
+                    "type": typ, "ok": False,
+                    "message": f"用药必须归属于一条已经存在的健康记录（生病/长期疾病）；请先问用户「{name} 是哪一次生病 / 哪个长期疾病吃的」"
+                               + (f"，并给出候选：{hint}" if hint else "（该成员目前还没有可归属的健康记录，请先问用户记录哪一次生病）"),
+                }
             med = Medication(
-                member_id=member.id, course_id=course.id,
-                record_id=(rec.id if rec is not None else None),
+                member_id=member.id,
+                record_id=rec.id,
                 name=name,
                 spec=str(raw.get("spec") or ""), form=str(raw.get("form") or ""),
                 dose=str(raw.get("dose") or ""), freq=str(raw.get("freq") or ""),
@@ -242,11 +239,10 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
             )
             db.add(med)
             db.flush()
-            med_svc.sync_medication_node(db, med)
             db.commit()
             db.refresh(med)
             return {"type": typ, "ok": True,
-                    "message": f"已为 {member.name} 记录用药：{name}（{course_kind == 'chronic' and '长期' or '生病期间'} · {course_title or symptoms}）"
+                    "message": f"已为 {member.name} 记录用药：{name}（归入健康记录「{rec.title or rec.kind}」）"
                                + (f"，停止日期 {end.isoformat()}" if end else "（未填结束日期 → 还在吃）"),
                     "medication_id": med.id}
         except Exception as exc:
@@ -340,8 +336,7 @@ def _run_one(db: Session, typ: str, raw: dict, name_map: dict[str, str], member_
         fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
         if member is None:
             return {"type": typ, "ok": False, "message": "找不到对应的家庭成员"}
-        allowed = {"relation", "gender", "birth_date", "blood_type", "allergies",
-                   "past_surgeries", "note"}
+        allowed = {"relation", "gender", "birth_date", "blood_type", "allergies", "note"}
         changed: list[str] = []
         for k, v in fields.items():
             if k not in allowed:

@@ -35,7 +35,7 @@ def _out(db: Session, rec: HealthRecord) -> HealthRecordOut:
         symptoms=rec.symptoms, hospital=rec.hospital, start_date=rec.start_date,
         end_date=rec.end_date, end_status=rec.end_status, is_hospitalized=rec.is_hospitalized,
         hospital_start_date=rec.hospital_start_date, hospital_end_date=rec.hospital_end_date,
-        timeline_node_id=rec.timeline_node_id, report_count=rc, medication_count=mc, procedure_count=pc,
+        timeline_node_id=None, report_count=rc, medication_count=mc, procedure_count=pc,
     )
 
 
@@ -90,12 +90,6 @@ def end_record(record_id: int, db: Session = Depends(get_db)):
     from datetime import date as _date
     rec.end_status = "ended_dated"
     rec.end_date = rec.end_date or _date.today()
-    if rec.timeline_node_id is not None:
-        from ..models import TimelineNode
-        node = db.get(TimelineNode, rec.timeline_node_id)
-        if node is not None and node.node_kind == "episode":
-            node.end_status = "ended_dated"
-            node.end_date = rec.end_date
     db.commit()
     db.refresh(rec)
     return _out(db, rec)
@@ -161,11 +155,6 @@ def delete_procedure(record_id: int, proc_id: int, db: Session = Depends(get_db)
     proc = db.get(Procedure, proc_id)
     if proc is None or proc.record_id != record_id:
         raise HTTPException(status_code=404, detail="手术记录不存在")
-    if proc.timeline_node_id is not None:
-        from ..models import TimelineNode
-        node = db.get(TimelineNode, proc.timeline_node_id)
-        if node is not None:
-            db.delete(node)
     db.delete(proc)
     db.commit()
     return {"ok": True}

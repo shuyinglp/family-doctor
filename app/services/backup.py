@@ -23,7 +23,6 @@ from ..models import (
     HealthRecord,
     Insight,
     Medication,
-    MedicationCourse,
     Member,
     Observation,
     ObservationEditLog,
@@ -33,8 +32,6 @@ from ..models import (
     Report,
     ReportFinding,
     ReportSummary,
-    TimelineEvent,
-    TimelineNode,
 )
 from .purge import purge_all
 
@@ -52,13 +49,10 @@ _EXPORT_MODELS = [
     ReportFinding,
     Observation,
     ObservationEditLog,
-    TimelineEvent,
-    TimelineNode,
     Insight,
     ChatMessage,
     Reminder,
     HealthRecord,
-    MedicationCourse,
     Medication,
     Procedure,
 ]
@@ -160,14 +154,14 @@ def _parse_datetime(v):
 
 
 # 外键自引用/互引的表（插入时先不校验外键，全部写完后统一验证）
-_FK_TABLES = ("timeline_nodes", "observations", "health_records", "medications", "procedures")
+_FK_TABLES = ("observations", "health_records", "medications", "procedures")
 
 
 def import_backup_zip(db: Session, data: bytes) -> dict:
     """从备份 zip 恢复全部数据（先清空当前数据）。返回恢复统计。
 
     只接受本系统导出的包（manifest.format == family-doctor-backup）。
-    注意：timeline_nodes ↔ health_records 有互相引用（节点.record_id / 记录.timeline_node_id），
+    注意：observations / health_records / medications / procedures 之间有外键引用，
     所以写表期间临时关闭 SQLite 外键检查，写完再开启并校验。
     """
     try:
