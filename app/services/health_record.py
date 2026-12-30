@@ -20,6 +20,7 @@ from ..models import (
     HealthRecord,
     Medication,
     Member,
+    Observation,
     Procedure,
     Report,
 )
@@ -195,10 +196,32 @@ def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
 
 
 def delete_record(db: Session, rec: HealthRecord) -> None:
-    """删除健康记录：保留子记录数据但解除关联？——按“删记录=删整条”处理（子记录级联）。"""
+    """删除健康记录：保留子记录数据但解除关联？——按“删记录=删整条”处理（子记录级联）。
+
+    DB-06/07：体检测量按「同成员 + 日期」归属健康记录（observations 无 record_id 字段）——
+    删记录时把这部分手动测量一并删掉，避免它们变成没人管的孤儿数据。
+    """
     db.query(Medication).filter(Medication.record_id == rec.id).update({"record_id": None})
     db.query(Report).filter(Report.record_id == rec.id).update({"record_id": None})
     db.query(Procedure).filter(Procedure.record_id == rec.id).delete()
+    # 归属这条记录的手动测量（report_id 为空）：checkup = 同一天；sick = start_date~end_date 区间（空 end = 至今）
+    if rec.kind == "checkup" and rec.start_date is not None:
+        db.query(Observation).filter(
+            Observation.member_id == rec.member_id,
+            Observation.report_id.is_(None),
+            Observation.superseded_by_id.is_(None),
+            Observation.measured_at == rec.start_date,
+        ).delete()
+    elif rec.kind == "sick" and rec.start_date is not None:
+        q = db.query(Observation).filter(
+            Observation.member_id == rec.member_id,
+            Observation.report_id.is_(None),
+            Observation.superseded_by_id.is_(None),
+            Observation.measured_at >= rec.start_date,
+        )
+        if rec.end_date is not None:
+            q = q.filter(Observation.measured_at <= rec.end_date)
+        q.delete()
     db.delete(rec)
 
 
@@ -259,8 +282,54 @@ def build_health_records_context(db: Session, member_ids: list[int], name_map: d
     return out
 
 
+def record_measurements(db: Session, rec: HealthRecord) -> list[dict]:
+    """体检测量（DB-06/07）：手动测量（report_id 为空）按日期归属到健康记录。
+
+    - 常规体检（checkup）：一天一次测量 → measured_at == 记录日期；
+    - 生病（sick）：可能跨时间段（住院等）→ 归属规则是「measured_at 落在 [start_date, end_date] 内」
+      （end_date 为空 = 至今），这样一次生病可以有多个测量日期、多组测量。
+    - 返回按 measured_at 倒序、id 升序的 observation 精简字段。
+    """
+    if rec.kind == "checkup":
+        if rec.start_date is None:
+            return []
+        rows = (
+            db.query(Observation)
+            .filter(
+                Observation.member_id == rec.member_id,
+                Observation.report_id.is_(None),
+                Observation.superseded_by_id.is_(None),
+                Observation.measured_at == rec.start_date,
+            )
+            .order_by(Observation.id)
+            .all()
+        )
+    elif rec.kind == "sick":
+        if rec.start_date is None:
+            return []
+        q = db.query(Observation).filter(
+            Observation.member_id == rec.member_id,
+            Observation.report_id.is_(None),
+            Observation.superseded_by_id.is_(None),
+            Observation.measured_at >= rec.start_date,
+        )
+        if rec.end_date is not None:
+            q = q.filter(Observation.measured_at <= rec.end_date)
+        rows = q.order_by(Observation.measured_at.desc(), Observation.id).all()
+    else:
+        return []
+    return [
+        {
+            "id": o.id, "item_code": o.item_code, "item_name": o.item_name,
+            "value_raw": o.value_raw, "value_num": o.value_num, "unit": o.unit,
+            "flag": o.flag, "measured_at": o.measured_at.isoformat() if o.measured_at else None,
+        }
+        for o in rows
+    ]
+
+
 def record_detail(db: Session, rec: HealthRecord) -> dict:
-    """健康记录 + 子记录（检测报告 / 用药 / 手术）。"""
+    """健康记录 + 子记录（检测报告 / 体检测量 / 用药 / 手术）。"""
     reports = db.query(Report).filter(Report.record_id == rec.id).order_by(Report.report_date.desc().nullslast(), Report.id.desc()).all()
     meds = db.query(Medication).filter(Medication.record_id == rec.id).order_by(Medication.id).all()
     procs = db.query(Procedure).filter(Procedure.record_id == rec.id).order_by(Procedure.procedure_date.desc().nullslast(), Procedure.id).all()
@@ -273,6 +342,7 @@ def record_detail(db: Session, rec: HealthRecord) -> dict:
         "hospital_status": (_hospitalization_dict(rec)["hospital_status"]),
         "reports": [{"id": r.id, "report_type": r.report_type, "original_name": r.original_name,
                      "report_date": r.report_date, "hospital": r.hospital, "parse_status": r.parse_status} for r in reports],
+        "measurements": record_measurements(db, rec),
         "medications": [{"id": m.id, "name": m.name, "spec": m.spec, "dose": m.dose, "freq": m.freq,
                          "days": m.days, "start_date": m.start_date,
                          "status": _eff_med_status(m),

@@ -7,6 +7,7 @@ import {
   createProcedure,
   listHealthRecords,
   updateHealthRecord,
+  saveMeasurements,
   parseMedicationPhoto,
   previewReportAsync,
   getPreviewResult,
@@ -15,6 +16,10 @@ import {
   type Member,
   type ReportPreview,
 } from '../api'
+import MeasurementsCard, { type MeasureSubmitData, type MeasurementItem } from './MeasurementsCard'
+import { MEASURE_ITEMS } from '../api'
+
+const MEASURE_ITEMS_LOOKUP: Record<string, { code: string; name: string; unit: string }> = Object.fromEntries(MEASURE_ITEMS.map((it) => [it.code, it]))
 
 type Kind = 'sick' | 'checkup' | 'chronic'
 type SubType = 'report' | 'medication' | 'surgery'
@@ -81,6 +86,8 @@ export default function HealthRecordModal({
   const [medDrafts, setMedDrafts] = useState<DraftMed[]>([{ ...EMPTY_MED }])
   const [photoHash, setPhotoHash] = useState('')
   const [parsing, setParsing] = useState(false)
+  // DB-06/07：新建常规体检时填的体检测量（点「保存」时才真正写入；先暂存在这里）
+  const [measDrafts, setMeasDrafts] = useState<MeasurementItem[]>([])
   const [proc, setProc] = useState({ name: '', procedure_date: todayStr(), hospital: '', approach: '', doctor: '', note: '' })
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadProgress, setUploadProgress] = useState('')
@@ -191,6 +198,7 @@ export default function HealthRecordModal({
     setSavedTip(''); setErr(''); setBusy(false); setCreatedRecord(null)
     setMedDrafts([{ ...EMPTY_MED }]); setPhotoHash(''); setProc({ name: '', procedure_date: todayStr(), hospital: '', approach: '', doctor: '', note: '' })
     setUploadFile(null); setUploadProgress(''); setPreview(null); setParsingReport(false); setUploadedReportId(null)
+    setMeasDrafts([])
     reportAppliedRef.current = false
     if (editRecordId) {
       // 编辑这条健康记录：直接打开「编辑」表单，锁定记录
@@ -375,8 +383,14 @@ export default function HealthRecordModal({
       if (!rec) return null
       let ok = true
       if (kind === 'checkup') {
-        if (uploadedReportId) { ok = await attachUploadedReport(rec, uploadedReportId); return ok ? rec : null }
-        // 体检也可以只建记录（无报告）
+        if (uploadedReportId) { ok = await attachUploadedReport(rec, uploadedReportId); if (!ok) return null }
+        // DB-06/07：弹窗里暂存的体检测量 → 随记录一起写入 observations（同一天 = 同一组）
+        if (measDrafts.length) {
+          await saveMeasurements({
+            member_id: rec.member_id, measured_at: (rec.start_date || newDate || todayStr()),
+            items: measDrafts.map((m) => ({ item_code: m.item_code, value: (m.value_raw || '').trim(), unit: m.unit })),
+          })
+        }
         return rec
       }
       if (subType === 'medication') ok = await saveMed(rec)
@@ -444,6 +458,7 @@ export default function HealthRecordModal({
     // 保存后清空子记录表单（避免再点保存重复入库），只保留“继续添加”区
     setMedDrafts([{ ...EMPTY_MED }]); setPhotoHash(''); setUploadFile(null); setUploadProgress(''); setPreview(null); setUploadedReportId(null)
     setProc({ name: '', procedure_date: todayStr(), hospital: '', approach: '', doctor: '', note: '' })
+    setMeasDrafts([])
     setStep(3)
   }
 
@@ -718,6 +733,26 @@ export default function HealthRecordModal({
             </div>}
             {uploadedReportId && <div className="hr-fileops"><span className="hr-tag-ok">✓ 已解析并入库{preview ? ` ${preview.fields.length} 项指标` : ''}</span></div>}
             <p className="hr-mini" style={{ margin: '6px 0 0' }}>只建一条「常规体检」记录也可以不传报告；传了报告会自动归到这条体检下，识别完自动确认入库。</p>
+          </div>}
+
+          {/* DB-06/07：新建常规体检时同一张「体检测量」卡（与健康记录管理一致；记录保存时一并写入） */}
+          {editingId == null && kind === 'checkup' && !savedTip && <div style={{ marginTop: 10 }}>
+            <MeasurementsCard
+              measurements={measDrafts}
+              date={newDate || todayStr()}
+              dateEditable={false}
+              fixedDate
+              onSave={(data: MeasureSubmitData) => {
+                setMeasDrafts((cur) => [
+                  ...cur,
+                  ...data.items.map((it) => {
+                    const meta = MEASURE_ITEMS_LOOKUP[it.item_code]
+                    return { item_code: it.item_code, item_name: meta?.name || it.item_code, value_raw: it.value, value_num: null, unit: it.unit, measured_at: data.measured_at }
+                  }),
+                ])
+                return true
+              }}
+            />
           </div>}
 
           {savedTip && <div className="hr-saved">✅ {savedTip}

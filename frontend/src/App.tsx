@@ -30,7 +30,6 @@ import {
   listMedications,
   updateMedication,
   stopMedication,
-  deleteMedication,
   type ModelConfig,
   type ModelPreset,
   type ModelTestResult,
@@ -51,7 +50,6 @@ import {
   type VisitDigest,
   type VisitPlan,
   type WearableReading,
-  deleteHealthRecord,
   getHealthRecord,} from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
@@ -1973,6 +1971,7 @@ export default function App() {
   }
 
   async function deleteReminder(reminder: Reminder) {
+    if (!window.confirm(`确认删除这条复查提醒？\n${reminder.content || ''}${reminder.due_date ? `（${reminder.due_date}）` : ''}`)) return
     try {
       await api(`/reminders/${reminder.id}`, { method: 'DELETE' })
       setReminders(await api<Reminder[]>('/reminders'))

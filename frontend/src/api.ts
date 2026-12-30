@@ -546,6 +546,8 @@ export interface HealthRecord {
 
 export interface HealthRecordDetail extends HealthRecord {
   reports: { id: number; report_type: string; original_name: string; report_date: string | null; hospital: string; parse_status: string }[]
+  /** DB-06/07 体检测量：同成员 + 同日期（=记录日期）的手动测量 */
+  measurements?: { id: number; item_code: string; item_name: string; value_raw: string; value_num: number | null; unit: string; flag: string; measured_at: string | null }[]
   medications: { id: number; name: string; spec: string; dose: string; freq: string; days: number | null; start_date: string | null; end_date?: string | null; status: string; source: string; photo_hash?: string }[]
   procedures: { id: number; name: string; procedure_date: string | null; hospital: string; approach: string; doctor: string; note: string }[]
 }
@@ -605,6 +607,56 @@ export async function deleteHealthRecord(id: number): Promise<void> {
 
 export async function attachReportToRecord(recordId: number, reportId: number): Promise<HealthRecordDetail> {
   return api<HealthRecordDetail>(`/health-records/${recordId}/reports`, jsonInit('POST', { report_id: reportId }))
+}
+
+// ---- DB-06/07 体检测量（手动测量：project 固定下拉，单位随项目带出；同一次测量共用一个日期）----
+/** 体检测量可选项目（与后端 _MEAS_CODE / _MEAS_UNIT 一致） */
+export const MEASURE_ITEMS: { code: string; name: string; unit: string }[] = [
+  { code: 'HEIGHT', name: '身高', unit: 'cm' },
+  { code: 'WEIGHT', name: '体重', unit: 'kg' },
+  { code: 'HEAD_CIRC', name: '头围', unit: 'cm' },
+  { code: 'GLU', name: '空腹血糖', unit: 'mmol/L' },
+  { code: 'BP_SYS', name: '收缩压', unit: 'mmHg' },
+  { code: 'BP_DIA', name: '舒张压', unit: 'mmHg' },
+  { code: 'PULSE', name: '脉搏', unit: '次/分' },
+  { code: 'SPO2', name: '血氧', unit: '%' },
+]
+export function measureItemByCode(code: string) {
+  return MEASURE_ITEMS.find((it) => it.code === code)
+}
+
+/** 一次「体检测量」：同一天的一组测量项（提交时逐项 POST /observations，同一天 = 同一组） */
+export async function saveMeasurements(body: {
+  member_id: number
+  measured_at: string
+  items: { item_code: string; value: string; unit: string }[]
+}): Promise<Observation[]> {
+  const created: Observation[] = []
+  for (const it of body.items) {
+    const meta = measureItemByCode(it.item_code)
+    const obs = await api<Observation>('/observations', jsonInit('POST', {
+      member_id: body.member_id,
+      report_id: null,
+      item_code: it.item_code,
+      item_name: meta?.name ?? it.item_code,
+      category: '',
+      value_raw: it.value.trim(),
+      unit: it.unit || meta?.unit || '',
+      ref_source: 'reference_table',
+      flag: 'unknown',
+      measured_at: body.measured_at,
+    }))
+    created.push(obs)
+  }
+  return created
+}
+
+export async function updateMeasurement(id: number, value: string, unit?: string): Promise<Observation> {
+  return api<Observation>(`/observations/${id}`, jsonInit('PATCH', { value_raw: value.trim(), ...(unit ? { unit } : {}) }))
+}
+
+export async function deleteMeasurement(id: number): Promise<void> {
+  await api<void>(`/observations/${id}`, { method: 'DELETE' })
 }
 
 export async function createProcedure(recordId: number, body: {

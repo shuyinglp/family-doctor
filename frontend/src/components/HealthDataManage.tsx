@@ -6,17 +6,21 @@ import {
   createProcedure,
   deleteHealthRecord,
   deleteMedication,
+  deleteMeasurement,
   deleteProcedure,
   detachReportFromRecord,
   getHealthRecord,
   listHealthRecords,
   stopMedication,
   updateHealthRecord,
+  updateMeasurement,
   updateMedication,
   updateProcedure,
+  saveMeasurements,
   type HealthRecord,
   type HealthRecordDetail,
 } from '../api'
+import MeasurementsCard, { type MeasureSubmitData } from './MeasurementsCard'
 
 type Kind = 'sick' | 'checkup' | 'chronic'
 
@@ -99,6 +103,13 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   const reportFileRef = useRef<HTMLInputElement | null>(null)
   const [uploadingReport, setUploadingReport] = useState(false)
 
+  // 从外部跳转进来的定位（如时间线「去健康记录管理」）：只在「首次/新 focus」时生效一次。
+  // 用 ref 追踪当前选中（避免 refresh 里闭包拿到旧 state 把选中覆盖回第一条）；之后用户点了别的记录，
+  // 保存后的 reload/refresh 不得再把选中拉回 focus（之前的 bug）。
+  const appliedFocusRef = useRef<number | null>(null)
+  const selectedIdRef = useRef<number | null>(null)
+  useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
+
   useEffect(() => { void refresh() }, [filterMember, filterKind, q])
 
   async function refresh() {
@@ -106,9 +117,17 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     try {
       const rows = await listHealthRecords({ member_id: filterMember || undefined, kind: filterKind || undefined, q: q.trim() || undefined })
       setRecords(rows)
-      if (focusRecordId && rows.some((r) => r.id === focusRecordId)) setSelectedId(focusRecordId)
-      else if (selectedId && rows.some((r) => r.id === selectedId)) { /* keep */ }
-      else if (rows.length && !selectedId) setSelectedId(rows[0].id)
+      const cur = selectedIdRef.current
+      if (focusRecordId && appliedFocusRef.current !== focusRecordId && rows.some((r) => r.id === focusRecordId)) {
+        // 外部跳转定位：只消费一次（之后用户自己点的记录不受影响）
+        appliedFocusRef.current = focusRecordId
+        selectedIdRef.current = focusRecordId
+        setSelectedId(focusRecordId)
+      } else if (cur != null && rows.some((r) => r.id === cur)) { /* keep */ }
+      else if (rows.length && cur == null) {
+        selectedIdRef.current = rows[0].id
+        setSelectedId(rows[0].id)
+      }
     } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
   }
 
@@ -119,7 +138,13 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
 
-  useEffect(() => { if (focusRecordId) setSelectedId(focusRecordId) }, [focusRecordId])
+  useEffect(() => {
+    if (!focusRecordId) return
+    if (appliedFocusRef.current === focusRecordId) return
+    appliedFocusRef.current = focusRecordId
+    selectedIdRef.current = focusRecordId
+    setSelectedId(focusRecordId)
+  }, [focusRecordId])
 
   async function loadDetail(id: number) {
     setDLoading(true); setErr('')
@@ -143,6 +168,37 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     await loadDetail(selectedId)
     await refresh()
     onChanged()
+  }
+
+  async function saveMeasure(data: MeasureSubmitData): Promise<boolean> {
+    if (!detail) return false
+    setErr(''); setBusy(true)
+    try {
+      await saveMeasurements({ member_id: detail.member_id, measured_at: data.measured_at, items: data.items })
+      await reload()
+      setNotice('已保存体检测量')
+      return true
+    } catch (e) { setErr((e as Error).message); return false } finally { setBusy(false) }
+  }
+
+  async function changeMeasureValue(obsId: number, value: string): Promise<boolean> {
+    setErr(''); setBusy(true)
+    try {
+      await updateMeasurement(obsId, value)
+      await reload()
+      setNotice('已修改测量数值')
+      return true
+    } catch (e) { setErr((e as Error).message); return false } finally { setBusy(false) }
+  }
+
+  async function removeMeasure(obsId: number): Promise<boolean> {
+    setErr(''); setBusy(true)
+    try {
+      await deleteMeasurement(obsId)
+      await reload()
+      setNotice('已删除测量项')
+      return true
+    } catch (e) { setErr((e as Error).message); return false } finally { setBusy(false) }
   }
 
   async function saveMeta() {
@@ -215,7 +271,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
 
   async function removeRecord(id: number) {
-    if (!confirm('确认删除这条健康记录？\n它的用药/手术会一并删除；报告会保留在「报告与校对」但解绑。此操作不可恢复。')) return
+    if (!confirm('确认删除这条健康记录？\n它的用药/手术会一并删除；报告会保留在「报告与校对」但解绑；这条记录下的体检测量也会一并删除。此操作不可恢复。')) return
     setBusy(true); setErr('')
     try {
       await deleteHealthRecord(id)
@@ -390,7 +446,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
         </div>
         {records.length === 0 && !loading && <p className="muted" style={{ margin: 0 }}>暂无健康记录。可以点右上角「＋ 增加健康记录」新建。</p>}
         <div className="hdm-rows">
-          {records.map((r) => <button key={r.id} className={`hdm-row ${selectedId === r.id ? 'on' : ''}`} onClick={() => { setSelectedId(r.id); setNotice('') }}>
+          {records.map((r) => <button key={r.id} className={`hdm-row ${selectedId === r.id ? 'on' : ''}`} onClick={() => { selectedIdRef.current = r.id; setSelectedId(r.id); setNotice('') }}>
             <span className="hdm-row-top">
               <span className={`hdm-tag k-${r.kind}`}>{KIND_LABEL[r.kind] || r.kind}</span>
               <b>{r.title || (r.kind === 'sick' ? '日常生病' : r.kind === 'checkup' ? '常规体检' : '长期性疾病')}</b>
@@ -475,6 +531,19 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
             </div>)}
             <p className="hr-mini" style={{ margin: '8px 0 0' }}>报告若不需再算这条记录，可「解绑」；删单份报告请到「报告与校对」。</p>
           </div>
+
+          {(detail.kind === 'checkup' || detail.kind === 'sick') && <MeasurementsCard
+            measurements={(detail.measurements || []).map((m) => ({
+              id: m.id, item_code: m.item_code, item_name: m.item_name,
+              value_raw: m.value_raw, value_num: m.value_num, unit: m.unit, measured_at: m.measured_at,
+            }))}
+            date={detail.start_date || ''}
+            dateEditable={detail.kind === 'sick'}
+            fixedDate={detail.kind === 'checkup'}
+            onSave={saveMeasure}
+            onUpdate={changeMeasureValue}
+            onDelete={removeMeasure}
+          />}
 
           <div className="card">
             <div className="card-head"><h2 className="card-title">用药</h2><span className="hdm-num">{(detail.medications || []).length}</span><span className="spacer" /><button className="btn sm" onClick={() => { setAddingMed(!addingMed); setEditingMed(null); if (!addingMed) setMedNew({ name: '', dose: '', freq: '', start_date: detail.start_date || localTodayStr(), end_date: '', status: 'ongoing', source: '' }) }}>＋ 添加用药</button></div>

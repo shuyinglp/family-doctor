@@ -1460,3 +1460,28 @@ label.full{flex-basis:100%}
 
 /* v0.3.3 用药行：时间段右对齐、同一行显示（与住院「住院期间 12-11 ～ 12-13」同位置） */
 .tl-row .row-title .tl-row-period{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}
+
+/* ═══════════════ DB-06/07 体检测量卡（常规体检记录子卡；两入口共用） ═══════════════ */
+.meas-card{border-color:rgba(47,107,90,.35)}
+.meas-group{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--card)}
+.meas-group:last-child{margin-bottom:0}
+.meas-group-head{display:flex;align-items:center;gap:8px;padding:8px 12px;user-select:none}
+.meas-date{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--text)}
+.meas-count{font-size:11px;color:var(--muted)}
+.meas-items{display:flex;flex-wrap:wrap;gap:6px 8px;padding:0 12px 10px}
+.meas-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:12px;background:var(--card)}
+.meas-chip b{font-family:var(--mono);font-size:13px;font-weight:600}
+.meas-chip i{font-style:normal;font-size:11px;color:var(--muted)}
+.meas-chip .mn{color:var(--text-2)}
+.meas-op{border:0;background:none;padding:0;font-size:11.5px;color:var(--accent-ink);cursor:pointer;margin-left:4px}
+.meas-op.danger{color:var(--negative)}
+.meas-op:disabled{opacity:.45;cursor:not-allowed}
+.meas-none{border:1px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted);font-size:12.5px}
+.meas-add{margin-top:10px}
+.meas-add-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.meas-row{display:grid;grid-template-columns:1.2fr 1fr .7fr;gap:8px 10px;align-items:end;margin-bottom:8px}
+.meas-row .hr-field{margin-bottom:0}
+.meas-row .unit-ro{display:flex;align-items:center;height:36px;padding:0 11px;border:1px dashed var(--line);border-radius:9px;font-size:12px;color:var(--muted);background:var(--raised);cursor:not-allowed}
+.meas-foot{display:flex;gap:8px;align-items:center;margin-top:4px}
+.meas-tip{font-size:11.5px;color:var(--muted);margin:6px 0 0}
+.meas-edit-input{height:28px;width:76px;padding:0 6px;font-size:12px}

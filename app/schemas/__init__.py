@@ -846,6 +846,7 @@ class HealthRecordDetailOut(BaseModel):
     hospital_end_date: date | None = None
     timeline_node_id: int | None = None
     reports: list[dict] = []
+    measurements: list[dict] = []
     medications: list[dict] = []
     procedures: list[dict] = []
 
