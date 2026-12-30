@@ -920,6 +920,15 @@ function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string
 
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard')
+  // 左侧菜单伸缩（收起后只剩 logo 与菜单图标，悬停显示菜单名）；状态记在 localStorage
+  const [sbCollapsed, setSbCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('fd.sidebarCollapsed') === '1' } catch { return false }
+  })
+  const toggleSidebar = () => setSbCollapsed((c) => {
+    const v = !c
+    try { localStorage.setItem('fd.sidebarCollapsed', v ? '1' : '0') } catch { /* 忽略 */ }
+    return v
+  })
   const [members, setMembers] = useState<Member[]>([])
   const [stats, setStats] = useState<Stats>({ members: 0, reports: 0, observations: 0, attention: 0 })
   const [reports, setReports] = useState<Report[]>([])
@@ -3821,7 +3830,7 @@ export default function App() {
   }
 
   return <div className="app">
-    <aside className="sidebar">
+    <aside className={`sidebar${sbCollapsed ? ' collapsed' : ''}`}>
       <div className="brand">
         <span className="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 40 40" className="brand-glyph">
@@ -3841,12 +3850,14 @@ export default function App() {
           <div className="brand-name">智能家庭健康管理</div>
           <div className="brand-sub">AI 家庭医生 Agent · 全家档案</div>
         </div>
+        <button className="fold-btn" onClick={toggleSidebar} title={sbCollapsed ? '展开侧栏' : '收起侧栏'} aria-label={sbCollapsed ? '展开侧栏' : '收起侧栏'}>
+          <svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
       </div>
       {NAV_GROUPS.map((group) => <div key={group.label}>
         <div className="nav-section-label">{group.label}</div>
-        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} onClick={() => { if (n.id === 'ai') { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } if (n.id === 'healthdata') { setHrEditId(null); setHrPreselect(null) } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} />{n.label}</button>)}</nav>
+        <nav className="nav-group">{group.items.map((n) => <button key={n.id} className={`nav-item ${activeNav === n.id ? 'active' : ''}`} title={sbCollapsed ? n.label : undefined} onClick={() => { if (n.id === 'ai') { chatViewTokenRef.current += 1; chatSessionIdRef.current = 0; setChatSessionId(0); setChatMessages([]); setPendingQuestion(''); setError('') } if (n.id === 'healthdata') { setHrEditId(null); setHrPreselect(null) } setPage(n.id); if (n.id === 'ai' && page === 'ai') void load('ai') }}><Icon name={n.icon} /><span className="lbl">{n.label}</span></button>)}</nav>
       </div>)}
-      <div className="sidebar-foot">数据仅保存在本机<br />调用模型前已去标识化</div>
     </aside>
     <div className="main">
       {/* v0.3.0：设置页不显示顶栏（无成员切换需求，顶栏留白无意义） */}
@@ -3865,7 +3876,13 @@ export default function App() {
         {pageLoading && <div className="page-loading" role="status" aria-live="polite"><span className="page-loading-spinner" />正在加载…</div>}
         {RENDERERS[page]()}
       </main>
-      <div className="footer-credit">设计参考：unslop · 数据仅保存在本机，仅供健康管理参考，不构成医疗诊断</div>
+      <footer className="footer-credit">
+        <span className="footer-note">数据仅保存在本机 · 仅供健康管理参考，不构成医疗诊断</span>
+        <a className="footer-gh" href="https://github.com/shuyinglp" target="_blank" rel="noreferrer">
+          <svg className="footer-gh-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A7.995 7.995 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          GitHub @shuyinglp
+        </a>
+      </footer>
     </div>
     <ReportViewer
       doc={previewDoc}
