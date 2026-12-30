@@ -22,10 +22,15 @@
   --radius-card:12px;
   --radius-panel:16px;
   --ease:cubic-bezier(.22,1,.36,1);
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --ease-in:cubic-bezier(.4,0,1,1);
   --mono:"IBM Plex Mono",ui-monospace,monospace;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
+/* 展开内容变高 / 切到长页面时不再因滚动条出现而让居中内容左右抖动：
+   始终为滚动条预留位置（滚动条出现时占位不变，内容不会横向位移） */
+html{scrollbar-gutter:stable}
 body{
   background:var(--bg);color:var(--text);
   font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
@@ -225,8 +230,6 @@ a:hover{text-decoration:underline}
 .tl-card:hover{border-color:var(--raised-2)}
 .tl-date{width:52px;flex:none;color:var(--muted);font-size:12px;font-family:var(--mono)}
 .tl-body{flex:1;min-width:0}
-.tl-detail{display:none;margin-top:12px;padding:16px 20px;background:var(--raised);border-radius:var(--radius-card)}
-.tl-detail.open{display:block}
 
 /* ── Chart ───────────────────────────────────────────────────────── */
 .chart-wrap{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:24px}
@@ -1424,12 +1427,13 @@ label.full{flex-basis:100%}
 .tl-month-nodes{display:flex;flex-direction:column;gap:10px}
 .tl-month-nodes .tl-item::before{display:none}
 /* 卡片三层：日期列 / 标题行 / 关键事实 + 异常胶囊 */
-.tl-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:14px;align-items:flex-start;transition:border-color .14s var(--ease), background-color .14s var(--ease)}
+.tl-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;display:flex;gap:14px;align-items:flex-start;transition:border-color .2s var(--ease), background-color .2s var(--ease), box-shadow .25s var(--ease-out)}
 .tl-card:hover{border-color:var(--raised-2);background:#fff}
 .tl-card.sick{border-left:3px solid var(--negative);padding-left:0}
 .tl-card.checkup{border-left:3px solid var(--accent);padding-left:0}
 .tl-card.chronic{border-left:3px solid var(--chronic);padding-left:0}
-.tl-card.open{border-color:rgba(47,107,90,.35);background:#fff}
+/* 展开态：卡片底部两角变直角，与下方展开面板衔接成一个整体（和原型一致） */
+.tl-card.open{border-color:rgba(47,107,90,.35);background:#fff;border-bottom-left-radius:0;border-bottom-right-radius:0}
 .tl-date{width:68px;flex:none;color:var(--muted);font-size:12px;font-family:var(--mono);line-height:1.35;text-align:right;padding-top:2px}
 .tl-date b{display:block;font-size:14px;font-weight:500;color:var(--text-2);white-space:nowrap}
 .tl-date i{font-style:normal;font-size:11px}
@@ -1451,9 +1455,27 @@ label.full{flex-basis:100%}
 .tl-open-btn:hover{background:var(--raised);color:var(--text)}
 .tl-open-btn .chev{display:inline-block;transition:transform .18s var(--ease)}
 .tl-card.open .tl-open-btn .chev{transform:rotate(180deg)}
-/* 展开区：病历内页，虚线/浅底分模块 */
-.tl-detail{display:none;margin:-4px 0 4px;padding:14px 16px 16px;background:var(--raised);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
-.tl-detail.open{display:block}
+/* 展开区：病历内页，虚线/浅底分模块；v0.3.6 动画：grid 0fr→1fr（不能用 display:none）
+   收起 = 同一组 transition 反向（280ms / --ease-in，比展开略快、起步稳收尾快），内容 100ms 统一淡出、不排队延迟
+   展开 = 320ms --ease-out：原型里是 380ms 的 .16,1,.3,1，它在起步 25% 就走完 60% 进度，页面会像「弹一下」；
+   实际页面有 .tl-year 白卡片 + 边框，长内容下更明显，改 320ms 让开头更缓、更快落定 */
+.tl-detail{display:grid;grid-template-rows:0fr;opacity:0;margin:-4px 0 4px;
+  transition:grid-template-rows .28s var(--ease-in),opacity .22s ease}
+.tl-detail > .tl-detail-inner{overflow:hidden;min-height:0;transform:translateY(-4px);visibility:hidden;
+  transition:transform .28s var(--ease-in),visibility 0s linear .28s}
+.tl-detail-body{padding:14px 16px 16px;background:var(--raised);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px}
+.tl-detail.open{grid-template-rows:1fr;opacity:1;
+  transition:grid-template-rows .32s var(--ease-out),opacity .26s ease}
+.tl-detail.open > .tl-detail-inner{transform:translateY(0);visibility:visible;
+  transition:transform .32s var(--ease-out),visibility 0s}
+/* 展开后的子模块依次淡入（收起时统一 100ms 淡出，不等延迟） */
+.tl-detail-body > *{opacity:0;transform:translateY(4px);transition:opacity .1s ease,transform .1s ease}
+.tl-detail.open .tl-detail-body > *{opacity:1;transform:none;
+  transition:opacity .24s ease .06s,transform .24s var(--ease-out) .06s}
+.tl-detail.open .tl-detail-body > *:nth-child(2){transition-delay:.1s}
+.tl-detail.open .tl-detail-body > *:nth-child(3){transition-delay:.14s}
+.tl-detail.open .tl-detail-body > *:nth-child(4){transition-delay:.18s}
+.tl-detail.open .tl-detail-body > *:nth-child(5){transition-delay:.22s}
 .tl-detail-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .tl-detail-head b{font-size:13px}
 .tl-sec{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 14px 4px;margin-bottom:10px}
@@ -1530,3 +1552,37 @@ label.full{flex-basis:100%}
 .tl-row .meas-line{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:0;white-space:nowrap}
 .tl-row .meas-item{display:inline-flex;align-items:center;gap:2px}
 .tl-row .meas-item b{font-weight:600}
+
+/* ═════════════ 交互动效（v0.3.6）：抽屉 / 弹窗 入场 + 收回 ═════════════
+   收回：.closing 由 useExit(show) 在关闭后挂 300ms，播完退场再卸载节点（见 hooks/useExit.ts），
+   所以抽屉 / 弹窗的面板与遮罩「从哪来、回哪去」、不会点下去就消失 */
+@keyframes fd-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes fd-slide-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
+@keyframes fd-pop-in{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes fd-fade-out{from{opacity:1}to{opacity:0}}
+@keyframes fd-slide-out{from{transform:translateX(0)}to{transform:translateX(100%)}}
+@keyframes fd-pop-out{from{opacity:1;transform:translateY(0) scale(1)}to{opacity:0;transform:translateY(10px) scale(.96)}}
+
+/* 侧边抽屉：遮罩淡入 + 面板从右滑入；收回 320ms（面板）/ 240ms（遮罩） */
+.drawer-backdrop{animation:fd-fade-in .28s ease both}
+.drawer-backdrop.closing{animation:fd-fade-out .24s ease forwards}
+.drawer{animation:fd-slide-in .42s var(--ease-out) both}
+.drawer-backdrop.closing .drawer{animation:fd-slide-out .32s var(--ease-in) forwards}
+/* 居中弹窗（增加健康记录 / 体检上传 / 用药照片）：入场 320ms，收回 240ms */
+.hr-mask,.med-mask{animation:fd-fade-in .24s ease both}
+.hr-mask.closing,.med-mask.closing{animation:fd-fade-out .2s ease forwards}
+.hr-modal,.med-modal{animation:fd-pop-in .32s var(--ease-out) both}
+.hr-mask.closing .hr-modal,.med-mask.closing .med-modal{animation:fd-pop-out .24s var(--ease-in) forwards}
+
+/* 折叠面板（报告总结等 details）展开时的淡入 */
+.tl-summary-fold[open] .fold-body{animation:fd-fade-in .28s ease both}
+
+/* 无障碍：晕动敏感用户降级为无位移/无缩放，只保留极短淡入淡出 */
+@media (prefers-reduced-motion: reduce){
+  .drawer-backdrop,.drawer,.hr-mask,.med-mask,.hr-modal,.med-modal,
+  .drawer-backdrop.closing,.drawer-backdrop.closing .drawer,
+  .hr-mask.closing .hr-modal,.med-mask.closing .med-modal{animation-duration:.01s !important}
+  .tl-detail,.tl-detail > .tl-detail-inner,.tl-detail-body > *{transition-duration:.01s !important;transition-delay:0s !important}
+  .tl-open-btn .chev{transition-duration:.01s !important}
+  .tl-card{transition-duration:.01s !important}
+}

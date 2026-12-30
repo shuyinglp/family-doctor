@@ -5,6 +5,7 @@ import ReportViewer from './components/ReportViewer'
 import HealthRecordModal from './components/HealthRecordModal'
 import CheckupUploadModal from './components/CheckupUploadModal'
 import HealthDataManage from './components/HealthDataManage'
+import { useExit } from './hooks/useExit'
 import type { ViewDoc } from './components/ReportViewer'
 import {
   api,
@@ -1071,8 +1072,19 @@ export default function App() {
   const [modelOptions, setModelOptions] = useState<string[]>([])
   const [modelFetchMsg, setModelFetchMsg] = useState('')
   const [busy, setBusy] = useState('')
+  const memberExit = useExit(memberModalOpen)
+  const modelExit = useExit(modelModalOpen)
+  const rangeExit = useExit(!!rangeModal)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'report' | 'member'; title: string; items: { label: string; count: number }[]; onConfirm: () => void } | null>(null)
+  // 抽屉/弹窗退场：关闭后先播收回动画再卸载（见 hooks/useExit.ts）
+  // 确认删除抽屉：面板滑出 320ms + 留 60ms 余量，不能被 300ms 提前卸载
+  const confirmExit = useExit(!!confirmDelete, 380)
+  // 退场期间保留快照：confirmDelete 置 null 后仍要渲染最后一份内容，否则条件卸载会抢先于动画
+  const [confirmLast, setConfirmLast] = useState<typeof confirmDelete>(null)
+  useEffect(() => { if (confirmDelete) setConfirmLast(confirmDelete) }, [confirmDelete])
+  const confirmShow = confirmDelete ?? (confirmExit.closing || confirmExit.mounted ? confirmLast : null)
   const [pageLoading, setPageLoading] = useState(false)
   // F9：摘要生成进度（秒）与失败原因（本地兜底时来自 content.fallback_reason）
 
@@ -1215,6 +1227,9 @@ export default function App() {
   }, [selectedMember])
 
   useEffect(() => { void load(page) }, [page, selectedMember, trendItem])
+
+  // 切换页面（点菜单 / 页内跳转 / 浏览器前进后退）后内容区回到顶部，不沿用上一页的滚动位置
+  useEffect(() => { window.scrollTo(0, 0) }, [page])
 
   // v5.24：停留在问医生页时，家庭成员/体检/观测/提醒变化 → 推荐问题跟着更新
   useEffect(() => {
@@ -1550,7 +1565,6 @@ export default function App() {
   }
 
   // 业务功能5：删除前给出明确的二次确认弹窗，逐一列出会被级联清理的内容与数量
-  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'report' | 'member'; title: string; items: { label: string; count: number }[]; onConfirm: () => void } | null>(null)
 
   async function deleteReport(r: Report) {
     const impact = await api<{ observations: number; summaries: number; nodes: number }>(`/reports/${r.id}/impact`).catch(() => null)
@@ -1565,6 +1579,7 @@ export default function App() {
 
   async function doDeleteReport(r: Report) {
     setConfirmDelete(null)
+    setNotice('')
     try {
       await api(`/reports/${r.id}`, { method: 'DELETE' })
       setNotice('报告及关联数据已删除')
@@ -1586,6 +1601,7 @@ export default function App() {
 
   async function doDeleteMember(m: Member) {
     setConfirmDelete(null)
+    setNotice('')
     try {
       await api(`/members/${m.id}`, { method: 'DELETE' })
       if (selectedMember === m.id) setSelectedMember(0)
@@ -2724,7 +2740,9 @@ export default function App() {
             <span className="tl-open-btn"><span className="chev">▾</span>{nCount > 0 ? `展开 ${nCount} 项` : '展开'}</span>
           </span>
         </button>
-        <div className={`tl-detail ${open ? 'open' : ''}`}>
+        <div className={`tl-detail ${open ? 'open' : ''}`} aria-hidden={!open}>
+          <div className="tl-detail-inner">
+          <div className="tl-detail-body">
           {n.summary || n.location ? <div className="tl-detail-head"><b>本次记录明细</b>{n.summary && <span className="muted" style={{ fontSize: 12 }}>{n.summary}</span>}{n.location && <span className="muted" style={{ fontSize: 12 }}>· {n.location}</span>}</div> : null}
           {n.is_hospitalized && <div className="tl-sec hosp">
             <div className="tl-sec-head"><span className="t">住院</span><span className="spacer" /><span className="hint">住院期间 {n.hospital_start_date ? `${mmdd(n.hospital_start_date)} ～ ${n.hospital_end_date ? mmdd(n.hospital_end_date) : '至今'}` : ''}{n.hospital_end_date ? '（已出院）' : ''}</span></div>
@@ -2816,6 +2834,8 @@ export default function App() {
             {n.report_id != null && n.record_id == null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('reports') }}>去报告与校对</button>}
           </div>
           {kind === 'sick' && n.record_id == null && <div className="tl-empty-hint">旧病程段（早期数据）· 可在「健康记录管理」里整理</div>}
+          </div>
+          </div>
         </div>
       </div>
     }
@@ -3905,29 +3925,29 @@ export default function App() {
       onClose={() => { setHrModalOpen(false); setHrPreselect(null); setHrEditId(null) }}
       onDone={() => { void load(page === 'member' ? 'member' : 'timeline') }}
     />
-    {confirmDelete && <div className="drawer-backdrop">
+    {confirmExit.mounted && confirmShow && <div className={`drawer-backdrop${confirmExit.closing ? ' closing' : ''}`}>
       <div className="drawer member-drawer" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
-            <strong>{confirmDelete.kind === 'report' ? '删除报告' : '删除家庭成员'}</strong>
+            <strong>{confirmShow.kind === 'report' ? '删除报告' : '删除家庭成员'}</strong>
             <div className="muted" style={{ fontSize: 12 }}>此操作不可恢复，请确认影响范围</div>
           </div>
           <button className="drawer-x" onClick={() => setConfirmDelete(null)} aria-label="关闭">×</button>
         </div>
         <div className="member-form">
-          <p style={{ margin: '0 0 8px' }}>将删除{confirmDelete.title}及其关联数据：</p>
+          <p style={{ margin: '0 0 8px' }}>将删除{confirmShow.title}及其关联数据：</p>
           <ul className="ul-reset" style={{ margin: '0 0 12px', padding: 0 }}>
-            {confirmDelete.items.map((it, i) => <li key={i} className="list-row" style={{ minHeight: 34, padding: '6px 0' }}><span className="grow">{it.label}</span><span className="num tag neg">{it.count}</span></li>)}
+            {confirmShow.items.map((it, i) => <li key={i} className="list-row" style={{ minHeight: 34, padding: '6px 0' }}><span className="grow">{it.label}</span><span className="num tag neg">{it.count}</span></li>)}
           </ul>
           <div className="disclaimer" style={{ marginBottom: 12 }}>删除后时间线、综合报告、趋势与提醒中的相关记录会同步移除；参考区间与模型配置不受影响。</div>
           <div className="member-form-actions">
-            <button className="btn sm danger" autoFocus onClick={() => confirmDelete.onConfirm()}><Icon name="trash" />确认删除</button>
+            <button className="btn sm danger" autoFocus onClick={() => confirmShow.onConfirm()}><Icon name="trash" />确认删除</button>
             <button className="btn sm" type="button" onClick={() => setConfirmDelete(null)}>取消</button>
           </div>
         </div>
       </div>
     </div>}
-    {memberModalOpen && <div className="drawer-backdrop">
+    {memberExit.mounted && <div className={`drawer-backdrop${memberExit.closing ? ' closing' : ''}`}>
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
@@ -3953,7 +3973,7 @@ export default function App() {
         </form>
       </div>
     </div>}
-    {modelModalOpen && <div className="drawer-backdrop">
+    {modelExit.mounted && <div className={`drawer-backdrop${modelExit.closing ? ' closing' : ''}`}>
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
@@ -3997,7 +4017,7 @@ export default function App() {
         </form>
       </div>
     </div>}
-    {rangeModal && <div className="drawer-backdrop">
+    {rangeExit.mounted && <div className={`drawer-backdrop${rangeExit.closing ? ' closing' : ''}`}>
       <div className="drawer member-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>

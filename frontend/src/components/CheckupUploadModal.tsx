@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useExit } from '../hooks/useExit'
 import { fetchCheckupResult, getParseJob, uploadCheckupAsync, type CheckupUploadResult } from '../api'
 
 /** 「＋ 常规体检」快车道弹窗（v0.3.0）：
@@ -71,7 +72,9 @@ export default function CheckupUploadModal({
     if (progressTimer.current) { window.clearInterval(progressTimer.current); progressTimer.current = null }
   }
 
-  if (!open) return null
+  // 退场：open=false 后先播收回动画再卸载
+  const { mounted, closing } = useExit(open)
+  if (!mounted) return null
 
   const memberName = members.find((m) => m.id === memberId)?.name ?? '成员'
 
@@ -108,7 +111,7 @@ export default function CheckupUploadModal({
 
   const rec = result?.record
   return (
-    <div className="hr-mask">
+    <div className={`hr-mask${closing ? ' closing' : ''}`}>
       <div className="hr-modal ck-modal" role="dialog" aria-modal="true" aria-label="常规体检">
         <div className="hr-head">
           <div style={{ flex: 1 }}>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useExit } from '../hooks/useExit'
 import {
   attachReportToRecord,
   createHealthRecord,
@@ -226,7 +227,9 @@ export default function HealthRecordModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, preselectRecordId, memberId])
 
-  if (!open) return null
+  // 退场：open=false 后先播收回动画再卸载
+  const { mounted, closing } = useExit(open)
+  if (!mounted) return null
 
   const sickRecords = records.filter((r) => r.kind === 'sick')
   const checkinRecords = records.filter((r) => r.kind === 'checkup')
@@ -478,7 +481,7 @@ export default function HealthRecordModal({
 
   const previewTitle = newTitle.trim() || newSymptoms.trim() || (kind === 'sick' ? '（未命名生病）' : kind === 'checkup' ? '（未命名体检）' : '（未命名长期性疾病）')
 
-  return <div className="hr-mask">
+  return <div className={`hr-mask${closing ? ' closing' : ''}`}>
     <div className="hr-modal" onClick={(e) => e.stopPropagation()}>
       <div className="hr-head">
         <div>

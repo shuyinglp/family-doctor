@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useExit } from '../hooks/useExit'
 
 export interface ViewDoc {
   name: string
@@ -40,27 +41,33 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
     return () => window.removeEventListener('keydown', onKey)
   }, [doc, onClose])
 
-  if (!doc) return null
+  // 退场：doc=null 后先播收回动画 300ms 再卸载（期间保留最后一份 doc 内容）
+  const { mounted, closing } = useExit(!!doc)
+  const [lastDoc, setLastDoc] = useState(doc)
+  useEffect(() => { if (doc) setLastDoc(doc) }, [doc])
+  if (!mounted) return null
+  const cur = doc ?? lastDoc
+  if (!cur) return null
   // PDF 翻页靠切换 iframe src 的 #page 锚点（浏览器原生 PDF 查看器据此跳页）
-  const src = doc.isPdf
-    ? `${doc.url}${page ? `#page=${page}` : ''}`
-    : doc.url
+  const src = cur.isPdf
+    ? `${cur.url}${page ? `#page=${page}` : ''}`
+    : cur.url
 
-  return <div className="drawer-backdrop">
+  return <div className={`drawer-backdrop${closing ? ' closing' : ''}`}>
     <div className="drawer report-viewer" onClick={(e) => e.stopPropagation()}>
       <div className="drawer-head">
         <div>
-          <strong>{doc.name}</strong>
+          <strong>{cur.name}</strong>
           <div className="muted" style={{ fontSize: 12 }}>
-            {doc.reportType || '报告原件'} · {doc.hospital || '医院未填'} · {doc.reportDate || '日期待确认'}
-            {doc.pageCount ? ` · 共 ${doc.pageCount} 页` : ''}
+            {cur.reportType || '报告原件'} · {cur.hospital || '医院未填'} · {cur.reportDate || '日期待确认'}
+            {cur.pageCount ? ` · 共 ${cur.pageCount} 页` : ''}
           </div>
         </div>
         <div className="drawer-actions">
-          {doc.isPdf && <>
+          {cur.isPdf && <>
             <button className="btn sm" disabled={!page || page <= 1} onClick={() => setPage((p) => Math.max((p ?? 1) - 1, 1))}>上一页</button>
-            <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>{page ?? '—'} / {doc.pageCount ?? '—'}</span>
-            <button className="btn sm" disabled={page != null && doc.pageCount != null && page >= doc.pageCount} onClick={() => setPage((p) => Math.min((p ?? 0) + 1, doc.pageCount ?? 1))}>下一页</button>
+            <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>{page ?? '—'} / {cur.pageCount ?? '—'}</span>
+            <button className="btn sm" disabled={page != null && cur.pageCount != null && page >= cur.pageCount} onClick={() => setPage((p) => Math.min((p ?? 0) + 1, cur.pageCount ?? 1))}>下一页</button>
             <button className="btn sm" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))}>−</button>
             <button className="btn sm" onClick={() => setZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))}>＋</button>
           </>}
@@ -69,14 +76,14 @@ export default function ReportViewer({ doc, onClose, onGotoProof, showGotoProof 
         <button className="drawer-x" onClick={onClose} aria-label="关闭">×</button>
       </div>
       <div className="drawer-body" style={{ background: '#2b2b2b' }}>
-        {doc.isPdf
+        {cur.isPdf
           ? <iframe src={src} title="报告原件" style={{ width: `${zoom * 100}%`, height: '100%', border: 0, display: 'block', margin: '0 auto' }} />
           : <img src={src} alt="报告原件" style={{ maxWidth: '100%', maxHeight: '100%', display: 'block', margin: '0 auto', transform: `scale(${zoom})`, transformOrigin: 'top center' }} />}
       </div>
       <div className="drawer-foot">
         <span className="muted" style={{ fontSize: 12 }}>原件仅在本机解密显示，查看记录不上传。点右上角 × 关闭。</span>
-        {showGotoProof && doc.reportId && onGotoProof && (
-          <button className="btn sm accent" onClick={() => onGotoProof(doc.reportId!)}>去校对这份报告</button>
+        {showGotoProof && cur.reportId && onGotoProof && (
+          <button className="btn sm accent" onClick={() => onGotoProof(cur.reportId!)}>去校对这份报告</button>
         )}
       </div>
     </div>

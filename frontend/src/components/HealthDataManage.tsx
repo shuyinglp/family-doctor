@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useExit } from '../hooks/useExit'
 import {
   createHealthRecord,
   createMedication,
@@ -101,6 +102,9 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   const [busy, setBusy] = useState(false)
   // FR-MED-5：用药出处照片预览
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
+  const photoExit = useExit(!!photoUrl)
+  const [photoLast, setPhotoLast] = useState<string | null>(null)
+  useEffect(() => { if (photoUrl) setPhotoLast(photoUrl) }, [photoUrl])
   // 添加报告：与「增加健康记录」弹窗一致 —— 选文件 → ✕删除 / ↻重选 / ✓确认上传 → 进度条 → 解析 → 关联到本条记录
   const reportFileRef = useRef<HTMLInputElement | null>(null)
   const [reportFile, setReportFile] = useState<File | null>(null)
@@ -724,14 +728,14 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
       </section>
     </div>
 
-    {photoUrl && <div className="med-mask" role="dialog" aria-label="用药出处照片">
+    {photoExit.mounted && (photoUrl || photoLast) && <div className={`med-mask${photoExit.closing ? ' closing' : ''}`} role="dialog" aria-label="用药出处照片">
       <div className="med-modal" style={{ width: 'min(820px, 92vw)' }}>
         <div className="med-modal-head">
           <div><h2 className="card-title">用药出处照片</h2><p className="muted" style={{ fontSize: 12, margin: '2px 0 0' }}>拍照识别时保留的原图（FR-MED-5）</p></div>
           <button className="med-x" onClick={() => setPhotoUrl(null)} aria-label="关闭">×</button>
         </div>
         <div style={{ padding: '12px 18px 18px', overflow: 'auto' }}>
-          <img src={photoUrl} alt="用药出处照片" style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto', borderRadius: 8 }} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }} />
+          <img src={photoUrl || photoLast || undefined} alt="用药出处照片" style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto', borderRadius: 8 }} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }} />
         </div>
       </div>
     </div>}
