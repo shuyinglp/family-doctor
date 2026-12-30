@@ -112,6 +112,19 @@ export interface TimelineNode {
   hospital_start_date?: string | null
   hospital_end_date?: string | null
   procedures?: ProcedureSummary[]
+  /** DB-06/07：体检测量（手动测量：checkup=同日期，sick=start_date~end_date 区间） */
+  measurements?: MeasurementSummary[]
+}
+
+export interface MeasurementSummary {
+  id: number
+  item_code: string
+  item_name: string
+  value_raw: string
+  value_num: number | null
+  unit: string
+  flag: string
+  measured_at: string | null
 }
 
 export interface ProcedureSummary {

@@ -2674,15 +2674,17 @@ export default function App() {
         if (n.medications?.length) parts.push(`用药 ${n.medications.length} 种`)
         if (n.reports?.length || n.report_count) parts.push(`报告 ${n.report_count || (n.reports || []).length} 份`)
         if (n.procedures?.length) parts.push(`手术 ${n.procedures.length} 项`)
+        if (n.measurements?.length) parts.push(`测量 ${new Set(n.measurements.map((m) => (m.measured_at || '').slice(0, 10))).size} 次`)
       } else {
         if (n.report?.hospital || n.location) parts.push(n.report?.hospital || n.location || '')
         if (n.observation_count) parts.push(`${n.observation_count} 项指标`)
         if (n.abnormal_count > 0) parts.push(`${n.abnormal_count} 项异常`)
+        if (n.measurements?.length) parts.push(`测量 ${new Set(n.measurements.map((m) => (m.measured_at || '').slice(0, 10))).size} 次`)
       }
       return parts
     }
     function detailCount(n: TimelineNode): number {
-      return (n.is_hospitalized ? 1 : 0) + ((n.reports || []).length) + ((n.medications || []).length) + ((n.procedures || []).length)
+      return (n.is_hospitalized ? 1 : 0) + ((n.reports || []).length) + ((n.medications || []).length) + ((n.procedures || []).length) + (new Set((n.measurements || []).map((m) => (m.measured_at || '').slice(0, 10))).size)
     }
     function abnormalItemsOf(n: TimelineNode): { name: string; value: string; unit: string; flag: string }[] {
       const seen = new Set<string>()
@@ -2761,7 +2763,7 @@ export default function App() {
             </div>
           </div>}
           {(reports.length > 0 || singleReport) && <div className="tl-sec">
-            <div className="tl-sec-head"><span className="t">检测报告</span><span className="n">{reports.length || (singleReport ? 1 : 0)}</span><span className="spacer" /></div>
+            <div className="tl-sec-head"><span className="t">报告</span><span className="n">{reports.length || (singleReport ? 1 : 0)}</span><span className="spacer" /></div>
             {reports.map((r) => <div className="tl-row" key={r.id}>
               <span className="tl-date num">{mmdd(r.node_event_date || r.report_date)}</span>
               <span className="grow">
@@ -2779,6 +2781,32 @@ export default function App() {
               <a className="link-view" onClick={() => openViewer({ id: singleReport.id, member_id: n.member_id, original_name: singleReport.original_name, hospital: singleReport.hospital, report_date: singleReport.report_date, report_type: singleReport.report_type, parse_status: 'indexed', created_at: '' })}>查看原件</a>
             </div>}
           </div>}
+          {(n.measurements || []).length > 0 && (() => {
+            // 按测量日期分组：一个日期 = 一次测量（与健康记录管理口径一致）；同一次的所有项目在一行内
+            type MeasItem = NonNullable<typeof n.measurements>[number]
+            const measGroups = new Map<string, MeasItem[]>()
+            for (const m of (n.measurements || [])) {
+              const d = (m.measured_at || '').slice(0, 10) || '—'
+              const arr = measGroups.get(d) || []
+              arr.push(m)
+              measGroups.set(d, arr)
+            }
+            const groupList = [...measGroups.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+            return <div className="tl-sec">
+              <div className="tl-sec-head"><span className="t">测量</span><span className="n">{groupList.length}</span><span className="spacer" /></div>
+              {groupList.map(([day, items]) => <div className="tl-row" key={`meas-${day}`}>
+                <span className="tl-date num">{mmdd(day)}</span>
+                <span className="grow">
+                  <span className="row-title"><span className="tag">测量</span>
+                    <span className="meas-line">
+                      {items.map((m, i) => <span key={m.id} className="meas-item">{i > 0 ? ' · ' : ''}{m.item_name} <b className="num">{m.value_raw}</b> <i className="meas-unit">{m.unit}</i>{m.flag === 'high' && <span className="tag neg">偏高</span>}{m.flag === 'low' && <span className="tag neg">偏低</span>}</span>)}
+                    </span>
+                    <span className="tl-row-period">测量日期 {mmdd(day)}</span>
+                  </span>
+                </span>
+              </div>)}
+            </div>
+          })()}
           {(n.medications || []).length > 0 && <div className="tl-sec">
             <div className="tl-sec-head"><span className="t">用药</span><span className="n">{(n.medications || []).length}</span><span className="spacer" />{kind === 'chronic' && <span className="hint">长期服用</span>}</div>
             {(n.medications || []).map((m) => <div className="tl-row" key={`med-${m.id}`}>
@@ -2807,9 +2835,9 @@ export default function App() {
               </p>)}
             </div>
           </details>}
-          {!n.summary && !n.is_hospitalized && reports.length === 0 && !singleReport && (n.medications || []).length === 0 && (n.procedures || []).length === 0 && <div className="tl-empty-hint">暂无明细</div>}
+          {!n.summary && !n.is_hospitalized && reports.length === 0 && !singleReport && (n.medications || []).length === 0 && (n.procedures || []).length === 0 && (n.measurements || []).length === 0 && <div className="tl-empty-hint">暂无明细</div>}
           <div className="tl-detail-actions">
-            {isEpisode && n.record_id != null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（检测报告 / 用药 / 手术）</button>}
+            {isEpisode && n.record_id != null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrPreselect(n.record_id!); setHrEditId(null); setHrModalOpen(true) }}>＋ 继续添加记录（报告 / 用药 / 手术）</button>}
             <button className="btn sm" onClick={(e) => { e.stopPropagation(); setHrEditId(n.record_id ?? null); setPage('healthdata') }}>去健康记录管理</button>
             {n.report_id != null && n.record_id == null && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setPage('reports') }}>去报告与校对</button>}
           </div>
@@ -3063,7 +3091,7 @@ export default function App() {
             </div>
             <p className="ck-tip">
               生病/住院期间的报告（出院小结、检验单、门诊病历等）<b>不要</b>在这里传——请到
-              <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('healthdata')}>健康记录管理</button> → 选一条日常生病 → ＋ 添加检测报告。
+              <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('healthdata')}>健康记录管理</button> → 选一条日常生病 → ＋ 添加报告。
             </p>
           </div>
           <div className="card">
@@ -3090,7 +3118,7 @@ export default function App() {
           </div>
           <div className="card">
             <div className="card-head"><h2 className="card-title">其他入口</h2></div>
-            <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>要记录一次<b>日常生病</b>（以及它的用药、检测报告、手术），或给体检补名称/备注：请到「健康记录管理」。</p>
+            <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>要记录一次<b>日常生病</b>（以及它的用药、报告、手术），或给体检补名称/备注：请到「健康记录管理」。</p>
             <button className="btn sm accent" onClick={() => setPage('healthdata')}><Icon name="plus" />去健康记录管理</button>
           </div>
           <div className="disclaimer">原始文件保留在本机；调用模型前会剥离姓名、证件号与医院名称</div>

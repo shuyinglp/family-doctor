@@ -1485,3 +1485,11 @@ label.full{flex-basis:100%}
 .meas-foot{display:flex;gap:8px;align-items:center;margin-top:4px}
 .meas-tip{font-size:11.5px;color:var(--muted);margin:6px 0 0}
 .meas-edit-input{height:28px;width:76px;padding:0 6px;font-size:12px}
+
+/* 时间线体检测量子卡：数值单位用 muted，和其它行一致 */
+.tl-row .meas-unit{font-style:normal;font-size:11.5px;color:var(--muted)}
+
+/* 时间线体检测量行：一次测量（同一日期）的所有项目在行内同一行显示，日期放行尾（同用药/手术） */
+.tl-row .meas-line{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:0;white-space:nowrap}
+.tl-row .meas-item{display:inline-flex;align-items:center;gap:2px}
+.tl-row .meas-item b{font-weight:600}

@@ -233,6 +233,8 @@ class TimelineNodeOut(ORMModel):
     hospital_end_date: date | None = None
     hospital: str = ""
     procedures: list[dict] = Field(default_factory=list)
+    # DB-06/07：体检测量（手动测量：checkup=同日期，sick=start_date~end_date 区间），与健康记录管理口径一致
+    measurements: list[dict] = Field(default_factory=list)
 
 
 class TimelineListOut(BaseModel):

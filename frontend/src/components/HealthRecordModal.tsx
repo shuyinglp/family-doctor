@@ -365,7 +365,7 @@ export default function HealthRecordModal({
     }
   }
 
-  /** 是否处于「选了报告但未点 ✓ 确认上传」的状态（常规体检 / 日常生病·检测报告 统一拦截） */
+  /** 是否处于「选了报告但未点 ✓ 确认上传」的状态（常规体检 / 日常生病·报告 统一拦截） */
   function hasUnconfirmedReport(): boolean {
     return !!uploadFile && !uploadedReportId && (kind === 'checkup' || (kind === 'sick' && subType === 'report'))
   }
@@ -638,7 +638,7 @@ export default function HealthRecordModal({
           {editingId == null && kind === 'sick' && <div>
             <p className="hr-hint" style={{ marginTop: 2 }}>给这次生病加一条记录：</p>
             <div className="hr-types">
-              <button className={`hr-type ${subType === 'report' ? 'on' : ''}`} onClick={() => { setSubType('report'); setSavedTip('') }}><span>🧪</span><b>检测报告</b><i>检验单 / 检查报告</i></button>
+              <button className={`hr-type ${subType === 'report' ? 'on' : ''}`} onClick={() => { setSubType('report'); setSavedTip('') }}><span>🧪</span><b>报告</b><i>检验单 / 检查报告</i></button>
               <button className={`hr-type ${subType === 'medication' ? 'on' : ''}`} onClick={() => { setSubType('medication'); setSavedTip('') }}><span>💊</span><b>用药</b><i>处方 / 药店自购 / 手动</i></button>
               <button className={`hr-type ${subType === 'surgery' ? 'on' : ''}`} onClick={() => { setSubType('surgery'); setSavedTip('') }}><span>🔪</span><b>手术</b><i>手术名称、日期、医院</i></button>
             </div>
@@ -691,7 +691,7 @@ export default function HealthRecordModal({
           {editingId == null && kind === 'sick' && subType === 'report' && <div>
             <label className={`hr-drop ${uploadedReportId ? 'locked' : ''}`}>
               <input ref={fileRef} type="file" accept="image/*,application/pdf" style={{ display: 'none' }} disabled={locked || !!uploadedReportId} onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} />
-              <b>{uploadFile ? uploadFile.name : '上传这份检测报告'}</b>
+              <b>{uploadFile ? uploadFile.name : '上传这份报告'}</b>
               <i>{uploadedReportId ? '已确认上传，解析完成 · 核对后点「保存」即可' : uploadFile ? 'PDF / 照片 · 选择后点右侧 ✓ 确认上传并解析' : 'PDF / 照片 · 选择文件 → 确认上传 → 解析结果自动填入上方'}</i>
             </label>
             {uploadFile && !uploadedReportId && <div className="hr-fileops">

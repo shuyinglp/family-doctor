@@ -10,6 +10,9 @@ import {
   deleteProcedure,
   detachReportFromRecord,
   getHealthRecord,
+  getParseJob,
+  attachReportToRecord,
+  previewReportAsync,
   listHealthRecords,
   stopMedication,
   updateHealthRecord,
@@ -99,9 +102,42 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   const [busy, setBusy] = useState(false)
   // FR-MED-5：用药出处照片预览
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
-  // v0.3.0：给这条健康记录补一份检测报告（上传时带 record_id + kind）
+  // 添加报告：与「增加健康记录」弹窗一致 —— 选文件 → ✕删除 / ↻重选 / ✓确认上传 → 进度条 → 解析 → 关联到本条记录
   const reportFileRef = useRef<HTMLInputElement | null>(null)
-  const [uploadingReport, setUploadingReport] = useState(false)
+  const [reportFile, setReportFile] = useState<File | null>(null)
+  const [uploadingReport, setUploadingReport] = useState(false)   // 确认上传/解析中
+  const [reportProgress, setReportProgress] = useState(0)
+  const [reportStageLabel, setReportStageLabel] = useState('上传文件')
+  const reportProgressTimer = useRef<number | null>(null)
+  const REPORT_STAGE_MAP: Record<string, { pct: number; label: string }> = {
+    queued: { pct: 6, label: '排队中' },
+    extracting_text: { pct: 22, label: '读取报告文本' },
+    extracting_fields: { pct: 55, label: '识别指标与摘要' },
+    summarizing: { pct: 78, label: '识别指标与摘要' },
+    confirming: { pct: 94, label: '确认入库' },
+    awaiting_review: { pct: 99, label: '确认入库' },
+    failed: { pct: 99, label: '识别失败' },
+  }
+  function stopReportProgress2() {
+    if (reportProgressTimer.current) { window.clearInterval(reportProgressTimer.current); reportProgressTimer.current = null }
+  }
+  function pollRealStage2(reportId: number): Promise<void> {
+    stopReportProgress2()
+    return new Promise((resolve) => {
+      reportProgressTimer.current = window.setInterval(async () => {
+        try {
+          const job = await getParseJob(reportId)
+          const info = REPORT_STAGE_MAP[job.stage] || { pct: 10, label: '上传文件' }
+          setReportProgress((p) => Math.max(p, info.pct))
+          setReportStageLabel(info.label)
+          if (job.stage === 'awaiting_review' || job.stage === 'failed' || job.status === 'failed' || job.status === 'awaiting_review') {
+            stopReportProgress2()
+            resolve()
+          }
+        } catch { /* 忽略单次轮询失败 */ }
+      }, 600)
+    })
+  }
 
   // 从外部跳转进来的定位（如时间线「去健康记录管理」）：只在「首次/新 focus」时生效一次。
   // 用 ref 追踪当前选中（避免 refresh 里闭包拿到旧 state 把选中覆盖回第一条）；之后用户点了别的记录，
@@ -323,24 +359,35 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
       setAddingMed(false); setMedNew({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', source: '' }); setNotice('用药已添加'); await reload()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
-  async function uploadReportToRecord(file: File | null) {
-    if (!file || !detail) return
-    setBusy(true); setErr(''); setNotice('')
+  /** ① 选择文件（只暂存，不上传）——避免选完就自动上传误操作 */
+  function pickReportFile(f: File | null) {
+    if (!f) return
+    setErr(''); setNotice('')
+    setReportFile(f)
+  }
+  function clearReportFile() {
+    if (uploadingReport) return
+    setReportFile(null); setErr(''); setReportProgress(0); setReportStageLabel('上传文件')
+  }
+  /** ② 确认上传：异步解析（进度条 + 真实 stage）→ 解析完成 → 关联到当前健康记录 */
+  async function confirmUploadReport() {
+    if (!reportFile || !detail || uploadingReport) return
+    setUploadingReport(true); setErr(''); setNotice(''); setReportProgress(6); setReportStageLabel('上传文件')
     try {
-      const fd = new FormData()
-      fd.append('member_id', String(detail.member_id))
-      fd.append('file', file)
-      fd.append('report_type', detail.kind === 'checkup' ? '体检报告' : '')
-      fd.append('hospital', detail.hospital || '')
-      if (detail.start_date) fd.append('report_date', detail.start_date)
-      // 带上归属：直接挂到这条健康记录下（生病报告不会落成常规体检）
-      fd.append('record_id', String(detail.id))
-      fd.append('kind', detail.kind === 'checkup' ? 'checkup' : 'sick')
-      await api<{ id: number }>('/reports', { method: 'POST', body: fd })
-      setNotice('报告已上传并归到这条健康记录（识别完成后请到「报告与校对」确认）')
+      const started = await previewReportAsync(detail.member_id, reportFile)
+      await pollRealStage2(started.report_id)
+      setReportProgress(100)
+      // 解析（并自动确认默认可信字段）后，把报告挂到这条健康记录下
+      await attachReportToRecord(detail.id, started.report_id)
+      setNotice('报告已上传并归到这条健康记录（可到「报告与校对」查看或校对）')
+      setReportFile(null); setReportProgress(0); setReportStageLabel('上传文件')
       await reload()
       onChanged()
-    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    } catch (e) {
+      setErr(`解析失败：${(e as Error).message}`)
+    } finally {
+      stopReportProgress2(); setReportStageLabel(''); setUploadingReport(false)
+    }
   }
 
   async function delMed(id: number) {
@@ -517,12 +564,29 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
           </div>
 
           <div className="card">
-            <div className="card-head"><h2 className="card-title">检测报告</h2><span className="hdm-num">{(detail.reports || []).length}</span><span className="spacer" />
+            <div className="card-head"><h2 className="card-title">报告</h2><span className="hdm-num">{(detail.reports || []).length}</span><span className="spacer" />
               <input ref={reportFileRef} type="file" accept="image/*,application/pdf" style={{ display: 'none' }}
-                onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void uploadReportToRecord(f) }} />
-              <button className="btn sm" disabled={busy} onClick={() => reportFileRef.current?.click()}>{busy ? '上传中…' : '＋ 添加报告'}</button>
+                onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; pickReportFile(f) }} />
+              {!reportFile && <button className="btn sm" disabled={busy || uploadingReport} onClick={() => reportFileRef.current?.click()}>＋ 添加报告</button>}
             </div>
-            {(detail.reports || []).length === 0 && <p className="muted" style={{ margin: 0 }}>这条记录下没有报告。点右上角「＋ 添加报告」上传这份检测报告（PDF / 照片）。</p>}
+            {(detail.reports || []).length === 0 && !reportFile && <p className="muted" style={{ margin: 0 }}>这条记录下没有报告。点右上角「＋ 添加报告」上传这份报告（PDF / 照片）。</p>}
+            {reportFile && <div className="hdm-sub">
+              <span className="grow"><span className="row-title">{reportFile.name}</span><span className="row-sub">PDF / 照片 · 选择后点 ✓ 确认上传并解析</span></span>
+              <div className="hr-fileops" style={{ margin: 0 }}>
+                <button className="hr-opbtn" title="删除" aria-label="删除" disabled={uploadingReport} onClick={clearReportFile}>✕</button>
+                <button className="hr-opbtn" title="重新上传" aria-label="重新上传" disabled={uploadingReport} onClick={() => reportFileRef.current?.click()}>↻</button>
+                <button className="hr-opbtn accent" title="确认上传" aria-label="确认上传" disabled={uploadingReport} onClick={() => void confirmUploadReport()}>✓</button>
+                <span className="hr-mini">{uploadingReport ? '正在解析，请稍候…' : '确认上传后开始解析'}</span>
+              </div>
+            </div>}
+            {uploadingReport && <div className="ck-progress" role="status" aria-live="polite">
+              <div className="ck-progress-head">
+                <span className="ck-progress-label">正在{reportStageLabel || '上传文件'}</span>
+                <span className="ck-progress-pct num">{Math.round(reportProgress)}%</span>
+              </div>
+              <div className="ck-progress-track"><i style={{ width: `${reportProgress}%` }} /></div>
+              <p className="hr-mini" style={{ margin: '6px 0 0' }}>解析完成后会自动归到这条健康记录</p>
+            </div>}
             {(detail.reports || []).map((r) => <div className="hdm-sub" key={r.id}>
               <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {r.hospital || '机构未填'}</span></span>
               <button className="btn sm" onClick={() => onViewReport(r.id)}>查看原件</button>

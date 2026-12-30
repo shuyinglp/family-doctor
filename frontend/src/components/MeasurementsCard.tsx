@@ -180,7 +180,7 @@ export default function MeasurementsCard({
   return (
     <div className="card meas-card">
       <div className="card-head">
-        <h2 className="card-title">体检测量</h2>
+        <h2 className="card-title">测量</h2>
         <span className="hdm-num">{groups.length} 次</span>
         <span className="spacer" />
         {!readOnly && !addMode && (

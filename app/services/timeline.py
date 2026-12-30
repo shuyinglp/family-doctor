@@ -385,6 +385,46 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     reports_by_rec: dict[int, list[Report]] = {}
     meds_by_rec: dict[int, list[dict[str, Any]]] = {}
     procs_by_rec: dict[int, list[dict[str, Any]]] = {}
+    meas_by_rec: dict[int, list[dict[str, Any]]] = {}
+    if rec_ids:
+        # DB-06/07：体检测量（手动测量，report_id 空）——checkup 取同成员同日期；sick/chronic 取区间内
+        member_ids = {r.member_id for r in records}
+        manual_obs = (
+            db.query(Observation)
+            .filter(
+                Observation.member_id.in_(member_ids),
+                Observation.report_id.is_(None),
+                Observation.superseded_by_id.is_(None),
+                Observation.measured_at.is_not(None),
+            )
+            .order_by(Observation.measured_at.desc(), Observation.id)
+            .all()
+        )
+        obs_by_member: dict[int, list[Observation]] = {}
+        for o in manual_obs:
+            obs_by_member.setdefault(o.member_id, []).append(o)
+        for rec in records:
+            if rec.kind not in ("checkup", "sick", "chronic") or rec.start_date is None:
+                continue
+            rows: list[Observation] = []
+            for o in obs_by_member.get(rec.member_id, []):
+                if o.measured_at is None:
+                    continue
+                if rec.kind == "checkup":
+                    if o.measured_at == rec.start_date:
+                        rows.append(o)
+                else:
+                    if o.measured_at >= rec.start_date and (rec.end_date is None or o.measured_at <= rec.end_date):
+                        rows.append(o)
+            if rows:
+                meas_by_rec[rec.id] = [
+                    {
+                        "id": o.id, "item_code": o.item_code, "item_name": o.item_name,
+                        "value_raw": o.value_raw, "value_num": o.value_num, "unit": o.unit,
+                        "flag": o.flag, "measured_at": o.measured_at.isoformat() if o.measured_at else None,
+                    }
+                    for o in rows
+                ]
     if rec_ids:
         for rep in db.query(Report).filter(Report.record_id.in_(rec_ids)).order_by(Report.id).all():
             reports_by_rec.setdefault(rep.record_id, []).append(rep)
@@ -497,6 +537,7 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
             "procedures": procs,
             "medications": meds,
             "med_names": [m["name"] for m in meds if m.get("name")],
+            "measurements": meas_by_rec.get(rec.id, []),
         }
         if nkind == "point":
             payload.update({

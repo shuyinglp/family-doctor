@@ -4,7 +4,7 @@ import { fetchCheckupResult, getParseJob, uploadCheckupAsync, type CheckupUpload
 /** 「＋ 常规体检」快车道弹窗（v0.3.0）：
  *  选成员 → 拖入/选择体检报告 → 上传后服务端直接解析并自动确认入库（跳过人工校对）
  *  → 显示结果（已入库 N 项指标 / 日期 / 机构 / 警告）。
- *  用于非生病的常规体检；生病/住院期间的报告请走「＋ 增加健康记录 → 日常生病 → 检测报告」。 */
+ *  用于非生病的常规体检；生病/住院期间的报告请走「＋ 增加健康记录 → 日常生病 → 报告」。 */
 export default function CheckupUploadModal({
   open,
   defaultMemberId,
@@ -183,7 +183,7 @@ export default function CheckupUploadModal({
           )}
           {!result && !uploading && (
             <p className="ck-tip">
-              生病/住院期间的报告（出院小结、检验单、门诊病历等）请走「<b>＋ 增加健康记录 → 生病 → 检测报告</b>」，不要记成常规体检。
+              生病/住院期间的报告（出院小结、检验单、门诊病历等）请走「<b>＋ 增加健康记录 → 生病 → 报告</b>」，不要记成常规体检。
             </p>
           )}
         </div>
