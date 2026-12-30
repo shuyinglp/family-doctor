@@ -1,8 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import ReportViewer from './components/ReportViewer'
-import MedicationPanel from './components/MedicationPanel'
 import HealthRecordModal from './components/HealthRecordModal'
 import CheckupUploadModal from './components/CheckupUploadModal'
 import HealthDataManage from './components/HealthDataManage'
@@ -20,7 +19,6 @@ import {
   type Evidence,
   type ExtractedField,
   type GrowthBundle,
-  type GrowthCurve,
   type GrowthPoint,
   type Insight,
   type Member,
@@ -28,8 +26,6 @@ import {
   uploadCheckupReport,
   importBackup,
   listMedications,
-  updateMedication,
-  stopMedication,
   type ModelConfig,
   type ModelPreset,
   type ModelTestResult,
@@ -50,7 +46,7 @@ import {
   type VisitDigest,
   type VisitPlan,
   type WearableReading,
-  getHealthRecord,} from './api'
+} from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
 type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings' | 'healthdata'
@@ -940,7 +936,6 @@ export default function App() {
   const [tlYears, setTlYears] = useState<string[]>([])
   const [tlQuery, setTlQuery] = useState('')
   // 服务端已按 q 过滤后返回的节点（前端不再二次过滤，避免只过滤已加载的 200 条）
-  const [tlQueryApplied, setTlQueryApplied] = useState('')
   // v0.3.0 用药记录：当前成员用药列表 + 录入弹窗
   const [medications, setMedications] = useState<Medication[]>([])
   // v0.3.0：健康记录总入口弹窗（时间线页头「＋ 增加健康记录」/ 段卡片「继续添加」）
@@ -967,13 +962,11 @@ export default function App() {
   const [trend, setTrend] = useState<TrendPoint[]>([])
   // v4.2 人体健康画像（器官分布 + 跨期变化），来自 /health-profile/{member_id}
   const [healthProfile, setHealthProfile] = useState<HealthProfile | null>(null)
-  const [hpLoading, setHpLoading] = useState(false)
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
   const [trendQuery, setTrendQuery] = useState('')
   const [trendRange, setTrendRange] = useState(0)
   const [memberForm, setMemberForm] = useState(emptyMember)
-  const [memberEditing, setMemberEditing] = useState(false)
   const [memberEditId, setMemberEditId] = useState(0)
   // 成员编辑弹窗：成员主页「编辑档案」与设置页共用（早期只用设置页内联表单，"编辑档案"点了不切页看不到表单）
   const [memberModalOpen, setMemberModalOpen] = useState(false)
@@ -990,7 +983,6 @@ export default function App() {
   const [proofSummaries, setProofSummaries] = useState<ReportSummary[]>([])
   const [summaryEditingId, setSummaryEditingId] = useState<number | null>(null)
   const [summaryDraft, setSummaryDraft] = useState('')
-  const [aiSummaries, setAiSummaries] = useState<ReportSummary[]>([])
   const [proofJob, setProofJob] = useState<ParseJob | null>(null)
   const [checkedFields, setCheckedFields] = useState<number[]>([])
   const [proofDate, setProofDate] = useState('')
@@ -1009,7 +1001,6 @@ export default function App() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   // v5.24：问医生空态推荐问题（后端按档案动态生成），档案变化后重新拉取
   const [quickQuestions, setQuickQuestions] = useState<string[]>(QUICK_QUESTIONS)
-  const [quickVersion, setQuickVersion] = useState('')
   const [chatInput, setChatInput] = useState('')
   // v5.9：按会话记录「服务端正在生成回答」（true = 轮到医生回答了还没落库）。
   // 这是轮询/会话列表里得到的客观状态，不是某个挂起的 HTTP 请求——切换会话/新建对话完全不受它影响。
@@ -1037,7 +1028,6 @@ export default function App() {
   // v5.8：每次切换/新建会话 +1；迟到的请求（含旧会话的 messages 返回）token 不匹配就不覆盖当前视图
   const chatViewTokenRef = useRef(0)
   const [chatFile, setChatFile] = useState<File | null>(null)
-  const [lastAttachment, setLastAttachment] = useState<File | null>(null)
   // v5.1：当前对话里「最近一次带附件的消息」（用于回答里的「导入到档案」按钮与回看原图）
   const [lastAttachmentMeta, setLastAttachmentMeta] = useState<{ file: string; name: string; url: string; messageId: number } | null>(null)
   // v5.1：来自对话的就诊摘要（就诊准备页显示并可打印）
@@ -1048,7 +1038,6 @@ export default function App() {
   // v5.2：历史对话搜索（≥2 个字符时在会话列表上方显示命中的会话）
   const [chatQuery, setChatQuery] = useState('')
   const [chatSearchHits, setChatSearchHits] = useState<{ session_id: number | null; title: string; snippet: string; role: string }[]>([])
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
   const [visitDate, setVisitDate] = useState('')
   const [department, setDepartment] = useState('')
@@ -1077,8 +1066,6 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [pageLoading, setPageLoading] = useState(false)
   // F9：摘要生成进度（秒）与失败原因（本地兜底时来自 content.fallback_reason）
-  const [summaryElapsed, setSummaryElapsed] = useState(0)
-  const [summaryError, setSummaryError] = useState('')
 
   const memberName = (id: number) => members.find((m) => m.id === id)?.name ?? '未指定'
   const activeNav = page === 'proof' ? 'reports' : page
@@ -1088,7 +1075,6 @@ export default function App() {
     try {
       const res = await api<{ questions: string[]; version: string }>('/chat/suggestions')
       if (res?.questions?.length) setQuickQuestions(res.questions)
-      if (res?.version) setQuickVersion(res.version)
     } catch { /* 失败时保留兜底问题 */ }
   }
 
@@ -1140,8 +1126,7 @@ export default function App() {
         await loadHealthProfile()
       }
       if (target === 'trend' && selectedMember) {
-        const child = m.find((x) => x.birth_date && ageMonths(x.birth_date) < 144)
-        const growthId = child?.id ?? selectedMember
+        const growthId = selectedMember
         const [bundle, obs] = await Promise.all([
           api<GrowthBundle>(`/growth/curve?member_id=${growthId}`).catch(() => null),
           api<Observation[]>(`/observations?member_id=${selectedMember}`),
@@ -1260,7 +1245,6 @@ export default function App() {
         tlYear ? Promise.resolve(null) : listTimeline({ member_id: selectedMember || undefined, limit: 1000 }).catch(() => null),
       ])
       setTimelineNodes(res.nodes)
-      setTlQueryApplied(tlQuery.trim())
       if (all) {
         const ys = [...new Set(all.nodes.map((n) => (n.event_date || n.start_date || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))]
         ys.sort((a, b) => b.localeCompare(a))
@@ -1380,7 +1364,6 @@ export default function App() {
 
   async function loadHealthProfile() {
     if (!selectedMember) { setHealthProfile(null); return }
-    setHpLoading(true)
     try {
       const me = members.find((x) => x.id === selectedMember)
       const isChild = !!me?.birth_date && ageMonths(me.birth_date) < 144
@@ -1392,7 +1375,6 @@ export default function App() {
       setGrowthBundle(gb)
       setGrowth(gb?.series ?? [])
     } catch { setHealthProfile(null) }
-    finally { setHpLoading(false) }
   }
 
   async function loadTrend() {
@@ -1504,20 +1486,17 @@ export default function App() {
       allergies: m.allergies || '',
       note: m.note || '',
     })
-    setMemberEditing(true)
     setMemberModalOpen(true)
   }
 
   function addMember() {
     setMemberEditId(0)
     setMemberForm(emptyMember)
-    setMemberEditing(true)
     setMemberModalOpen(true)
   }
 
   function closeMemberModal() {
     setMemberModalOpen(false)
-    setMemberEditing(false)
     setMemberEditId(0)
     setMemberForm(emptyMember)
     // 关闭后停留在当前页（家庭总览/设置等），不再强制跳到成员页
@@ -1533,8 +1512,7 @@ export default function App() {
       else await api('/members', jsonInit('POST', payload))
       setMemberForm(emptyMember)
       setMemberEditId(0)
-      setMemberEditing(false)
-      setMemberModalOpen(false)
+        setMemberModalOpen(false)
       setNotice(editing ? '成员已更新' : '成员已添加')
       await load()
       void loadQuickQuestions()
@@ -1680,10 +1658,7 @@ export default function App() {
     const ids = analysisMemberIds()
     if (!ids.length) { setError('请先选择分析对象'); return }
     setBusy('summary')
-    setSummaryError('')
-    setSummaryElapsed(0)
     // F9：大模型摘要需要数十秒（上下文长 + 走网络），给页面可见的「正在生成」与耗时提示，避免被当成按钮没反应
-    const timer = window.setInterval(() => setSummaryElapsed((v) => v + 1), 1000)
     try {
       const body: { member_ids: number[]; start?: string; end?: string } = { member_ids: ids }
       if (scopeStart) body.start = scopeStart
@@ -1691,17 +1666,14 @@ export default function App() {
       const created = await api<Insight>('/insights', jsonInit('POST', body))
       setSummary(created)
       setInsights(await api<Insight[]>(`/insights?member_id=${ids[0]}`))
-      const parsed = (() => { try { return JSON.parse(created.content) as { fallback_reason?: string } } catch { return null } })()
       if (created.model === 'local-fallback') {
         // 本地兜底：把模型失败原因暴露出来（配置未就绪 / 网络失败 / 格式不符），不再只给一句「本地规则」
-        const reason = parsed?.fallback_reason || '模型未返回有效结果'
-        setSummaryError(reason)
         setNotice('已生成摘要（本地规则兜底，未调用模型）')
       } else {
         setNotice('已生成摘要（模型：' + created.model + '）')
       }
     } catch (err) { setError((err as Error).message) }
-    finally { window.clearInterval(timer); setBusy('') }
+    finally { setBusy('') }
   }
 
   // F9：当前模型是否就绪（用于 AI 页「当前分析方式」与设置页一致）
@@ -1805,7 +1777,6 @@ export default function App() {
     window.setTimeout(() => { document.getElementById('chat-body')?.scrollTo({ top: 999999 }) }, 30)
     const fileToSend = chatFile
     setChatFile(null)
-    if (fileToSend) setLastAttachment(fileToSend)
     const fd = new FormData()
     fd.append('question', question)
     fd.append('member_ids', JSON.stringify(allIds))
@@ -2205,11 +2176,6 @@ export default function App() {
     const rowLatestReport = (memberId: number) => latestReport(memberId)
 
     // ── 日历 / 折线 用的节点 ──
-    const nodeDate = (n: TimelineNode) => (n.event_date || n.start_date || '').slice(0, 10)
-    const nodeKindOf = (n: TimelineNode): 'sick' | 'checkup' | 'chronic' => {
-      if (n.record_kind === 'sick' || n.record_kind === 'checkup' || n.record_kind === 'chronic') return n.record_kind
-      return n.node_kind === 'episode' ? 'sick' : 'checkup'
-    }
     const yearList = dashYearList
     const curYear = dashCurYear
     const dayMap = dashDayMap
@@ -2218,7 +2184,6 @@ export default function App() {
     const checkTotal = Array.from(dashMonthCheck.values()).reduce((a, arr) => a + arr.reduce((x, y) => x + y, 0), 0)
 
     const today = new Date().toISOString().slice(0, 10)
-    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
     return <>
       <div className="page-head">
@@ -2980,7 +2945,6 @@ export default function App() {
     const labelIdx = points.length <= 5
       ? points.map((_, i) => i)
       : [0, Math.floor((points.length - 1) / 4), Math.floor((points.length - 1) / 2), Math.floor(3 * (points.length - 1) / 4), points.length - 1]
-    const child = members.find((m) => m.birth_date && ageMonths(m.birth_date) < 144)
     // 业务功能4：趋势文字解读——相对上次变化、是否跨过参考区间、整体方向
     const fmt = (v: number) => Number(v.toFixed(2)).toString()
     const latest = points[points.length - 1]

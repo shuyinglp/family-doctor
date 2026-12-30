@@ -304,7 +304,7 @@ def record_measurements(db: Session, rec: HealthRecord) -> list[dict]:
             .order_by(Observation.id)
             .all()
         )
-    elif rec.kind == "sick":
+    elif rec.kind in ("sick", "chronic"):
         if rec.start_date is None:
             return []
         q = db.query(Observation).filter(
@@ -344,7 +344,7 @@ def record_detail(db: Session, rec: HealthRecord) -> dict:
                      "report_date": r.report_date, "hospital": r.hospital, "parse_status": r.parse_status} for r in reports],
         "measurements": record_measurements(db, rec),
         "medications": [{"id": m.id, "name": m.name, "spec": m.spec, "dose": m.dose, "freq": m.freq,
-                         "days": m.days, "start_date": m.start_date,
+                         "days": m.days, "start_date": m.start_date, "end_date": m.end_date,
                          "status": _eff_med_status(m),
                          "source": m.source,
                          "photo_hash": m.photo_hash} for m in meds],

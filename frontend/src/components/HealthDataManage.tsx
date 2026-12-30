@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  api,
   createHealthRecord,
   createMedication,
   createProcedure,
@@ -92,7 +91,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
 
   // 子记录编辑
   const [editingMed, setEditingMed] = useState<number | null>(null)
-  const [medDraft, setMedDraft] = useState({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', stop_reason: '' })
+  const [medDraft, setMedDraft] = useState({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', stop_reason: '', source: '' })
   const [addingMed, setAddingMed] = useState(false)
   const [medNew, setMedNew] = useState({ name: '', dose: '', freq: '', start_date: '', end_date: '', status: 'ongoing', source: '' })
   const [editingProc, setEditingProc] = useState<number | null>(null)
@@ -317,9 +316,9 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
 
   // ── 用药 ──
-  function startEditMed(m: { id: number; name: string; dose: string; freq: string; days?: number | null; start_date?: string | null; end_date?: string | null; status: string; stop_reason?: string }) {
+  function startEditMed(m: { id: number; name: string; dose: string; freq: string; days?: number | null; start_date?: string | null; end_date?: string | null; status: string; stop_reason?: string; source?: string }) {
     setEditingProc(null); setAddingMed(false); setEditingMed(m.id)
-    setMedDraft({ name: m.name, dose: m.dose || '', freq: m.freq || '', start_date: m.start_date || '', end_date: m.end_date || '', status: m.status || 'ongoing', stop_reason: m.stop_reason || '' })
+    setMedDraft({ name: m.name, dose: m.dose || '', freq: m.freq || '', start_date: m.start_date || '', end_date: m.end_date || '', status: m.status || 'ongoing', stop_reason: m.stop_reason || '', source: m.source || '' })
   }
   async function saveMedEdit(id: number) {
     const _t = localTodayStr()
@@ -333,6 +332,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
         freq: medDraft.freq.trim(),
         start_date: medDraft.start_date || null,
         end_date: medDraft.end_date || null,
+        source: medDraft.source || 'manual',
         // v0.3.1：状态不手改（由日期推导）；要提前结束用列表上的按钮
       } as never)
       setEditingMed(null); setNotice('用药已更新'); await reload()
@@ -609,7 +609,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
             onDelete={removeMeasure}
           />}
 
-          <div className="card">
+          {detail.kind !== 'checkup' && <div className="card">
             <div className="card-head"><h2 className="card-title">用药</h2><span className="hdm-num">{(detail.medications || []).length}</span><span className="spacer" /><button className="btn sm" onClick={() => { setAddingMed(!addingMed); setEditingMed(null); if (!addingMed) setMedNew({ name: '', dose: '', freq: '', start_date: detail.start_date || localTodayStr(), end_date: '', status: 'ongoing', source: '' }) }}>＋ 添加用药</button></div>
             {(detail.medications || []).length === 0 && !addingMed && <p className="muted" style={{ margin: 0 }}>这条记录下没有用药。</p>}
             {(detail.medications || []).map((m) => editingMed === m.id
@@ -620,6 +620,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
                     <div className="hr-field"><label>频次</label><input className="hr-input" value={medDraft.freq} onChange={(e) => setMedDraft({ ...medDraft, freq: e.target.value })} /></div>
                     <div className="hr-field"><label>吃药开始日期</label><input className="hr-input" type="date" value={medDraft.start_date} onChange={(e) => setMedDraft({ ...medDraft, start_date: e.target.value })} /></div>
                     <div className="hr-field"><label>结束日期（选填）</label><input className="hr-input" type="date" value={medDraft.end_date} onChange={(e) => setMedDraft({ ...medDraft, end_date: e.target.value })} /></div>
+                    <div className="hr-field"><label>来源</label><select className="hr-input" value={medDraft.source} onChange={(e) => setMedDraft({ ...medDraft, source: e.target.value })}><option value="">未填</option><option value="pharmacy">药店自购</option><option value="prescription">医生处方</option></select></div>
                   </div>
                   <div className="hdm-actions">
                     <button className="btn sm accent" disabled={busy} onClick={() => void saveMedEdit(m.id)}>保存</button>
@@ -644,9 +645,9 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
               </div>
               <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void addMed()}>确定添加</button><button className="btn sm" onClick={() => setAddingMed(false)}>取消</button></div>
             </div>}
-          </div>
+          </div>}
 
-          <div className="card">
+          {detail.kind !== 'checkup' && <div className="card">
             <div className="card-head"><h2 className="card-title">手术</h2><span className="hdm-num">{(detail.procedures || []).length}</span><span className="spacer" /><button className="btn sm" onClick={() => { setAddingProc(!addingProc); setEditingProc(null) }}>＋ 添加手术</button></div>
             {(detail.procedures || []).length === 0 && !addingProc && <p className="muted" style={{ margin: 0 }}>这条记录下没有手术。</p>}
             {(detail.procedures || []).map((p) => editingProc === p.id
@@ -680,7 +681,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
               </div>
               <div className="hdm-actions"><button className="btn sm accent" disabled={busy} onClick={() => void addProc()}>确定添加</button><button className="btn sm" onClick={() => setAddingProc(false)}>取消</button></div>
             </div>}
-          </div>
+          </div>}
         </>}
 
         {creating && <div className="card hdm-new">

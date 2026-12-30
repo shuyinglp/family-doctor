@@ -597,9 +597,7 @@ export async function updateHealthRecord(id: number, body: Partial<HealthRecord>
   return api<HealthRecord>(`/health-records/${id}`, jsonInit('PATCH', body))
 }
 
-export async function endHealthRecord(id: number): Promise<HealthRecord> {
-  return api<HealthRecord>(`/health-records/${id}/end`, jsonInit('POST', {}))
-}
+
 
 export async function deleteHealthRecord(id: number): Promise<void> {
   return api<void>(`/health-records/${id}`, { method: 'DELETE' })
@@ -733,12 +731,7 @@ export async function getParseJob(reportId: number): Promise<ParseJob> {
   return api<ParseJob>(`/reports/${reportId}/job`)
 }
 
-export async function previewReport(memberId: number, file: File): Promise<ReportPreview> {
-  const fd = new FormData()
-  fd.append('member_id', String(memberId))
-  fd.append('file', file)
-  return api<ReportPreview>('/reports/preview', { method: 'POST', body: fd })
-}
+
 
 /** 确认上传（异步版）：立即返回 report_id，解析在后台跑；前端轮询 /reports/{id}/job 看真实阶段 */
 export async function previewReportAsync(memberId: number, file: File): Promise<{ report_id: number; job_stage: string }> {

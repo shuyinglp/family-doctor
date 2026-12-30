@@ -183,13 +183,6 @@ export default function HealthRecordModal({
     setUploadFile(null); setPreview(null); setUploadedReportId(null); setUploadProgress(''); setErr(''); reportAppliedRef.current = false
   }
 
-  function repickFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0] ?? null
-    e.target.value = ''
-    setPreview(null); setUploadedReportId(null); setUploadProgress('')
-    setUploadFile(f)
-  }
-
   useEffect(() => {
     if (!open) return
     setStep(1); setKind('sick'); setRecordId(null); setNewTitle(''); setNewSymptoms('')
@@ -239,7 +232,6 @@ export default function HealthRecordModal({
   const checkinRecords = records.filter((r) => r.kind === 'checkup')
   const chronicRecords = records.filter((r) => r.kind === 'chronic')
   const listForKind = kind === 'sick' ? sickRecords : kind === 'checkup' ? checkinRecords : chronicRecords
-  const kindLabel = (k: Kind) => (k === 'sick' ? '日常生病' : k === 'checkup' ? '常规体检' : '长期性疾病')
 
   function pickKind(k: Kind) {
     setKind(k)
