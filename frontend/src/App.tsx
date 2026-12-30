@@ -310,7 +310,7 @@ const emptyObservation = {
   ref_low: '', ref_high: '', ref_text: '', measured_at: new Date().toISOString().slice(0, 10),
 }
 
-interface AttentionRow { member_id: number; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string; severity?: 'high' | 'mild' }
+interface AttentionRow { member_id: number; item_code: string; item_name: string; value_raw: string; unit: string; flag: string; ref_text: string; measured_at: string; severity?: 'high' | 'mild' }
 interface RecentNode {
   id: number; member_id: number; title: string; date: string; end_date: string; kind: string; eventType: string
   report_id: number | null; hospital: string; reportCount: number
@@ -917,6 +917,8 @@ export default function App() {
   const [healthProfile, setHealthProfile] = useState<HealthProfile | null>(null)
   const [selectedMember, setSelectedMember] = useState(0)
   const [trendItem, setTrendItem] = useState('GLU')
+  // v0.3.6：指标趋势页的「返回」回到进入前的页面（成员主页 / 综合报告 / 家庭总览…）
+  const [trendFrom, setTrendFrom] = useState<Page>('report')
   const [trendQuery, setTrendQuery] = useState('')
   const [trendRange, setTrendRange] = useState(0)
   const [memberForm, setMemberForm] = useState(emptyMember)
@@ -1060,10 +1062,16 @@ export default function App() {
         setReports(await api<Report[]>('/reports'))
         setReminders(await api<Reminder[]>('/reminders'))
         const lists = await Promise.all(m.map((x) => api<Observation[]>(`/observations?member_id=${x.id}`).catch(() => [] as Observation[])))
-        const rows: AttentionRow[] = lists.flat().filter((o) => o.flag === 'high' || o.flag === 'low').map((o) => ({
-          member_id: o.member_id, item_name: o.item_name, value_raw: o.value_raw, unit: o.unit, flag: o.flag, ref_text: o.ref_text, measured_at: o.measured_at,
-          severity: attentionSeverity(o),
-        }))
+        const seen = new Set<string>()
+        const rows: AttentionRow[] = lists.flat()
+          .filter((o) => o.flag === 'high' || o.flag === 'low')
+          // v0.3.6：按「成员 + 指标」去重，只保留最新一次异常（与成员主页口径一致）
+          .sort((a, b) => (b.measured_at || '').localeCompare(a.measured_at || '') || b.id - a.id)
+          .filter((o) => { const k = `${o.member_id}:${o.item_code}`; return seen.has(k) ? false : (seen.add(k), true) })
+          .map((o) => ({
+            member_id: o.member_id, item_code: o.item_code, item_name: o.item_name, value_raw: o.value_raw, unit: o.unit, flag: o.flag, ref_text: o.ref_text, measured_at: o.measured_at,
+            severity: attentionSeverity(o),
+          }))
         // 用户体验7：严重度高的排前面（超出参考区间越多越靠前），轻微偏高放后面
         rows.sort((a, b) => (a.severity === b.severity ? b.measured_at.localeCompare(a.measured_at) : (a.severity === 'high' ? -1 : 1)))
         setAttentionRows(rows)
@@ -2123,6 +2131,14 @@ export default function App() {
     return 'mild'
   }
 
+  // v0.3.6：所有「看趋势 / 趋势 / 看完整趋势」统一走这里——记住当前页作为返回目标，并定位到具体指标
+  const openTrend = (code?: string, member?: number) => {
+    setTrendFrom(page === 'trend' ? 'report' : page)
+    if (member && member !== selectedMember) setSelectedMember(member)
+    if (code) setTrendItem(code)
+    setPage('trend')
+  }
+
   // ── 1. 家庭总览 ──────────────────────────────────────────────
   // v0.3.3：页头 → 家庭成员卡 → 全家健康日历（日历/折线）→ 需要关注 ‖ 复查提醒 → 全家健康时间线
   function renderDashboard() {
@@ -2261,12 +2277,12 @@ export default function App() {
             {majorRows.slice(0, 5).map((o, i) => <li className="list-row" key={`maj-${i}`}>
               <span className="dot neg" />
               <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">明显异常 · 参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
-              <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
+              <button className="btn sm" onClick={() => openTrend(o.item_code, o.member_id)}>看趋势</button>
             </li>)}
             {mildRows.slice(0, Math.max(0, 5 - Math.min(5, majorRows.length))).map((o, i) => <li className="list-row" key={`mild-${i}`}>
               <span className="dot warn" />
               <span className="grow"><span className="row-title">{memberName(o.member_id)} · {o.item_name} <span className="num">{o.value_raw}</span> {o.unit} {flagTag(o.flag)}</span><span className="row-sub">轻微偏离 · 参考区间 {o.ref_text || '—'} · {o.measured_at}</span></span>
-              <button className="btn sm" onClick={() => { setSelectedMember(o.member_id); setPage('trend') }}>看趋势</button>
+              <button className="btn sm" onClick={() => openTrend(o.item_code, o.member_id)}>看趋势</button>
             </li>)}
             {attentionRows.length === 0 && <li className="list-row muted">暂无需关注指标，继续保持。</li>}
           </ul>
@@ -2274,17 +2290,17 @@ export default function App() {
         </div>
 
         <div className="card">
-          <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="muted" style={{ fontSize: 12 }}>全家未完成 · 共 {openReminders.length} 条</span><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>当前：{memberName(selectedMember)}</span><button className="btn sm" onClick={() => { if (selectedMember) void autoReminders() }} disabled={!selectedMember} title="按当前选中成员的异常指标生成复查提醒">按异常生成</button></div>
+          <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="muted" style={{ fontSize: 12 }}>全家未完成 · 共 {openReminders.length} 条</span></div>
           <div className="todo-groups">
             {pending.slice(0, 3).map((r) => <div className="todo-item" key={`p-${r.id}`}><span className="dot warn" /><span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.original_name || '新报告'} 待校对</span><span className="row-sub">校对后指标才会进入时间线</span></span><button className="btn sm" onClick={() => { setSelectedMember(r.member_id); openProof(r) }}>去校对</button></div>)}
-            {openReminders.sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 4).map((r) => <div className="todo-item" key={r.id}>
+            {openReminders.sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 5).map((r) => <div className="todo-item" key={r.id}>
               <span className={`dot ${reminderDueClass(r.due_date)}`} />
               <span className="grow"><span className="row-title">{memberName(r.member_id)} · {r.content || r.type}</span><span className="row-sub">{r.type} · 到期 {r.due_date} · <b className={reminderDueClass(r.due_date) === 'neg' ? 'due-neg' : reminderDueClass(r.due_date) === 'warn' ? 'due-warn' : 'due-normal'}>{dueText(r.due_date)}</b>{r.source_message_id ? ' · 来自问医生' : ' · 异常指标生成'}</span></span>
               <button className="btn sm" onClick={() => void updateReminder(r, { status: 'done' })}>完成</button>
             </div>)}
-            {pending.length === 0 && openReminders.length === 0 && <div className="todo-item muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或点右上角「按异常生成」。</div>}
+            {pending.length === 0 && openReminders.length === 0 && <div className="todo-item muted">暂无复查提醒：在「问医生」的回答下点「一键加入复查提醒」，或在成员主页点「按异常生成」。</div>}
           </div>
-          {openReminders.length > 4 && <p className="muted home-more">还有 {openReminders.length - 4} 条复查提醒 · <button className="link-view" onClick={() => setPage('member')}>去成员主页查看</button></p>}
+          {openReminders.length > 5 && <p className="muted home-more">还有 {openReminders.length - 5} 条复查提醒 · <button className="link-view" onClick={() => setPage('member')}>去成员主页查看</button></p>}
         </div>
       </div>
 
@@ -2309,7 +2325,13 @@ export default function App() {
     const evid = evidenceOf(summaryInsight)
     const manualDates = new Set(observations.filter((o) => o.report_id == null && !o.superseded_by_id).map((o) => o.measured_at))
     const reportCount = reports.filter((r) => r.member_id === selectedMember).length
-    const attentionList = observations.filter((o) => o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline')
+    // v0.3.6：需要关注按指标去重（同一指标多次异常只算一项，保留最新一次的结果）
+    const attentionSeen = new Set<string>()
+    const attentionList = observations
+      .filter((o) => o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline')
+      .slice()
+      .sort((a, b) => (b.measured_at || '').localeCompare(a.measured_at || '') || b.id - a.id)
+      .filter((o) => (attentionSeen.has(o.item_code) ? false : (attentionSeen.add(o.item_code), true)))
     const myReminders = reminders.filter((r) => r.member_id === selectedMember).sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0) || a.due_date.localeCompare(b.due_date))
     const openReminders = myReminders.filter((r) => r.status !== 'done')
     const blockCount = (recentTotal || recentNodes.length)
@@ -2359,7 +2381,7 @@ export default function App() {
       {/* ③ 概览格：4 个数字 */}
       <div className="member-stats">
         <button className="member-stat s-neg" onClick={() => { const el = document.querySelector('.member-tl-anchor'); el && el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
-          <span className="member-stat-k"><span className="dot neg" />需关注指标</span>
+          <span className="member-stat-k"><span className="dot neg" />需要关注</span>
           <span className="member-stat-v"><b>{attentionList.length}</b><small>项{latestMeasured ? ` · 最近 ${latestMeasured}` : ''}</small></span>
           <span className="member-stat-s">{attentionList.slice(0, 3).map((o) => o.item_name).join('、') || '暂无异常'}</span>
         </button>
@@ -2368,24 +2390,24 @@ export default function App() {
           <span className="member-stat-v"><b>{blockCount}</b><small>条{recentNodes[0]?.date ? ` · 最近 ${recentNodes[0].date}` : ''}</small></span>
           <span className="member-stat-s">日常生病 / 常规体检 / 长期疾病</span>
         </button>
-        <button className="member-stat s-acc" onClick={() => setPage('trend')}>
+        <button className="member-stat s-acc" onClick={() => setPage('timeline')}>
           <span className="member-stat-k"><span className="dot acc" />体检次数</span>
           <span className="member-stat-v"><b>{reportCount}</b><small>次{latestMeasured ? ` · 最近 ${latestMeasured}` : ''}</small></span>
           <span className="member-stat-s">共 {observations.length} 项指标记录</span>
         </button>
-        <button className="member-stat s-warn" onClick={() => setPage('timeline')}>
+        <button className="member-stat s-warn" onClick={() => { const el = document.querySelector('.member-reminder-anchor'); el && el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
           <span className="member-stat-k"><span className="dot warn" />待复查</span>
           <span className="member-stat-v"><b>{openReminders.length}</b><small>条 · 未完成</small></span>
           <span className="member-stat-s">{openReminders[0] ? `最近到期 ${openReminders[0].due_date}` : '暂无待复查'}</span>
         </button>
       </div>
 
-      {/* ④ 第一主区：第一行两张核心卡（需关注 / 健康历程）并排等高；第二行两栏（复查提醒 / 最近用药） */}
+      {/* ④ 第一主区：第一行两张核心卡（需要关注 / 健康历程）并排等高；第二行两栏（复查提醒 / 最近用药） */}
       <div className="member-v2-cols">
         <div className="member-v2-row">
-          {/* 需关注 */}
+          {/* 需要关注 */}
           <div className="card member-attention member-tl-anchor">
-            <div className="card-head"><span className="dot neg" /><h2 className="card-title">需关注</h2><span className="spacer" /><span className="tag neg">{attentionList.length} 项</span></div>
+            <div className="card-head"><span className="dot neg" /><h2 className="card-title">需要关注</h2><span className="spacer" /><span className="tag neg">{attentionList.length} 项</span></div>
             <div className="member-v2-rows">
               {attentionList.slice(0, 5).map((o) => {
                 const arrow = o.flag === 'high' ? '↑' : o.flag === 'low' ? '↓' : ''
@@ -2393,12 +2415,12 @@ export default function App() {
                 return <div className="member-v2-row-item" key={o.id}>
                   <span className={`dot ${o.flag === 'borderline' ? 'warn' : 'neg'}`} />
                   <span className="grow"><span className="row-title">{o.item_name} <span className={`num ${valCls}`}>{o.value_raw}{arrow && <span className="att-arrow"> {arrow}</span>}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{o.unit}</span></span><span className="row-sub">{o.flag === 'borderline' ? '位于参考区间上界' : o.flag === 'high' ? '偏高' : '偏低'} · 参考 {o.ref_text || '—'} · <span className="num att-date">{o.measured_at}</span></span></span>
-                  <button className="btn sm" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>看趋势</button>
+                  <button className="btn sm" onClick={() => openTrend(o.item_code)}>看趋势</button>
                 </div>
               })}
               {attentionList.length === 0 && <div className="member-v2-empty">暂无异常标记，继续保持。</div>}
             </div>
-            {attentionList.length > 5 && <p className="muted home-more">还有 {attentionList.length - 5} 项 · <button className="link-view" onClick={() => setPage('reports')} style={{ border: 0, background: 'none', padding: 0 }}>在综合报告查看全部</button></p>}
+            {attentionList.length > 5 && <p className="muted home-more">还有 {attentionList.length - 5} 项 · <button className="link-view" onClick={() => setPage('report')} style={{ border: 0, background: 'none', padding: 0 }}>在综合报告查看全部</button></p>}
           </div>
 
           {/* 健康历程 */}
@@ -2427,7 +2449,7 @@ export default function App() {
 
         <div className="member-v2-row member-v2-row2">
           {/* 复查提醒 */}
-          <div className="card">
+          <div className="card member-reminder-anchor">
             <div className="card-head"><h2 className="card-title">复查提醒</h2><span className="muted" style={{ fontSize: 12 }}>未完成 {openReminders.length}</span><span className="spacer" /><button className="btn sm" onClick={() => void autoReminders()} title="按该成员的异常指标生成复查提醒">按异常生成</button></div>
             <div className="member-v2-rows">{myReminders.slice(0, 5).map((r) => <div className="member-v2-row-item" key={r.id}>
               <span className={`dot ${r.status === 'done' ? 'pos' : reminderDueClass(r.due_date)}`} />
@@ -2492,7 +2514,7 @@ export default function App() {
           <div className="member-v2-search"><input value={metricQuery} onChange={(e) => setMetricQuery(e.target.value)} placeholder="搜指标名…" /></div>
         </div>
         <table className="table member-v2-table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th><th>位置</th><th>来源</th><th className="r">趋势</th></tr></thead><tbody>
-          {metricShown.map((o) => { const abn = o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline'; const arrow = o.flag === 'high' ? '↑' : o.flag === 'low' ? '↓' : ''; return <tr key={o.id} className={abn ? 'abn' : ''}><td>{o.item_name}</td><td><span className={`num ${o.flag === 'high' ? 'neg' : o.flag === 'low' ? 'accent' : ''}`}>{o.value_raw}{arrow}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="muted num">{o.measured_at}</td><td className="r"><a className="link-view" onClick={() => { setTrendItem(o.item_code); setPage('trend') }}>趋势</a></td></tr> })}
+          {metricShown.map((o) => { const abn = o.flag === 'high' || o.flag === 'low' || o.flag === 'borderline'; const arrow = o.flag === 'high' ? '↑' : o.flag === 'low' ? '↓' : ''; return <tr key={o.id} className={abn ? 'abn' : ''}><td>{o.item_name}</td><td><span className={`num ${o.flag === 'high' ? 'neg' : o.flag === 'low' ? 'accent' : ''}`}>{o.value_raw}{arrow}</span> <span className="muted">{o.unit}</span>{o.flag === 'borderline' && <span className="tag neg">上界</span>}</td><td className="muted num">{o.ref_text || (o.ref_low !== null || o.ref_high !== null ? `${o.ref_low ?? ''} – ${o.ref_high ?? ''}` : '—')}</td><td>{bracket(o.value_num, o.ref_low, o.ref_high, o.flag)}</td><td className="muted num">{o.measured_at}</td><td className="r"><a className="link-view" onClick={() => openTrend(o.item_code)}>趋势</a></td></tr> })}
           {metricShown.length === 0 && <tr><td colSpan={6} className="muted">{latestObs.length === 0 ? <>还没有入库指标——<a className="link-view" onClick={() => setCkModalOpen(true)}>常规体检</a>并完成校对后会显示在这里</> : '没有匹配的指标'}</td></tr>}
           {metricFiltered.length > metricShown.length && <tr className="more"><td colSpan={6}><button className="link-view" onClick={() => setMetricOpen(true)} style={{ border: 0, background: 'none', padding: 0 }}>展开全部 {metricFiltered.length} 项 ▾</button></td></tr>}
         </tbody></table>
@@ -2855,7 +2877,7 @@ export default function App() {
         <div><h1 className="page-title">综合健康报告</h1><p className="page-sub">{memberName(selectedMember)} · 由 {(healthProfile?.report_dates?.length ?? 0)} 次体检自动汇总（{(() => { const ds = healthProfile?.report_dates || []; if (!ds.length) return '—'; return ds.length === 1 ? ds[0] : `${ds[0]} ～ ${ds[ds.length - 1]}` })()}）</p></div>
         <span className="spacer" />
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的综合报告里，哪些问题最需要关注？`); setPage('ai') }}><Icon name="message" />问医生</button>
-        <button className="btn sm" onClick={() => setPage('trend')}><Icon name="chart" />看单项趋势</button>
+        <button className="btn sm" onClick={() => openTrend()}><Icon name="chart" />看单项趋势</button>
       </div>
       {/* v5.13：儿童成员在综合报告首页直接展示生长曲线（不再藏在「看单项趋势」里） */}
       {(() => {
@@ -2867,10 +2889,10 @@ export default function App() {
       {healthProfile && healthProfile.report_count === 0 && <div className="card"><div className="empty-guide"><p className="muted">还没有体检报告数据，导入后这里会自动生成综合报告。</p><button className="btn sm accent" onClick={() => setCkModalOpen(true)}><Icon name="upload" />常规体检</button></div></div>}
       {/* v5.28b 回退两栏：恢复上一版整宽纵向布局（异常提醒 → 关键指标变化 → 人体健康画像） */}
       {km && km.rows.length > 0 && <>
-        <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
-        <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => { setTrendItem(code); setPage('trend') }} />
+        <AbnormalMetricsCard km={km} dates={healthProfile.report_dates} onPick={(code) => openTrend(code)} />
+        <MetricChangeGrid km={km} dates={healthProfile.report_dates} onPick={(code) => openTrend(code)} />
       </>}
-      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onPick={(code) => { setTrendItem(code); setPage('trend') }} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
+      {healthProfile && healthProfile.report_count > 0 && <BodyProfileCard profile={healthProfile} onPick={(code) => openTrend(code)} onView={(reportId, page) => { const r = reports.find((x) => x.id === reportId); if (r && r.member_id === selectedMember) openViewer(r, page) }} />}
     </>
   }
 
@@ -2937,7 +2959,7 @@ export default function App() {
       <div className="page-head">
         <div><h1 className="page-title">指标趋势</h1><p className="page-sub">{memberName(selectedMember)} · {ITEM_LABEL[trendItem] || trendItem}</p></div>
         <span className="spacer" />
-        <button className="btn sm" onClick={() => setPage('report')} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回综合报告</button>
+        <button className="btn sm" onClick={() => setPage(trendFrom)} style={{ marginRight: 8 }}><Icon name="chevronLeft" />返回</button>
         <button className="btn sm" onClick={() => { setChatSessionId(0); setChatMessages([]); setPendingQuestion(`${memberName(selectedMember)} 的${ITEM_LABEL[trendItem] || trendItem}最近有什么变化？需要注意什么？`); setPage('ai') }} style={{ marginRight: 8 }}><Icon name="message" />问医生</button>
         <div className="segmented">
           <button className={trendRange === 3 ? 'active' : ''} onClick={() => setTrendRange(3)}>3 月</button>
