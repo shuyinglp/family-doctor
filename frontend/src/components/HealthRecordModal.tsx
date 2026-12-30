@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  api,
   attachReportToRecord,
   createHealthRecord,
   createMedicationsBatch,
@@ -9,7 +8,6 @@ import {
   listHealthRecords,
   updateHealthRecord,
   parseMedicationPhoto,
-  previewReport,
   previewReportAsync,
   getPreviewResult,
   getParseJob,
@@ -144,8 +142,9 @@ export default function HealthRecordModal({
     setPreview(p)
   }
 
-  async function confirmUpload() {
-    if (!uploadFile || parsingReport) return
+  /** 确认上传：解析完成后返回 report_id（失败返回 null）——不依赖 state 回读，避免闭包取到旧值 */
+  async function confirmUpload(): Promise<number | null> {
+    if (!uploadFile || parsingReport) return null
     setParsingReport(true); setErr(''); setUploadProgress(''); setReportProgress(6); setReportStageLabel('上传文件')
     try {
       // ① 异步确认上传：立即拿到 report_id，解析在后台跑
@@ -157,12 +156,15 @@ export default function HealthRecordModal({
       setReportProgress(100)
       applyPreview(p)
       reportAppliedRef.current = true
-      if (p.report_id) setUploadedReportId(p.report_id)
+      const rid = p.report_id ?? started.report_id
+      setUploadedReportId(rid)
       setUploadProgress(
         `已解析并入库：${p.fields.length} 项指标${p.report_date ? ` · 日期 ${p.report_date}` : ''}${p.hospital ? ` · ${p.hospital}` : ''}，核对后点「保存」完成`
       )
+      return rid
     } catch (e) {
       setErr(`解析失败：${(e as Error).message}`)
+      return null
     } finally {
       stopReportProgress()
       setReportStageLabel('')
@@ -343,10 +345,11 @@ export default function HealthRecordModal({
   }
 
   /** 确认上传时报告已解析入库 → 保存时只做关联（不重新上传/解析） */
-  async function attachUploadedReport(rec: HealthRecord): Promise<boolean> {
-    if (!uploadedReportId) return true
+  async function attachUploadedReport(rec: HealthRecord, reportId?: number | null): Promise<boolean> {
+    const rid = reportId ?? uploadedReportId
+    if (!rid) return true
     try {
-      await attachReportToRecord(rec.id, uploadedReportId)
+      await attachReportToRecord(rec.id, rid)
       setUploadProgress(`报告已归到「${rec.title}」`)
       return true
     } catch (e) {
@@ -354,43 +357,31 @@ export default function HealthRecordModal({
     }
   }
 
-  async function saveReport(rec: HealthRecord): Promise<boolean> {
-    if (!uploadFile) { setErr('请先选择要上传的报告文件'); return false }
-    setBusy(true)
-    setErr('')
-    try {
-      const fd = new FormData()
-      fd.append('member_id', String(memberId))
-      fd.append('file', uploadFile)
-      fd.append('report_type', rec.kind === 'checkup' ? '体检报告' : '')
-      fd.append('hospital', rec.hospital || '')
-      if (rec.start_date) fd.append('report_date', rec.start_date)
-      // v0.3.0：给已有健康记录加「检测报告」→ 直接带上归属，避免落成“常规体检”（尤其是生病期间的报告）
-      fd.append('record_id', String(rec.id))
-      fd.append('kind', rec.kind === 'checkup' ? 'checkup' : 'sick')
-      const uploaded = await api<{ id: number }>('/reports', { method: 'POST', body: fd })
-      setUploadProgress(`报告已上传并归到「${rec.title}」，已自动识别并入库可信字段（低置信度/描述性内容可在「报告与校对」继续校对）`)
-      return true
-    } catch (e) {
-      setErr(`上传失败：${(e as Error).message}`); return false
-    }
+  /** 是否处于「选了报告但未点 ✓ 确认上传」的状态（常规体检 / 日常生病·检测报告 统一拦截） */
+  function hasUnconfirmedReport(): boolean {
+    return !!uploadFile && !uploadedReportId && (kind === 'checkup' || (kind === 'sick' && subType === 'report'))
   }
 
   async function doSave(): Promise<HealthRecord | null> {
-    setErr(''); setBusy(true)
+    setErr('')
+    // 选了报告但未点 ✓ 确认上传 → 提示用户先确认上传，不创建记录、不保存
+    if (hasUnconfirmedReport()) {
+      window.alert('已选择的报告未确认上传，请先点 ✓ 确认上传')
+      return null
+    }
+    setBusy(true)
     try {
       const rec = await ensureRecord()
       if (!rec) return null
       let ok = true
       if (kind === 'checkup') {
-        if (uploadedReportId) { ok = await attachUploadedReport(rec); return ok ? rec : null }
-        if (uploadFile) { ok = await saveReport(rec); return ok ? rec : null }
+        if (uploadedReportId) { ok = await attachUploadedReport(rec, uploadedReportId); return ok ? rec : null }
         // 体检也可以只建记录（无报告）
         return rec
       }
       if (subType === 'medication') ok = await saveMed(rec)
       else if (subType === 'surgery') ok = await saveSurgery(rec)
-      else if (subType === 'report') ok = uploadedReportId ? await attachUploadedReport(rec) : await saveReport(rec)
+      else if (subType === 'report') ok = await attachUploadedReport(rec, uploadedReportId)
       return ok ? rec : null
     } catch (e) {
       setErr(`保存失败：${(e as Error).message}`); return null
@@ -443,7 +434,13 @@ export default function HealthRecordModal({
     const rec = await doSave()
     if (!rec) return
     onDone()
-    setSavedTip(`已保存到「${rec.title}」`)
+    // 标题可能已被报告解析回填（如「机构 日期 体检」）：按最新记录重新取一次标题
+    let savedTitle = rec.title
+    try {
+      const fresh = (await listHealthRecords({ member_id: memberId })).find((r) => r.id === rec.id)
+      if (fresh?.title) savedTitle = fresh.title
+    } catch { /* 失败就用原标题 */ }
+    setSavedTip(`已保存到「${savedTitle}」`)
     // 保存后清空子记录表单（避免再点保存重复入库），只保留“继续添加”区
     setMedDrafts([{ ...EMPTY_MED }]); setPhotoHash(''); setUploadFile(null); setUploadProgress(''); setPreview(null); setUploadedReportId(null)
     setProc({ name: '', procedure_date: todayStr(), hospital: '', approach: '', doctor: '', note: '' })
