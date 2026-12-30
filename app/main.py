@@ -21,6 +21,7 @@ from .api import (
     reports,
     timeline,
     trends,
+    update,
     visit,
     wearable,
 )
@@ -69,6 +70,7 @@ app.include_router(wearable.router, prefix="/api")
 app.include_router(models_config.router, prefix="/api")
 app.include_router(medications.router, prefix="/api")
 app.include_router(health_records.router, prefix="/api")
+app.include_router(update.router, prefix="/api")
 
 
 @app.get("/api/health")

@@ -49,6 +49,8 @@ import {
   type VisitDigest,
   type VisitPlan,
   type WearableReading,
+  type UpdateStatus,
+  checkUpdate,
 } from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
@@ -405,6 +407,49 @@ const WARN_LABEL_SLOTS: Record<string, string[] | null> = {
 }
 
 /** v5.14：儿童生长曲线 —— WHO 0–5 岁 LMS 参考百分位带（P3/P15/P50/P85/P97）+ 测量点；身高/体重/头围三张图并排平铺。 */
+/** v0.3.6 版本更新检查卡片（设置页）：显示当前版本 / 最新版本 / 上次检查；有新版本时展示下载区。
+ *  只做提示 + 下载，不自动安装（用户手动解压，保留 data/ 与 .venv/）。 */
+function bytesText(n: number): string {
+  if (!n) return ''
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(n / 1024))} KB`
+}
+
+function UpdateCard({ status, checking, onCheck, onOpenNotes }: { status: UpdateStatus | null; checking: boolean; onCheck: () => void; onOpenNotes: () => void }) {
+  const s = status
+  const has = !!s?.has_update
+  const err = s?.error || ''
+  const stateText = has ? '有新版本' : err ? '无法检查' : s ? '已是最新' : '检查中…'
+  const stateCls = has ? 'neg' : err ? 'warn' : 'accent'
+  return <div className="card up-card">
+    <div className="card-head"><h2 className="card-title">检查更新</h2><span className="spacer" /><span className={`tag ${stateCls}`}>{stateText}</span></div>
+    <div className="up-row"><span className="up-k">当前版本</span><span className="up-v"><span className="mono">{s?.current || '—'}</span><span className="muted">本地已安装</span></span></div>
+    <div className="up-row"><span className="up-k">最新版本</span><span className="up-v">
+      {s?.latest ? <span className="mono">{s.latest}</span> : null}
+      {has ? <span className="up-status new"><span className="d" />有新版本</span>
+        : err ? <span className="up-status err"><span className="d" />无法连接 GitHub（网络不可用或超时）</span>
+        : <span className="up-status ok"><span className="d" />已是最新</span>}
+    </span></div>
+    <div className="up-row"><span className="up-k">上次检查</span><span className="up-v muted">{s?.checked_at ? s.checked_at.replace('T', ' ').slice(0, 16) + ' · 来源 GitHub Releases' : '—'}</span></div>
+    <div className="up-row"><span className="up-k" /><span className="up-v"><button className="btn sm accent" onClick={onCheck} disabled={checking}>{checking ? '正在检查…' : '检查更新'}</button>{has && <button className="btn sm" onClick={onOpenNotes}>查看更新说明</button>}</span></div>
+    {has && <div className="up-dl">
+      <h4>新版本 {s.latest} 已发布 <span className="tag neg">有新版本</span></h4>
+      <div className="file"><span className="name">{s.zip_name || `family-doctor-${s.latest}.zip`}</span>{s.zip_size > 0 && <span className="size">{bytesText(s.zip_size)}</span>}
+        <span className="spacer" />
+        {s.zip_url && <a className="btn sm accent" href={s.zip_url} target="_blank" rel="noreferrer"><Icon name="download" />下载 zip</a>}
+        <a className="btn sm" href={s.html_url} target="_blank" rel="noreferrer">查看 Release</a>
+      </div>
+      <ol style={{ marginTop: 8 }}>
+        <li>下载后<b>解压</b>得到 <code>family-doctor-{s.latest}</code> 文件夹；</li>
+        <li>把旧的 <code>.venv</code> 和 <code>data</code> 目录复制到新目录（<b>data 是你的健康数据，务必保留</b>）；</li>
+        <li>在新目录双击 <code>启动桌面版.bat</code>，确认版本号变成 {s.latest} 即可。</li>
+      </ol>
+      <p className="up-note">系统不会自动安装或覆盖程序，由你确认后手动解压；更新只换程序，不会动 data/ 里的数据。</p>
+    </div>}
+    <p className="up-note">版本信息来自 GitHub Release（shuyinglp/family-doctor）；每次检查会请求 GitHub 的 releases 接口，离线时自动降级为「无法检查」。</p>
+  </div>
+}
+
 function GrowthChart({ bundle, kind }: { bundle: GrowthBundle; kind: 'height' | 'weight' | 'head' }) {
   const KINDS: { key: 'height' | 'weight' | 'head'; label: string; unit: string }[] = [
     { key: 'height', label: '身高', unit: 'cm' },
@@ -921,6 +966,11 @@ export default function App() {
   const [trendFrom, setTrendFrom] = useState<Page>('report')
   const [trendQuery, setTrendQuery] = useState('')
   const [trendRange, setTrendRange] = useState(0)
+  // v0.3.6：版本更新检查（只提示 + 下载，不自动安装）
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const updateExit = useExit(updateModalOpen)
   const [memberForm, setMemberForm] = useState(emptyMember)
   const [memberEditId, setMemberEditId] = useState(0)
   // 成员编辑弹窗：成员主页「编辑档案」与设置页共用（早期只用设置页内联表单，"编辑档案"点了不切页看不到表单）
@@ -1178,6 +1228,23 @@ export default function App() {
   }, [selectedMember])
 
   useEffect(() => { void load(page) }, [page, selectedMember, trendItem])
+
+  // v0.3.6：启动时后台检查一次版本更新（不阻塞页面；离线/超时后端会降级）
+  useEffect(() => { void refreshUpdate(false) }, [])
+
+  async function refreshUpdate(force = true): Promise<UpdateStatus | null> {
+    setUpdateChecking(true)
+    try {
+      const st = await checkUpdate(force)
+      setUpdateStatus(st)
+      return st
+    } catch {
+      setUpdateStatus({ current: '', latest: '', has_update: false, html_url: 'https://github.com/shuyinglp/family-doctor/releases', zip_url: '', zip_name: '', zip_size: 0, published_at: '', notes: [], checked_at: '', error: '无法连接后端' })
+      return null
+    } finally {
+      setUpdateChecking(false)
+    }
+  }
 
   // 切换页面（点菜单 / 页内跳转 / 浏览器前进后退）后内容区回到顶部，不沿用上一页的滚动位置
   useEffect(() => { window.scrollTo(0, 0) }, [page])
@@ -3728,53 +3795,106 @@ export default function App() {
   }
 
   function renderSettings() {
+    const adultCount = referenceRanges.filter((r) => !isChildRange(r)).length
+    const childCount = referenceRanges.filter(isChildRange).length
+    const activeModel = modelConfigs.find((c) => c.is_active) ?? modelConfigs[0]
+    const modelReady = !!activeModel?.ready
+    const modelReason = activeModel?.ready_reason || (activeModel ? '' : '尚未添加模型配置')
+    const up = updateStatus
+    const hasNew = !!up?.has_update
+    const upErr = up?.error || ''
     return <>
-      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">成员、参考区间、数据与模型配置</p></div></div>
-      <div className="two-col">
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">家庭成员</h2><span className="spacer" /><button className="btn sm" onClick={addMember}><Icon name="plus" />添加成员</button></div>
-            <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{memberInfo(m)} · {m.relation || '成员'}</span></span><button className="btn sm danger" onClick={() => void deleteMember(m)} title="删除成员" aria-label="删除成员"><Icon name="trash" /></button><button className="btn sm" onClick={() => editMember(m)} title="编辑档案" aria-label="编辑档案"><Icon name="edit" /></button></li>)}
-              {members.length === 0 && <li className="list-row muted">还没有成员</li>}
-            </ul>
+      <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">家庭成员 · 参考区间 · 数据备份 · 模型配置 · 检查更新</p></div></div>
+
+      {/* v0.3.6 重新设计：4 张等宽卡一行（成员 / 参考区间 / 数据备份 / 模型配置），下方一条「检查更新」横条 */}
+      <div className="set-grid">
+        {/* ① 家庭成员 */}
+        <div className="card">
+          <div className="set-card-head">
+            <span className="set-ic"><Icon name="users" /></span>
+            <h2 className="card-title">家庭成员</h2>
+            <span className="spacer" />
+            <button className="btn sm" onClick={addMember}><Icon name="plus" />添加</button>
           </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">参考区间</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">成人区间</span><span className="setting-desc">按检验项目设置默认参考范围 · 共 {referenceRanges.filter((r) => !isChildRange(r)).length} 条</span></span><button className="btn sm" onClick={() => openRangeModal('adult')}>管理</button></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">儿科区间</span><span className="setting-desc">按年龄与性别选择，2 岁儿童不套用成人阈值 · 共 {referenceRanges.filter(isChildRange).length} 条</span></span><button className="btn sm" onClick={() => openRangeModal('child')}>管理</button></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">无法判定时</span><span className="setting-desc">缺少可靠区间时标记为无法判定</span></span><span className="tag">当前策略</span></div>
-          </div>
+          <ul className="ul-reset">{members.map((m) => <li className="list-row" key={m.id}><span className="avatar">{avatarChar(m.name)}</span><span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{memberInfo(m)} · {m.relation || '成员'}</span></span><button className="btn sm danger" onClick={() => void deleteMember(m)} title="删除成员" aria-label="删除成员"><Icon name="trash" /></button><button className="btn sm" onClick={() => editMember(m)} title="编辑档案" aria-label="编辑档案"><Icon name="edit" /></button></li>)}
+            {members.length === 0 && <li className="list-row muted">还没有成员</li>}
+          </ul>
         </div>
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">数据备份</h2></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">导出备份</span><span className="setting-desc">把全部健康数据与原始报告打包成 zip，用于备份 / 换电脑迁移</span></span><a className="btn sm" href="/api/data/export"><Icon name="download" />导出 zip</a></div>
-            <div className="setting-row"><span className="grow"><span className="setting-label">导入备份（恢复）</span><span className="setting-desc">上传之前导出的 zip，<b>清空当前数据并还原</b>（不可撤销）</span></span>
-              <button className="btn sm" onClick={() => backupFileRef.current?.click()}><Icon name="upload" />选择备份文件</button>
-              <input ref={backupFileRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void doImportBackup(f) }} />
+
+        {/* ② 参考区间 */}
+        <div className="card">
+          <div className="set-card-head">
+            <span className="set-ic"><Icon name="chart" /></span>
+            <h2 className="card-title">参考区间</h2>
+            <span className="spacer" />
+            <span className="muted" style={{ fontSize: 11.5 }}>共 {adultCount + childCount} 条</span>
+          </div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">成人区间</span><span className="setting-desc">按检验项目设置默认参考范围 · {adultCount} 条</span></span><button className="btn sm" onClick={() => openRangeModal('adult')}>管理</button></div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">儿科区间</span><span className="setting-desc">按年龄与性别选择，2 岁儿童不套用成人阈值 · {childCount} 条</span></span><button className="btn sm" onClick={() => openRangeModal('child')}>管理</button></div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">无法判定时</span><span className="setting-desc">缺少可靠区间时标记为无法判定</span></span><span className="tag">当前策略</span></div>
+        </div>
+
+        {/* ③ 数据备份 */}
+        <div className="card">
+          <div className="set-card-head">
+            <span className="set-ic"><Icon name="download" /></span>
+            <h2 className="card-title">数据备份</h2>
+          </div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">导出备份</span><span className="setting-desc">全部健康数据与原始报告打包成 zip，用于备份 / 换电脑迁移</span></span><a className="btn sm" href="/api/data/export"><Icon name="download" />导出</a></div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">导入备份（恢复）</span><span className="setting-desc">上传之前导出的 zip，<b>清空当前数据并还原</b>（不可撤销）</span></span>
+            <button className="btn sm" onClick={() => backupFileRef.current?.click()}><Icon name="upload" />导入</button>
+            <input ref={backupFileRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void doImportBackup(f) }} />
+          </div>
+          {backupBusy && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>正在恢复备份，请稍候…</p>}
+        </div>
+
+        {/* ④ 模型配置 */}
+        <div className="card">
+          <div className="set-card-head">
+            <span className="set-ic"><Icon name="message" /></span>
+            <h2 className="card-title">模型配置</h2>
+            <span className="spacer" />
+            <span className={`tag ${modelReady ? 'accent' : 'warn'}`}>{modelReady ? '已就绪' : '未就绪'}</span>
+          </div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">DeepSeek API Key</span><span className="setting-desc">{modelReady ? '已配置并就绪：密钥存储在本机 SQLite，不显示明文' : `未就绪：${modelReason || '请检查模型地址、模型名与 API Key'}`}</span></span></div>
+          <div className="setting-row"><span className="grow"><span className="setting-label">去标识化</span><span className="setting-desc">剥离姓名、证件号、住址与医院名称</span></span><span className="tag">始终开启</span></div>
+          <details style={{ marginTop: 4 }}><summary className="muted" style={{ cursor: 'pointer', fontSize: 12.5 }}>展开模型连接设置</summary>
+            <div style={{ paddingTop: 10 }}>
+              {modelConfigs.map((c) => <div key={c.id} className="model-row"><div className="model-row-main"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 推理{(c.reasoning_effort || '') === '' ? '默认' : ({ none: '关闭', low: '低', medium: '中', high: '高' } as Record<string, string>)[c.reasoning_effort || 'none'] || c.reasoning_effort} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></div><div className="model-row-actions"><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div></div>)}
+              {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 12.5 }}>还没有模型配置；未配置时问医生会提示需要先配置模型。</p>}
+              {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
+              <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
             </div>
-            {backupBusy && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>正在恢复备份，请稍候…</p>}
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">模型配置</h2></div>
-            {(() => {
-              // F9：按「真实就绪」展示——base_url/model/key 齐全且启用才算就绪；否则显示未就绪与原因
-              const active = modelConfigs.find((c) => c.is_active) ?? modelConfigs[0]
-              const ready = !!active?.ready
-              const reason = active?.ready_reason || (active ? '' : '尚未添加模型配置')
-              return <div className="setting-row"><span className="grow"><span className="setting-label">DeepSeek API Key</span><span className="setting-desc">{ready ? '已配置并就绪：密钥存储在本机 SQLite，不显示明文' : `未就绪：${reason || '请检查模型地址、模型名与 API Key'}`}</span></span><span className={`tag ${ready ? 'accent' : 'warn'}`}>{ready ? '已就绪' : '未就绪'}</span></div>
-            })()}
-            <div className="setting-row"><span className="grow"><span className="setting-label">去标识化</span><span className="setting-desc">剥离姓名、证件号、住址与医院名称</span></span><span className="tag">始终开启</span></div>
-            <details style={{ marginTop: 12 }}><summary className="muted" style={{ cursor: 'pointer', fontSize: 13 }}>展开模型连接设置</summary>
-              <div style={{ paddingTop: 12 }}>
-                {modelConfigs.map((c) => <div key={c.id} className="model-row"><div className="model-row-main"><span className="row-title">{c.name} {c.is_active && <span className="tag accent">默认</span>}{!c.enabled && <span className="tag">已禁用</span>} <span className={`tag ${c.ready ? '' : 'warn'}`}>{c.ready ? '就绪' : '未就绪'}</span></span><span className="row-sub">{c.model} · 推理{(c.reasoning_effort || '') === '' ? '默认' : ({ none: '关闭', low: '低', medium: '中', high: '高' } as Record<string, string>)[c.reasoning_effort || 'none'] || c.reasoning_effort} · 密钥 {c.api_key_set ? c.api_key_masked : '未设置'}{!c.ready && c.ready_reason ? ` · ${c.ready_reason}` : ''}</span></div><div className="model-row-actions"><button className="btn sm" disabled={!c.is_active} onClick={() => activateModel(c)}>设为默认</button><button className="btn sm" onClick={() => testModel(c)} disabled={busy === 'model-test'}>测试</button><button className="btn sm" onClick={() => editModel(c)}>编辑</button><button className="btn sm danger" onClick={() => deleteModel(c)}>删除</button></div></div>)}
-                {modelConfigs.length === 0 && <p className="muted" style={{ fontSize: 13 }}>还没有模型配置；未配置时问医生会提示需要先配置模型。</p>}
-                {modelTest && <div className={modelTest.ok ? 'test-ok' : 'error'} style={{ marginTop: 8 }}>{modelTest.ok ? '✓ ' : '✗ '}{modelTest.message}{modelTest.latency_ms !== null && ` · ${modelTest.latency_ms} ms`}</div>}
-                <button className="btn sm" style={{ marginTop: 10 }} onClick={startNewModel}><Icon name="plus" />新增模型</button>
-              </div>
-            </details>
-          </div>
+          </details>
         </div>
+      </div>
+
+      {/* ⑤ 检查更新：横跨整行的轻量条（有新版本时变红底并展开下载区） */}
+      <div className={`set-upd${hasNew ? ' has-new' : ''}`}>
+        <span className="set-ic"><Icon name="download" /></span>
+        <span className="card-title" style={{ fontSize: 13.5 }}>检查更新</span>
+        <span className="up-k">当前 <span className="mono">{up?.current || 'v0.3.5'}</span></span>
+        <span className="up-v">
+          {up?.latest ? <span className="mono">{up.latest}</span> : null}
+          {hasNew ? <span className="up-status new"><span className="d" />有新版本</span>
+            : upErr ? <span className="up-status err"><span className="d" />无法检查</span>
+            : <span className="up-status ok"><span className="d" />已是最新</span>}
+        </span>
+        {up?.checked_at && <span className="up-file">上次检查 {(() => { const d = new Date(up.checked_at); if (Number.isNaN(d.getTime())) return up.checked_at.replace('T', ' ').slice(0, 16); const p2 = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}` })()}</span>}
+        <span className="spacer" />
+        <button className="btn sm" onClick={() => { void refreshUpdate(true) }} disabled={updateChecking}>{updateChecking ? '正在检查…' : '检查更新'}</button>
+        {hasNew && <button className="btn sm accent" onClick={() => setUpdateModalOpen(true)}>查看更新说明</button>}
+        {!hasNew && !upErr && <span className="up-file">来源 GitHub Releases</span>}
+        {upErr && <span className="up-file" style={{ color: 'var(--warn)' }}>网络不可用或 GitHub 超时，稍后可重试</span>}
+        {hasNew && up?.zip_url && <div className="set-upd-dl">
+          <span className="up-file"><b style={{ color: 'var(--text)' }}>{up.zip_name || `family-doctor-${up.latest}.zip`}</b>{up.zip_size > 0 ? ` · ${up.zip_size >= 1048576 ? (up.zip_size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(up.zip_size / 1024)) + ' KB'}` : ''}</span>
+          <a className="btn sm accent" href={up.zip_url} target="_blank" rel="noreferrer"><Icon name="download" />下载 zip</a>
+          <a className="btn sm" href={up.html_url} target="_blank" rel="noreferrer">查看 Release</a>
+          <ol style={{ width: '100%', margin: '2px 0 0' }}>
+            <li>解压到新目录，把旧的 <code>.venv</code> 和 <code>data</code> 复制过去（<b>data 是健康数据，务必保留</b>）；</li>
+            <li>在新目录双击 <code>启动桌面版.bat</code>，确认版本号变成 <b>{up.latest}</b> 即可。</li>
+          </ol>
+        </div>}
       </div>
     </>
   }
@@ -3862,6 +3982,16 @@ export default function App() {
         {RENDERERS[page]()}
       </main>
       <footer className="footer-credit">
+        {/* v0.3.6：页脚版本入口（有新版本时变成红点 + 徽标；点「查看」打开更新说明弹窗） */}
+        <span className={`footer-ver${updateStatus?.has_update ? ' has-new' : ''}`}>
+          <span className="dot" />
+          {updateStatus?.current || 'v0.3.5'}
+          {updateStatus?.has_update && <>
+            <span className="badge">有新版本 {updateStatus.latest}</span>
+            <button type="button" onClick={() => setUpdateModalOpen(true)}>查看</button>
+          </>}
+          {!updateStatus?.has_update && <button type="button" onClick={() => { void refreshUpdate(true); setPage('settings') }}>检查更新</button>}
+        </span>
         <span className="footer-note">数据仅保存在本机 · 仅供健康管理参考，不构成医疗诊断</span>
         <a className="footer-gh" href="https://github.com/shuyinglp" target="_blank" rel="noreferrer">
           <svg className="footer-gh-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A7.995 7.995 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -4015,6 +4145,24 @@ export default function App() {
               <button className="btn sm" type="button" onClick={() => setRangeForm({ ...rangeForm, id: 0, item_code: '', low: '', high: '', text: '', age_min_month: rangeModal === 'child' ? 0 : 144, age_max_month: rangeModal === 'child' ? 143 : 1200 })}>清空</button>
             </div>
           </form>
+        </div>
+      </div>
+    </div>}
+    {/* v0.3.6：新版本说明弹窗（页脚「查看」或设置页「查看更新说明」打开） */}
+    {updateExit.mounted && updateStatus && <div className={`up-mask${updateExit.closing ? ' closing' : ''}`} role="dialog" aria-modal="true" aria-label="新版本说明">
+      <div className="up-modal">
+        <div className="up-modal-head">
+          <h3>发现新版本 {updateStatus.latest}</h3>
+          <button className="up-modal-x" onClick={() => setUpdateModalOpen(false)} aria-label="关闭">×</button>
+        </div>
+        <p className="up-modal-ver">当前 <span className="mono">{updateStatus.current}</span> → 最新 <span className="mono">{updateStatus.latest}</span>{updateStatus.published_at ? ` · 发布日期 ${updateStatus.published_at}` : ''}</p>
+        {updateStatus.notes.length > 0 && <ul className="up-modal-notes">{updateStatus.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+        <div className="up-modal-foot">
+          {updateStatus.zip_url && <a className="btn sm accent" href={updateStatus.zip_url} target="_blank" rel="noreferrer"><Icon name="download" />下载 zip</a>}
+          <a className="btn sm" href={updateStatus.html_url} target="_blank" rel="noreferrer">查看 Release</a>
+          <span className="spacer" />
+          <span className="up-modal-src">下载后手动解压，保留 data/ 与 .venv/</span>
+          <button className="btn sm" onClick={() => setUpdateModalOpen(false)}>稍后再说</button>
         </div>
       </div>
     </div>}

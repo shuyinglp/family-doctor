@@ -1585,3 +1585,89 @@ label.full{flex-basis:100%}
   .tl-open-btn .chev{transition-duration:.01s !important}
   .tl-card{transition-duration:.01s !important}
 }
+
+/* ═════════════ v0.3.6 版本更新提醒（只提示 + 下载，不自动安装） ═════════════ */
+/* 页脚版本入口：左侧版本号 + 有新版本徽标 */
+.footer-credit .footer-ver{position:absolute;left:22px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;gap:6px;
+  font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
+.footer-ver .dot{width:6px;height:6px;border-radius:50%;background:#c9c2b6;display:inline-block}
+.footer-ver.has-new{color:var(--negative);font-weight:600}
+.footer-ver.has-new .dot{background:var(--negative);box-shadow:0 0 0 3px rgba(177,59,50,.14)}
+.footer-ver .badge{font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;font-size:10.5px;font-weight:600;color:#fff;background:var(--negative);border-radius:999px;padding:1px 7px;letter-spacing:.02em}
+.footer-ver button{font-family:inherit;font-size:11px;color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px;padding:0;border:0;background:none;cursor:pointer}
+.footer-ver button:hover{color:var(--accent)}
+
+/* 设置页 · 检查更新卡片 */
+.up-card{max-width:640px}
+.up-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.up-row:last-of-type{border-bottom:0;padding-bottom:0}
+.up-k{width:88px;flex:none;font-size:12px;color:var(--muted)}
+.up-v{font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.up-v .mono{font-size:13px}
+.up-status{display:inline-flex;align-items:center;gap:5px;font-size:11.5px}
+.up-status .d{width:7px;height:7px;border-radius:50%;display:inline-block;background:#c9c2b6}
+.up-status.ok .d{background:#16a34a}
+.up-status.new .d{background:var(--negative);box-shadow:0 0 0 3px rgba(177,59,50,.12)}
+.up-status.err .d{background:var(--warn)}
+.up-note{font-size:11.5px;color:var(--text-3,#9a948a);margin:10px 0 0;line-height:1.6}
+.up-dl{margin-top:12px;border:1px dashed var(--line);border-radius:10px;padding:12px 14px;background:var(--bg)}
+.up-dl h4{margin:0 0 8px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.up-dl ol{margin:0;padding-left:18px;font-size:12px;color:var(--text-2);line-height:1.85}
+.up-dl code{font-family:var(--mono);font-size:11px;background:var(--raised);border-radius:4px;padding:1px 5px}
+.up-dl .file{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.up-dl .file .name{font-family:var(--mono);font-size:12px;font-weight:600}
+.up-dl .file .size{font-size:11px;color:var(--muted)}
+
+/* 新版本说明弹窗（居中，沿用 fd-fade-in / fd-pop-in 动效） */
+.up-mask{position:fixed;inset:0;z-index:60;background:rgba(31,27,22,.32);display:flex;align-items:center;justify-content:center;padding:24px}
+.up-mask{animation:fd-fade-in .24s ease both}
+.up-mask.closing{animation:fd-fade-out .2s ease forwards}
+.up-modal{width:min(560px,100%);max-height:100%;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;animation:fd-pop-in .32s var(--ease-out) both}
+.up-mask.closing .up-modal{animation:fd-pop-out .24s var(--ease-in) forwards}
+.up-modal-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.up-modal-head h3{margin:0;font-size:15px;font-weight:600}
+.up-modal-x{margin-left:auto;width:28px;height:28px;border-radius:8px;color:var(--muted);font-size:15px;border:0;background:none;cursor:pointer}
+.up-modal-x:hover{background:var(--raised)}
+.up-modal-ver{font-size:12px;color:var(--muted);margin:0 0 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.up-modal-notes{font-size:12.5px;color:var(--text-2);line-height:1.75;margin:0 0 12px;padding:0;list-style:none}
+.up-modal-notes li{padding-left:14px;position:relative;margin:3px 0}
+.up-modal-notes li::before{content:"";position:absolute;left:0;top:8px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.up-modal-foot{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+.up-modal-src{font-size:11px;color:var(--text-3,#9a948a)}
+@media (prefers-reduced-motion: reduce){
+  .up-mask,.up-mask.closing,.up-modal,.up-mask.closing .up-modal{animation-duration:.01s !important}
+}
+
+
+/* ═════════════ v0.3.6 设置页重新设计：4 张等宽卡（家庭成员 / 参考区间 / 数据备份 / 模型配置）+ 检查更新条 ═════════════ */
+.set-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+.set-grid > .card{min-width:0;display:flex;flex-direction:column}
+@media (max-width:1280px){.set-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:820px){.set-grid{grid-template-columns:1fr}}
+/* 统一卡头：图标 + 标题 + 右侧操作 */
+.set-card-head{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-height:28px}
+.set-ic{width:24px;height:24px;border-radius:7px;flex:none;display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent-ink);font-size:12px}
+.set-card-head .card-title{font-size:14px;font-weight:600;margin:0}
+.set-card-head .spacer{flex:1}
+/* 卡片内的行：更紧凑、描述允许换行 */
+.set-grid .setting-row{padding:11px 0;align-items:flex-start}
+.set-grid .setting-label{font-size:12.5px}
+.set-grid .setting-desc{font-size:11.5px;line-height:1.55;margin-top:1px}
+.set-grid .setting-row > .btn,.set-grid .setting-row > .tag{flex:none;margin-top:1px}
+.set-grid .setting-row > .btn,.set-grid .setting-row > a.btn{padding:0 8px;height:26px;font-size:11.5px;white-space:nowrap}
+/* 成员行稍紧凑 */
+.set-grid .list-row{padding:9px 0;gap:9px}
+.set-grid .list-row .row-title{font-size:12.5px}
+.set-grid .list-row .row-sub{font-size:11.5px}
+.set-grid .list-row .avatar{width:26px;height:26px;font-size:11px}
+.set-grid .list-row .btn{padding:0 6px;height:24px}
+/* 检查更新条：横跨整行，轻量 */
+.set-upd{margin-top:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:12px 18px}
+.set-upd .up-k{width:auto;font-size:12px;color:var(--muted)}
+.set-upd .up-v{margin-right:2px}
+.set-upd .spacer{flex:1}
+.set-upd.has-new{border-color:rgba(177,59,50,.28);background:linear-gradient(90deg,rgba(177,59,50,.05),rgba(177,59,50,.01))}
+.set-upd .up-file{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.set-upd-dl{flex-basis:100%;border-top:1px dashed var(--line);padding-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.set-upd-dl ol{margin:0;padding-left:18px;font-size:11.5px;color:var(--text-2);line-height:1.7}
+.set-upd-dl code{font-family:var(--mono);font-size:11px;background:var(--raised);border-radius:4px;padding:1px 4px}

@@ -895,3 +895,22 @@ export interface KeyMetrics {
   grouped: { dim: string; items: KeyRow[] }[]
   summary: { total: number; attention: number; changed: number; comparable: number; incomparable: number }
 }
+
+// v0.3.6 版本更新检查（只提示 + 下载，不自动安装）
+export interface UpdateStatus {
+  current: string
+  latest: string
+  has_update: boolean
+  html_url: string
+  zip_url: string
+  zip_name: string
+  zip_size: number
+  published_at: string
+  notes: string[]
+  checked_at: string
+  error?: string
+}
+
+export function checkUpdate(refresh = false): Promise<UpdateStatus> {
+  return api<UpdateStatus>(`/update/status${refresh ? '?refresh=1' : ''}`)
+}
