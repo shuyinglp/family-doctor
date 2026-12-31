@@ -1206,10 +1206,6 @@ label.full{flex-basis:100%}
 .ck-drop{width:100%;position:relative;margin:10px 0 4px;transition:border-color .15s,background .15s}
 .ck-drop:hover{border-color:var(--accent)}
 .ck-drop.busy{cursor:progress;opacity:.85}
-.ck-quick .dropzone{display:block;text-align:center;border:1.5px dashed var(--raised-2);border-radius:14px;background:var(--raised);padding:26px 18px;cursor:pointer;transition:border-color .15s,background .15s}
-.ck-quick .dropzone:hover{border-color:var(--accent);background:var(--accent-soft)}
-.ck-quick .dropzone p{margin:6px 0 0;font-size:14px}
-.ck-member-pick{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 2px 2px}
 .ck-tip{font-size:12px;color:var(--muted);line-height:1.7;margin:10px 0 0;padding:9px 11px;border-radius:10px;background:var(--raised);border:1px solid var(--line)}
 .ck-tip b{color:var(--warn)}
 .ck-tip .link-view{cursor:pointer;text-align:left}
@@ -1218,11 +1214,6 @@ label.full{flex-basis:100%}
 .ck-result.warn{background:rgba(162,96,15,.08);border-color:rgba(162,96,15,.30);color:#7a4d0f}
 .ck-result ul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
 .ck-result .hr-btn{height:32px;padding:0 12px;font-size:12px}
-.ck-howto{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.ck-howto li{display:flex;flex-direction:column;gap:2px;padding-left:24px;position:relative}
-.ck-howto li b{font-size:13px;font-weight:500}
-.ck-howto li span{font-size:12px;color:var(--muted)}
-.ck-howto li::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--accent);position:absolute;left:4px;top:6px}
 
 /* v0.3.0：其余弹窗（原件抽屉 / 节点弹窗 / 用药弹窗）关闭按钮统一右上角 */
 .med-modal{position:relative}
@@ -1353,6 +1344,7 @@ label.full{flex-basis:100%}
 .hdm-sub:last-child{border-bottom:0}
 .hdm-sub .grow{flex:1;min-width:0;display:flex;flex-direction:column}
 .hdm-sub .btn{flex:none}
+.hdm-sub .row-title{font-size:13px}
 .hdm-edit{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--raised);margin-bottom:10px}
 .hdm-edit .hr-field{margin-bottom:6px}
 .hdm-new{padding:20px 24px 20px}
@@ -1853,3 +1845,29 @@ label.full{flex-basis:100%}
 .sys-btn.accent:hover{background:var(--accent-ink)}
 .sys-btn.danger{background:var(--negative);border-color:var(--negative);color:#fff;font-weight:500}
 .sys-btn.danger:hover{filter:brightness(.94)}
+
+/* ── 健康记录（v0.3.7）：左表格 + 右详情 + 后端分页 ── */
+.hdm-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.hdm-layout > *{min-width:0}
+@media (max-width:1000px){.hdm-layout{grid-template-columns:1fr}}
+.fu-toolbar .fm-search{position:relative;flex:0 0 280px}
+.fu-toolbar .fm-search .field{width:100%;min-width:0;padding-left:32px}
+.fu-toolbar .fm-search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);display:flex}
+.fu-table tbody tr{cursor:pointer}
+.fu-table tbody tr:not(.sel):hover td{background:rgba(239,233,223,.45)}
+.fu-table tbody tr.sel{background:var(--accent-soft)}
+.fu-table tbody tr.sel td{background:var(--accent-soft)}
+.fu-table tbody tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.fu-table.hdm-table{min-width:0}
+.fu-table.hdm-table th{padding:10px 8px}
+.fu-table.hdm-table td{padding:10px 8px;vertical-align:middle}
+.hr-when{display:grid;gap:1px;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:600;line-height:1.4;color:var(--text)}
+.hr-when-l,.hr-when-s{display:block;white-space:nowrap;text-align:left}
+.hr-when-s{font-weight:500;font-size:11px;color:var(--text-2)}
+.hr-title{display:block;font-weight:500;color:var(--text);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hr-sub{display:block;font-size:11.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hr-who{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+.hr-who .avatar{width:22px;height:22px;font-size:10px}
+.fu-ops{display:flex;align-items:center;gap:2px;white-space:nowrap}
+.fu-ops .btn{height:26px;padding:0 8px;font-size:11.5px}
+.fu-table.hdm-table .tag{white-space:nowrap}

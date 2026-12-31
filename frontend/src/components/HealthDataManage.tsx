@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useExit } from '../hooks/useExit'
 import {
   createHealthRecord,
@@ -14,6 +15,9 @@ import {
   attachReportToRecord,
   previewReportAsync,
   listHealthRecords,
+  listHealthRecordsPage,
+  type HealthRecordListRow,
+  type HealthRecordPage,
   stopMedication,
   updateHealthRecord,
   updateMeasurement,
@@ -56,7 +60,10 @@ function localTodayStr() {
 /** 健康记录管理：集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术）。
  *  档案区（总览/成员主页/时间线/综合报告）只读；这里负责 增/删/改。 */
 export default function HealthDataManage({ members, focusRecordId, onChanged, onGoReports, onGoProof, onViewReport }: Props) {
-  const [records, setRecords] = useState<HealthRecord[]>([])
+  const [records, setRecords] = useState<HealthRecordListRow[]>([])
+  const [page, setPage] = useState<HealthRecordPage | null>(null)
+  const [pageNo, setPageNo] = useState(1)
+  const [pageSize, setPageSize] = useState(8)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
   const [notice, setNotice] = useState('')
@@ -149,28 +156,63 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   // 保存后的 reload/refresh 不得再把选中拉回 focus（之前的 bug）。
   const appliedFocusRef = useRef<number | null>(null)
   const selectedIdRef = useRef<number | null>(null)
+  const reqSeqRef = useRef(0)
+  const filtersRef = useRef({ member: 0, kind: '', q: '' })
+  filtersRef.current = { member: filterMember, kind: filterKind, q }
   useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
 
-  useEffect(() => { void refresh() }, [filterMember, filterKind, q])
-
   async function refresh() {
+    const mySeq = ++reqSeqRef.current
     setLoading(true); setErr('')
     try {
-      const rows = await listHealthRecords({ member_id: filterMember || undefined, kind: filterKind || undefined, q: q.trim() || undefined })
+      // 外部跳转定位：带着 focus_id 请求，后端按同一排序算好所在页并直接返回该页
+      // 定位后列表仍按原排序/筛选返回，只是 page 以 focus 所在页为准
+      const fid = focusRecordId
+      const focus = !creating && fid && appliedFocusRef.current !== fid ? fid : null
+      const f = filtersRef.current
+      const res = await listHealthRecordsPage({
+        member_id: f.member || undefined,
+        kind: f.kind || undefined,
+        q: f.q.trim() || undefined,
+        page: pageNo,
+        page_size: pageSize,
+        focus_id: focus ?? undefined,
+      })
+      if (mySeq !== reqSeqRef.current) return  // 已有更新的请求发出，丢弃过期响应（避免定位被并发请求覆盖）
+      setPage(res)
+      const rows = res.items
       setRecords(rows)
+      if (focus != null) appliedFocusRef.current = focus
+      // 页码以接口返回为准（focus 定位所在页 / 越界被 clamp）
+      setPageNo(res.page)
       const cur = selectedIdRef.current
-      if (focusRecordId && appliedFocusRef.current !== focusRecordId && rows.some((r) => r.id === focusRecordId)) {
+      if (focus != null && res.focus_found && rows.some((r) => r.id === focus)) {
         // 外部跳转定位：只消费一次（之后用户自己点的记录不受影响）
-        appliedFocusRef.current = focusRecordId
-        selectedIdRef.current = focusRecordId
-        setSelectedId(focusRecordId)
+        selectedIdRef.current = focus
+        setSelectedId(focus)
       } else if (cur != null && rows.some((r) => r.id === cur)) { /* keep */ }
-      else if (rows.length && cur == null) {
+      else if (cur != null && !rows.some((r) => r.id === cur)) {
+        // 选中记录不在当前页（翻页/筛选后）：清空右栏，避免左右不一致
+        selectedIdRef.current = null
+        setSelectedId(null)
+        setDetail(null)
+      } else if (rows.length && cur == null) {
         selectedIdRef.current = rows[0].id
         setSelectedId(rows[0].id)
       }
-    } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
+    } catch (e) { if (mySeq === reqSeqRef.current) setErr((e as Error).message) } finally { if (mySeq === reqSeqRef.current) setLoading(false) }
   }
+
+  // 筛选条件变化 → 回到第 1 页重新查询（后端分页，前端只渲染）
+  const filterKey = `${filterMember}|${filterKind}|${q}`
+  const lastFilterKeyRef = useRef(filterKey)
+  useEffect(() => {
+    if (lastFilterKeyRef.current === filterKey) return
+    lastFilterKeyRef.current = filterKey
+    setPageNo(1)
+  }, [filterKey])
+  // pageNo 由 refresh 按接口返回同步：翻页/筛选/focus 变化触发一次刷新（refresh 内部统一发请求）
+  useEffect(() => { void refresh() }, [pageNo, pageSize, filterKey, focusRecordId])
 
   // 选中 → 载入详情 + 填充主表草稿
   useEffect(() => {
@@ -178,14 +220,6 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     void loadDetail(selectedId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
-
-  useEffect(() => {
-    if (!focusRecordId) return
-    if (appliedFocusRef.current === focusRecordId) return
-    appliedFocusRef.current = focusRecordId
-    selectedIdRef.current = focusRecordId
-    setSelectedId(focusRecordId)
-  }, [focusRecordId])
 
   async function loadDetail(id: number) {
     setDLoading(true); setErr('')
@@ -215,7 +249,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     if (!detail) return false
     setErr(''); setBusy(true)
     try {
-      await saveMeasurements({ member_id: detail.member_id, measured_at: data.measured_at, items: data.items })
+      await saveMeasurements({ member_id: detail.member_id, record_id: detail.id, measured_at: data.measured_at, items: data.items })
       await reload()
       setNotice('已保存体检测量')
       return true
@@ -493,6 +527,18 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
+  // 表格时间列：时间段两行上下对齐（起 / 止），单日期一行
+  function whenCell(r: HealthRecord): ReactNode {
+    const start = r.start_date || ''
+    if (r.kind === 'chronic') return <><span className="hr-when-l">{start || '—'}</span><span className="hr-when-s">起 · 长期</span></>
+    if (r.kind === 'sick') {
+      if (r.end_date && r.end_date !== start) return <><span className="hr-when-l">{start}</span><span className="hr-when-s">{r.end_date}</span></>
+      if (r.end_status === 'ongoing') return <><span className="hr-when-l">{start || '—'}</span><span className="hr-when-s">至今</span></>
+      return <><span className="hr-when-l">{start || '—'}</span><span className="hr-when-s">起</span></>
+    }
+    return <span className="hr-when-l">{start || '—'}</span>
+  }
+
   const memberName = useMemo(() => {
     const map = new Map(members.map((m) => [m.id, m.name]))
     return (id: number) => map.get(id) ?? `成员 ${id}`
@@ -510,40 +556,81 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     {notice && <div className="notice-ok">{notice}</div>}
     {err && <div className="error">{err}</div>}
 
+    <div className="fu-toolbar">
+      <div className="fm-search" style={{ minWidth: 280 }}>
+        <span className="ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+        <input className="field" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名称 / 医院 / 症状" aria-label="搜索健康记录" />
+      </div>
+      <select className="field" style={{ minWidth: 130 }} value={filterMember} onChange={(e) => setFilterMember(Number(e.target.value))} aria-label="成员筛选">
+        <option value={0}>全部成员</option>
+        {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      </select>
+      <select className="field" style={{ minWidth: 130 }} value={filterKind} onChange={(e) => setFilterKind(e.target.value)} aria-label="类型筛选">
+        <option value="">全部类型</option>
+        <option value="sick">日常生病</option>
+        <option value="checkup">常规体检</option>
+        <option value="chronic">长期疾病</option>
+      </select>
+      <span className="spacer" />
+      <span className="fu-tab-count">共 <b>{page?.total ?? 0}</b> 条</span>
+    </div>
+
     <div className="hdm-layout">
-      {/* ── 左：记录列表 ── */}
-      <aside className="hdm-list card">
-        <div className="card-head"><h2 className="card-title">记录列表</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{loading ? '加载中…' : `${records.length} 条`}</span></div>
-        <div className="hdm-filter">
-          <select className="field" value={filterMember} onChange={(e) => setFilterMember(Number(e.target.value))} aria-label="成员筛选">
-            <option value={0}>全部成员</option>
-            {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-          <select className="field" value={filterKind} onChange={(e) => setFilterKind(e.target.value)} aria-label="类型筛选">
-            <option value="">全部类型</option>
-            <option value="sick">日常生病</option>
-            <option value="checkup">常规体检</option>
-            <option value="chronic">长期性疾病</option>
-          </select>
-          <input className="field" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名称 / 医院 / 症状" aria-label="搜索健康记录" />
+      {/* ── 左：记录表格（后端分页） ── */}
+      <div>
+        <div className="card fu-table-card">
+          <div className="table-scroll">
+            <table className="fu-table hdm-table" id="hdm-table">
+              <colgroup>
+                <col style={{ width: 102 }} />
+                <col style={{ width: 'auto' }} />
+                <col style={{ width: 76 }} />
+                <col style={{ width: 60 }} />
+                <col style={{ width: 56 }} />
+              </colgroup>
+              <thead>
+                <tr><th>时间</th><th>名称</th><th>类型</th><th>成员</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {records.map((r) => <tr key={r.id} className={selectedId === r.id ? 'sel' : ''} onClick={() => { selectedIdRef.current = r.id; setSelectedId(r.id); setNotice('') }}>
+                  <td><span className="hr-when">{whenCell(r)}</span></td>
+                  <td><span className="hr-title">{r.title || KIND_LABEL[r.kind] || '健康记录'}</span><span className="hr-sub">{[r.hospital, r.symptoms].filter(Boolean).join(' · ') || '—'}</span></td>
+                  <td><span className={`tag ${r.kind === 'checkup' ? 'accent' : r.kind === 'chronic' ? 'warn' : ''}`}>{KIND_LABEL[r.kind] || r.kind}</span></td>
+                  <td><span className="hr-who">{r.member_name || memberName(r.member_id)}</span></td>
+                  <td><div className="fu-ops"><button className="btn xs danger" disabled={busy} onClick={(e) => { e.stopPropagation(); void removeRecord(r.id) }}>删除</button></div></td>
+                </tr>)}
+                {loading && records.length === 0 && <tr><td colSpan={5}><div className="fu-empty">加载中…</div></td></tr>}
+                {!loading && page && records.length === 0 && <tr><td colSpan={5}><div className="fu-empty"><b>没有符合条件的健康记录</b>换一个成员 / 类型 / 关键词，或点右上角「增加健康记录」</div></td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="fu-pager">
+            <span className="fu-total">共 <b>{page?.total ?? 0}</b> 条 · 第 {page?.page ?? 1} / {page?.pages ?? 1} 页</span>
+            <span className="spacer" />
+            <div className="fu-pages">
+              <span className="fu-size">每页 <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPageNo(1) }}>{[8, 20, 50].map((n) => <option key={n} value={n}>{n}</option>)}</select> 条</span>
+              <button className="pg" onClick={() => setPageNo((p) => Math.max(1, p - 1))} disabled={(page?.page ?? 1) <= 1} aria-label="上一页">‹</button>
+              {(() => {
+                const pages = page?.pages ?? 1
+                const pg = page?.page ?? 1
+                const nums: (number | '…')[] = []
+                if (pages <= 7) { for (let i = 1; i <= pages; i++) nums.push(i) }
+                else {
+                  nums.push(1)
+                  if (pg > 3) nums.push('…')
+                  for (let i = Math.max(2, pg - 1); i <= Math.min(pages - 1, pg + 1); i++) nums.push(i)
+                  if (pg < pages - 2) nums.push('…')
+                  nums.push(pages)
+                }
+                return nums.map((n, i) => n === '…'
+                  ? <span key={`d-${i}`} className="pg-dots">…</span>
+                  : <button key={n} className={`pg ${n === pg ? 'on' : ''}`} onClick={() => setPageNo(n)}>{n}</button>)
+              })()}
+              <button className="pg" onClick={() => setPageNo((p) => Math.min(page?.pages ?? 1, p + 1))} disabled={(page?.page ?? 1) >= (page?.pages ?? 1)} aria-label="下一页">›</button>
+            </div>
+          </div>
         </div>
-        {records.length === 0 && !loading && <p className="muted" style={{ margin: 0 }}>暂无健康记录。可以点右上角「＋ 增加健康记录」新建。</p>}
-        <div className="hdm-rows">
-          {records.map((r) => <button key={r.id} className={`hdm-row ${selectedId === r.id ? 'on' : ''}`} onClick={() => { selectedIdRef.current = r.id; setSelectedId(r.id); setNotice('') }}>
-            <span className="hdm-row-top">
-              <span className={`hdm-tag k-${r.kind}`}>{KIND_LABEL[r.kind] || r.kind}</span>
-              <b>{r.title || (r.kind === 'sick' ? '日常生病' : r.kind === 'checkup' ? '常规体检' : '长期性疾病')}</b>
-            </span>
-            <i>{memberName(r.member_id)} · {r.start_date || '—'}{r.kind === 'sick' ? (r.end_status === 'ongoing' ? ' ～ 至今' : r.end_date ? ` ～ ${r.end_date}` : '') : r.kind === 'chronic' ? ' 起 · 长期' : ''}{r.is_hospitalized ? ` · 住院${r.hospital_start_date ? ` ${r.hospital_start_date}${r.hospital_end_date ? `~${r.hospital_end_date}` : ' 起'}` : ''}${r.hospital ? `（${r.hospital}）` : ''}` : (r.hospital ? ` · ${r.hospital}` : '')}</i>
-            <span className="hdm-count">
-              {r.report_count > 0 && <span>报告 {r.report_count}</span>}
-              {r.medication_count > 0 && <span>用药 {r.medication_count}</span>}
-              {r.procedure_count > 0 && <span>手术 {r.procedure_count}</span>}
-              {r.report_count + r.medication_count + r.procedure_count === 0 && <span>暂无子记录</span>}
-            </span>
-          </button>)}
-        </div>
-      </aside>
+      </div>
 
       {/* ── 右：详情工作区 ── */}
       <section className="hdm-main">
@@ -594,8 +681,6 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
             </div>
             <div className="hdm-actions">
               <button className="btn sm accent" disabled={savingMeta} onClick={() => void saveMeta()}>{savingMeta ? '保存中…' : '保存修改'}</button>
-              <span className="spacer" style={{ flex: 1 }} />
-              <button className="btn sm danger" disabled={busy} onClick={() => void removeRecord(detail.id)}>删除这条健康记录</button>
             </div>
           </div>
 

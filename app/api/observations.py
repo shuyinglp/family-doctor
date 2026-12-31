@@ -5,7 +5,7 @@ from sqlalchemy import case, delete, or_
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
+from ..models import HealthRecord, Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
 from ..schemas import (
     AttentionSummaryOut,
     LatestMetricsOut,
@@ -251,11 +251,21 @@ def create_observation(payload: ObservationCreate, db: Session = Depends(get_db)
         else:
             ref_source = "none"
 
+    # v0.3.7：record_id 归属健康记录（手动测量）；校验记录存在且属于同一成员
+    record_id = payload.record_id
+    if record_id is not None:
+        rec = db.get(HealthRecord, record_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="健康记录不存在")
+        if rec.member_id != payload.member_id:
+            raise HTTPException(status_code=400, detail="健康记录不属于该成员")
+
     value_num = payload.value_num if payload.value_num is not None else _to_number(payload.value_raw)
     unit_norm = normalize_observation(payload.item_code, value_num, payload.unit)
     observation = Observation(
         member_id=payload.member_id,
         report_id=payload.report_id,
+        record_id=record_id,
         item_code=payload.item_code,
         item_name=payload.item_name,
         category=payload.category,
@@ -307,6 +317,7 @@ def update_observation(observation_id: int, payload: ObservationUpdate, db: Sess
     new = Observation(
         member_id=old.member_id,
         report_id=old.report_id,
+        record_id=old.record_id,
         item_code=old.item_code,
         item_name=old.item_name,
         category=old.category,

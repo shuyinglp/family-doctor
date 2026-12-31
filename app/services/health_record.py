@@ -286,41 +286,50 @@ def build_health_records_context(db: Session, member_ids: list[int], name_map: d
 
 
 def record_measurements(db: Session, rec: HealthRecord) -> list[dict]:
-    """体检测量（DB-06/07）：手动测量（report_id 为空）按日期归属到健康记录。
+    """该健康记录下的手动测量。
 
-    - 常规体检（checkup）：一天一次测量 → measured_at == 记录日期；
-    - 生病（sick）：可能跨时间段（住院等）→ 归属规则是「measured_at 落在 [start_date, end_date] 内」
-      （end_date 为空 = 至今），这样一次生病可以有多个测量日期、多组测量。
-    - 返回按 measured_at 倒序、id 升序的 observation 精简字段。
+    v0.3.7：归属改走外键 `observations.record_id = rec.id`，不再按日期区间猜
+    （区间重叠时会同时被两条记录认领）。旧数据（record_id 为空）按历史规则兜底：
+      - checkup：measured_at == 记录日期；
+      - sick：measured_at 落在 [start_date, end_date] 内；
+      - chronic 不认领（无测量入口）。
+    返回按 measured_at 倒序、id 升序的 observation 精简字段。
     """
-    if rec.kind == "checkup":
-        if rec.start_date is None:
-            return []
-        rows = (
-            db.query(Observation)
-            .filter(
-                Observation.member_id == rec.member_id,
-                Observation.report_id.is_(None),
-                Observation.superseded_by_id.is_(None),
-                Observation.measured_at == rec.start_date,
-            )
-            .order_by(Observation.id)
-            .all()
+    rows = (
+        db.query(Observation)
+        .filter(
+            Observation.record_id == rec.id,
+            Observation.superseded_by_id.is_(None),
         )
-    elif rec.kind in ("sick", "chronic"):
-        if rec.start_date is None:
-            return []
+        .order_by(Observation.measured_at.desc(), Observation.id)
+        .all()
+    )
+    # 兜底：历史手动测量（record_id 为空）按旧日期规则认领（只在没有外键归属时）
+    if rec.kind in ("checkup", "sick") and rec.start_date is not None:
         q = db.query(Observation).filter(
             Observation.member_id == rec.member_id,
             Observation.report_id.is_(None),
+            Observation.record_id.is_(None),
             Observation.superseded_by_id.is_(None),
-            Observation.measured_at >= rec.start_date,
         )
-        if rec.end_date is not None:
-            q = q.filter(Observation.measured_at <= rec.end_date)
-        rows = q.order_by(Observation.measured_at.desc(), Observation.id).all()
-    else:
+        if rec.kind == "checkup":
+            q = q.filter(Observation.measured_at == rec.start_date)
+        else:
+            q = q.filter(Observation.measured_at >= rec.start_date)
+            if rec.end_date is not None:
+                q = q.filter(Observation.measured_at <= rec.end_date)
+        rows.extend(q.order_by(Observation.measured_at.desc(), Observation.id).all())
+    if not rows:
         return []
+    # 去重（同一 id 既在 record_id 命中又在兜底命中不可能，但保险）+ 按日期倒序、id 倒序
+    seen: set[int] = set()
+    uniq = []
+    for o in sorted(rows, key=lambda o: (o.measured_at, o.id), reverse=True):
+        if o.id in seen:
+            continue
+        seen.add(o.id)
+        uniq.append(o)
+    rows = uniq
     return [
         {
             "id": o.id, "item_code": o.item_code, "item_name": o.item_name,

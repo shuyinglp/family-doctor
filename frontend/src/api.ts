@@ -71,6 +71,8 @@ export interface Observation {
   id: number
   member_id: number
   report_id: number | null
+  /** v0.3.7：归属健康记录 id（手动测量） */
+  record_id?: number | null
   item_code: string
   item_name: string
   category: string
@@ -834,6 +836,31 @@ export async function listHealthRecords(params: { member_id?: number; kind?: str
   return api<HealthRecord[]>(`/health-records${qs.toString() ? `?${qs.toString()}` : ''}`)
 }
 
+/** 健康记录表格行（/health-records/page 返回）：后端补成员名与子记录计数，前端不计数、不排序 */
+export interface HealthRecordListRow extends HealthRecord {
+  member_name: string
+}
+
+export interface HealthRecordPage {
+  items: HealthRecordListRow[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+  focus_found?: boolean
+}
+
+/** 健康记录列表（后端分页 + 搜索 + 成员/类型筛选；排序 start_date DESC, id DESC；focus_id 定位到所在页） */
+export async function listHealthRecordsPage(params: { member_id?: number; kind?: string; q?: string; page?: number; page_size?: number; focus_id?: number } = {}): Promise<HealthRecordPage> {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '' && v !== 0) qs.set(k, String(v))
+  }
+  qs.set('page', String(params.page ?? 1))
+  qs.set('page_size', String(params.page_size ?? 8))
+  return api<HealthRecordPage>(`/health-records/page?${qs.toString()}`)
+}
+
 export async function createHealthRecord(body: {
   member_id: number
   kind: 'sick' | 'checkup' | 'chronic'
@@ -887,6 +914,8 @@ export function measureItemByCode(code: string) {
 /** 一次「体检测量」：同一天的一组测量项（提交时逐项 POST /observations，同一天 = 同一组） */
 export async function saveMeasurements(body: {
   member_id: number
+  /** 归属健康记录（手动测量时传；不传 = 没有记录归属） */
+  record_id?: number | null
   measured_at: string
   items: { item_code: string; value: string; unit: string }[]
 }): Promise<Observation[]> {
@@ -896,6 +925,7 @@ export async function saveMeasurements(body: {
     const obs = await api<Observation>('/observations', jsonInit('POST', {
       member_id: body.member_id,
       report_id: null,
+      record_id: body.record_id ?? null,
       item_code: it.item_code,
       item_name: meta?.name ?? it.item_code,
       category: '',

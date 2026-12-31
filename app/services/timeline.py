@@ -143,8 +143,10 @@ def sync_growth_nodes(db: Session, member_id: int | None = None, locations: dict
     的健康记录（start_date=end_date=测量日，hospital=地点）。数据被删/改后对应记录也同步移除
     （只清理「来源=手动测量」的记录：无报告、无用药、无手术、标题为体检记录）。
     """
+    # v0.3.7：带 record_id 的手动测量已归属某条健康记录，不再按日期另建 checkup 节点
     q = db.query(Observation).filter(
         Observation.report_id.is_(None),
+        Observation.record_id.is_(None),
         Observation.superseded_by_id.is_(None),
         Observation.item_code.in_(_GROWTH_CODES),
     )
@@ -403,7 +405,9 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     procs_by_rec: dict[int, list[dict[str, Any]]] = {}
     meas_by_rec: dict[int, list[dict[str, Any]]] = {}
     if rec_ids:
-        # DB-06/07：体检测量（手动测量，report_id 空）——checkup 取同成员同日期；sick/chronic 取区间内
+        # v0.3.7：体检测量按外键 `record_id` 归属健康记录（不再按日期区间猜，避免区间重叠时串记录）。
+        # 兜底：旧数据（record_id 为空）仍按历史规则认领——checkup 同成员同日期、sick 区间内；
+        # chronic 不认领（无测量入口，且「开始日→至今」会吸走生病记录的测量）。
         member_ids = {r.member_id for r in records}
         manual_obs = (
             db.query(Observation)
@@ -417,29 +421,39 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
             .all()
         )
         obs_by_member: dict[int, list[Observation]] = {}
+        obs_by_record: dict[int, list[Observation]] = {}
         for o in manual_obs:
-            obs_by_member.setdefault(o.member_id, []).append(o)
+            if o.record_id is not None:
+                obs_by_record.setdefault(o.record_id, []).append(o)
+            else:
+                obs_by_member.setdefault(o.member_id, []).append(o)
         for rec in records:
-            if rec.kind not in ("checkup", "sick", "chronic") or rec.start_date is None:
-                continue
-            rows: list[Observation] = []
-            for o in obs_by_member.get(rec.member_id, []):
-                if o.measured_at is None:
-                    continue
-                if rec.kind == "checkup":
-                    if o.measured_at == rec.start_date:
-                        rows.append(o)
-                else:
-                    if o.measured_at >= rec.start_date and (rec.end_date is None or o.measured_at <= rec.end_date):
-                        rows.append(o)
+            rows: list[Observation] = list(obs_by_record.get(rec.id, []))
+            if rec.kind in ("checkup", "sick") and rec.start_date is not None:
+                for o in obs_by_member.get(rec.member_id, []):
+                    if o.measured_at is None:
+                        continue
+                    if rec.kind == "checkup":
+                        if o.measured_at == rec.start_date:
+                            rows.append(o)
+                    else:
+                        if o.measured_at >= rec.start_date and (rec.end_date is None or o.measured_at <= rec.end_date):
+                            rows.append(o)
             if rows:
+                seen: set[int] = set()
+                uniq: list[Observation] = []
+                for o in sorted(rows, key=lambda x: (x.measured_at, x.id), reverse=True):
+                    if o.id in seen:
+                        continue
+                    seen.add(o.id)
+                    uniq.append(o)
                 meas_by_rec[rec.id] = [
                     {
                         "id": o.id, "item_code": o.item_code, "item_name": o.item_name,
                         "value_raw": o.value_raw, "value_num": o.value_num, "unit": o.unit,
                         "flag": o.flag, "measured_at": o.measured_at.isoformat() if o.measured_at else None,
                     }
-                    for o in rows
+                    for o in uniq
                 ]
     if rec_ids:
         for rep in db.query(Report).filter(Report.record_id.in_(rec_ids)).order_by(Report.id).all():

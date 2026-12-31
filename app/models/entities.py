@@ -137,6 +137,9 @@ class Observation(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"), nullable=True)
+    # v0.3.7：归属健康记录（手动测量时 report_id 为空、record_id 有值；报告解析时 report_id 有值）。
+    # 归属判断统一走这个外键，不再按「member_id + 日期区间」猜（区间重叠时会串记录）。
+    record_id: Mapped[int | None] = mapped_column(ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True)
     item_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     item_name: Mapped[str] = mapped_column(String(128), nullable=False)
     category: Mapped[str] = mapped_column(String(64), default="", nullable=False)

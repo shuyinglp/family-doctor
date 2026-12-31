@@ -82,7 +82,7 @@ import {
 } from './api'
 
 // 9 项导航对齐最新原型；'proof' 为报告与校对页面的内部校对态，不在导航中显示。
-type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'import' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings' | 'healthdata' | 'followup' | 'members'
+type Page = 'dashboard' | 'member' | 'timeline' | 'trend' | 'report' | 'reports' | 'proof' | 'ai' | 'visit' | 'settings' | 'healthdata' | 'followup' | 'members'
 
 const ICONS: Record<string, ReactNode> = {
   stethoscope: <><path d="M6 3v4a5 5 0 0 0 10 0V3" /><path d="M4.5 3h3M14.5 3h3" /><path d="M11 12v3" /><circle cx="11" cy="18" r="3" /></>,
@@ -323,7 +323,6 @@ const PAGE_META: Record<Page, [string, string]> = {
   timeline: ['健康历程', '全量节点 · 按事件类型与日期筛选'],
   trend: ['指标趋势', '同一指标的历次结果变化 · 儿科使用独立区间'],
   report: ['综合健康报告', '异常提醒 + 关键指标变化 + 人体健康画像 · 由历史报告自动汇总'],
-  import: ['常规体检', '非生病的常规体检：上传体检报告，自动识别并直接记入健康记录'],
   healthdata: ['健康记录', '集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术）'],
   reports: ['报告校对', '核对识别结果，未确认的字段不会进入健康记录'],
   proof: ['报告校对', '检查日期、异常项与低置信度字段需人工确认'],
@@ -1231,7 +1230,7 @@ export default function App() {
         else setTrend([])
         await loadHealthProfile()
       }
-      if (target === 'import' || target === 'reports' || target === 'proof') {
+      if (target === 'reports' || target === 'proof') {
         const [reportList, obsLists] = await Promise.all([
           api<Report[]>('/reports'),
           Promise.all(m.map((x) => api<Observation[]>(`/observations?member_id=${x.id}`).catch(() => [] as Observation[]))),
@@ -3289,73 +3288,6 @@ export default function App() {
     </>
   }
 
-  // ── 5. 报告导入（严格对齐原型 §701-730）────────────────────────
-  function renderImport() {
-    // v0.3.0：「＋ 常规体检」快车道页——非生病的体检报告一键上传，自动识别并直接入库（跳过校对）
-    const importMemberId = reportForm.member_id || selectedMember
-    const checkupRecords = reports.filter((r) => r.member_id === importMemberId && r.parse_status === 'indexed')
-      .sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))
-      .slice(0, 8)
-    return <>
-      <div className="page-head">
-        <div><h1 className="page-title">常规体检</h1><p className="page-sub">非生病的常规体检：上传体检报告，自动识别日期、机构与检查结果，直接记入健康记录</p></div>
-      </div>
-      <div className="two-col">
-        <div className="stack">
-          <div className="card ck-quick">
-            <div className="card-head"><h2 className="card-title">上传体检报告</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>归属成员：{memberName(importMemberId)}</span></div>
-            <label className="dropzone ck-drop" onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void uploadReportWith(f, importMemberId, '体检报告') }}>
-              <Icon name="upload" />
-              <p>把体检报告拖到这里，或点击选择文件</p>
-              <p className="muted">支持 PDF、JPG、PNG · 识别后自动入库（跳过校对）</p>
-              <label className="btn accent" style={{ marginTop: 16 }} onClick={(e) => e.stopPropagation()}>选择文件
-                <input type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }}
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadReportWith(f, importMemberId, '体检报告'); e.target.value = '' }} />
-              </label>
-            </label>
-            <div className="ck-member-pick">
-              <span className="muted" style={{ fontSize: 12 }}>给谁记：</span>
-              {members.map((m) => <button key={m.id} className={`seg-btn ${importMemberId === m.id ? 'on' : ''}`} onClick={() => setReportForm((r) => ({ ...r, member_id: m.id }))}>{m.name}</button>)}
-            </div>
-            <p className="ck-tip">
-              生病/住院期间的报告（出院小结、检验单、门诊病历等）<b>不要</b>在这里传——请到
-              <button className="link-view" style={{ border: 0, background: 'none', padding: 0 }} onClick={() => setPage('healthdata')}>健康记录</button> → 选一条日常生病 → ＋ 添加报告。
-            </p>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">已记入的体检</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>归属成员：{memberName(importMemberId)}</span></div>
-            {checkupRecords.length === 0 && <p className="muted" style={{ margin: 0 }}>还没有常规体检记录，先在上方选择一份体检报告</p>}
-            {checkupRecords.map((r) => (
-              <div className="list-row" key={r.id}>
-                <Icon name="file" />
-                <span className="grow"><span className="row-title">{r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {r.hospital || memberName(r.member_id)}</span></span>
-                <span className="tag">已入库</span>
-                <button className="btn sm" onClick={() => { setSelectedMember(r.member_id); setPage('reports') }}>查看</button>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">它是怎么记的</h2></div>
-            <ul className="ck-howto">
-              <li><b>1. 选成员 + 上传体检报告</b><span>PDF 或拍照都可以</span></li>
-              <li><b>2. 自动识别</b><span>日期、体检机构、检查项目与结果</span></li>
-              <li><b>3. 自动入库</b><span>生成一条「常规体检」健康记录，挂在健康记录</span></li>
-            </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">其他入口</h2></div>
-            <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>要记录一次<b>日常生病</b>（以及它的用药、报告、手术），或给体检补名称/备注：请到「健康记录」。</p>
-            <button className="btn sm accent" onClick={() => setPage('healthdata')}><Icon name="plus" />去健康记录</button>
-          </div>
-          <div className="disclaimer">原始文件保留在本机；调用模型前会剥离姓名、证件号与医院名称</div>
-        </div>
-      </div>
-    </>
-  }
-
   // ── 6. 报告与校对（v0.3.7：列表 = 表格 + 后端分页 + 搜索/成员筛选）────────
   function rpStatusCell(r: ReportListRow) {
     const pendingCount = r.pending_confirm ?? 0
@@ -4526,7 +4458,6 @@ export default function App() {
     timeline: renderTimeline,
     trend: renderTrend,
     report: renderReport,
-    import: renderImport,
     reports: renderReports,
     proof: renderReports,
     ai: renderAI,
@@ -4617,7 +4548,7 @@ export default function App() {
       onClose={() => { setCkModalOpen(false); setCkModalMode('checkup') }}
       onDone={() => {
         if (ckModalMode === 'recheck') { setFuReload((n) => n + 1); void load('followup'); return }
-        void load(page === 'import' ? 'import' : page === 'dashboard' ? 'dashboard' : page === 'timeline' ? 'timeline' : 'member')
+        void load(page === 'dashboard' ? 'dashboard' : page === 'timeline' ? 'timeline' : 'member')
       }}
     />
     <HealthRecordModal

@@ -93,6 +93,8 @@ class ReportPatch(BaseModel):
 class ObservationCreate(BaseModel):
     member_id: int
     report_id: int | None = None
+    # v0.3.7：归属健康记录（手动测量填 record_id；报告解析填 report_id）
+    record_id: int | None = None
     item_code: str = Field(min_length=1, max_length=64)
     item_name: str = Field(min_length=1, max_length=128)
     category: str = ""
@@ -122,6 +124,8 @@ class ObservationOut(ORMModel):
     id: int
     member_id: int
     report_id: int | None
+    # v0.3.7：归属健康记录 id（手动测量有值）
+    record_id: int | None = None
     item_code: str
     item_name: str
     category: str
@@ -992,6 +996,24 @@ class HealthRecordOut(ORMModel):
     report_count: int = 0
     medication_count: int = 0
     procedure_count: int = 0
+
+
+class HealthRecordListOut(HealthRecordOut):
+    """健康记录表格行：在 HealthRecordOut 上补成员名（服务端聚合，前端不查成员表）。"""
+
+    member_name: str = ""
+
+
+class HealthRecordPageOut(BaseModel):
+    """健康记录列表（服务端筛选 + 排序 + 分页；排序 start_date DESC, id DESC）。"""
+
+    items: list[HealthRecordListOut] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 8
+    pages: int = 1
+    # 外部跳转定位（?focus_id=）：服务端按同一排序算出该记录所在行/页，并告知是否在本页找到
+    focus_found: bool = False
 
 
 class ProcedureCreate(BaseModel):

@@ -384,7 +384,7 @@ export default function HealthRecordModal({
         // DB-06/07：弹窗里暂存的体检测量 → 随记录一起写入 observations（同一天 = 同一组）
         if (measDrafts.length) {
           await saveMeasurements({
-            member_id: rec.member_id, measured_at: (rec.start_date || newDate || todayStr()),
+            member_id: rec.member_id, record_id: rec.id, measured_at: (rec.start_date || newDate || todayStr()),
             items: measDrafts.map((m) => ({ item_code: m.item_code, value: (m.value_raw || '').trim(), unit: m.unit })),
           })
         }
