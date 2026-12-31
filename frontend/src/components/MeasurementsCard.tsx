@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ConfirmModal, { type SystemModalSpec } from './ConfirmModal'
 import {
   MEASURE_ITEMS,
   measureItemByCode,
@@ -78,6 +79,7 @@ export default function MeasurementsCard({
   const [editValue, setEditValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [sysModal, setSysModal] = useState<SystemModalSpec | null>(null)
 
   /** ① 新日期：右上角「＋ 添加测量」 */
   function openAdd() {
@@ -172,7 +174,15 @@ export default function MeasurementsCard({
     if (!onDelete) return
     const m = measurements.find((x) => x.id === obsId)
     const label = m ? `${m.item_name} ${m.value_raw ?? ''}${m.unit || ''}（${(m.measured_at || '').slice(0, 10)}）` : '这条测量'
-    if (!window.confirm(`确认删除这条测量记录？\n${label}\n此操作不可恢复。`)) return
+    setSysModal({
+      kind: 'confirm', title: '删除测量记录', danger: true, confirmText: '删除',
+      message: `确认删除这条测量记录？\n${label}\n此操作不可恢复。`,
+      onConfirm: () => { void removeOneConfirmed(obsId) },
+    })
+  }
+
+  async function removeOneConfirmed(obsId: number) {
+    if (!onDelete) return
     setBusy(true); setErr('')
     try { await onDelete(obsId) } finally { setBusy(false) }
   }
@@ -277,6 +287,7 @@ export default function MeasurementsCard({
         </div>
       )}
       {err && <p className="hr-err">{err}</p>}
+      <ConfirmModal spec={sysModal} onClose={() => setSysModal(null)} />
     </div>
   )
 }

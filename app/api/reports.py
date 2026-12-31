@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..config import UPLOAD_DIR
@@ -17,7 +18,10 @@ from ..schemas import (
     ExtractedFieldOut,
     HealthRecordOut,
     ParseJobOut,
+    PendingReportSummaryOut,
+    ReportListOut,
     ReportOut,
+    ReportPageOut,
     ReportPatch,
     ReportPreviewField,
     ReportPreviewOut,
@@ -68,6 +72,10 @@ def _pending_confirm_counts(db: Session, report_ids: list[int]) -> dict[int, int
 
 @router.get("", response_model=list[ReportOut])
 def list_reports(member_id: int | None = None, db: Session = Depends(get_db)):
+    """报告列表（兼容旧调用方，返回数组；按 report_date 倒序）。
+
+    报告校对页的表格请用 /reports/page（服务端分页 + 搜索 + created_at 倒序）。
+    """
     query = db.query(Report)
     if member_id is not None:
         query = query.filter(Report.member_id == member_id)
@@ -79,6 +87,123 @@ def list_reports(member_id: int | None = None, db: Session = Depends(get_db)):
         # 报告未解析完成时不计待确认（正在识别中）
         out.append(item.model_copy(update={"pending_confirm": counts.get(r.id, 0) if r.parse_status not in ("queued", "running") else 0}))
     return out
+
+
+@router.get("/page", response_model=ReportPageOut)
+def list_reports_page(
+    member_id: int | None = None,
+    q: str = "",
+    page: int = 1,
+    page_size: int = 8,
+    db: Session = Depends(get_db),
+):
+    """报告校对列表（v0.3.7）：服务端筛选 + 排序 + 分页。
+
+    - 排序：created_at DESC, id DESC（最新上传在最前）；
+    - member_id：只查该成员；q：模糊搜 original_name / hospital / report_type；
+    - 每行附 member_name、metrics_count（未被修订作废的 observation 数）、pending_confirm；
+    - 前端不排序、不计数、不截断：total 为筛选后的总条数，items 为当前页。
+    """
+    page_size = max(1, min(50, page_size or 8))
+    page = max(1, page or 1)
+
+    query = db.query(Report)
+    if member_id is not None:
+        if db.get(Member, member_id) is None:
+            raise HTTPException(status_code=404, detail="成员不存在")
+        query = query.filter(Report.member_id == member_id)
+    kw = (q or "").strip()
+    if kw:
+        like = f"%{kw}%"
+        query = query.filter(
+            or_(
+                Report.original_name.ilike(like),
+                Report.hospital.ilike(like),
+                Report.report_type.ilike(like),
+            )
+        )
+
+    total = query.count()
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    rows = (
+        query.order_by(Report.created_at.desc(), Report.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    ids = [r.id for r in rows]
+    counts = _pending_confirm_counts(db, ids)
+
+    # 指标数：该报告下未被修订作废的观察值（superseded_by_id IS NULL），group by report_id
+    metrics_map: dict[int, int] = {}
+    if ids:
+        metric_rows = (
+            db.query(Observation.report_id, func.count(Observation.id))
+            .filter(
+                Observation.report_id.in_(ids),
+                Observation.superseded_by_id.is_(None),
+            )
+            .group_by(Observation.report_id)
+            .all()
+        )
+        metrics_map = {rid: int(cnt) for rid, cnt in metric_rows}
+
+    member_ids = {r.member_id for r in rows}
+    member_names: dict[int, str] = {}
+    if member_ids:
+        member_names = {
+            m.id: m.name for m in db.query(Member).filter(Member.id.in_(member_ids)).all()
+        }
+
+    items = []
+    for r in rows:
+        item = ReportListOut.model_validate(r)
+        items.append(
+            item.model_copy(
+                update={
+                    "pending_confirm": counts.get(r.id, 0)
+                    if r.parse_status not in ("queued", "running")
+                    else 0,
+                    "metrics_count": metrics_map.get(r.id, 0),
+                    "member_name": member_names.get(r.member_id, ""),
+                }
+            )
+        )
+    return ReportPageOut(items=items, total=total, page=page, page_size=page_size, pages=pages)
+
+
+@router.get("/pending-summary", response_model=PendingReportSummaryOut)
+def pending_reports_summary(
+    member_id: int | None = None,
+    limit: int = 3,
+    db: Session = Depends(get_db),
+):
+    """待校对报告摘要（家庭总览「待校对」待办用）：后端 SQL 统计 + 按录入时间倒序取前 limit 份。
+
+    待校对 = parse_status 不在 indexed / failed（即 queued / running / parsed 等尚未入库状态）。
+    不传 member_id = 全家；传 member_id = 只看该成员。前端要显示几条，SQL 就 LIMIT 几条。
+    """
+    limit = max(1, min(50, limit or 3))
+    base = db.query(Report).filter(Report.parse_status.notin_(("indexed", "failed")))
+    if member_id is not None:
+        base = base.filter(Report.member_id == member_id)
+    total = base.count()
+    rows = base.order_by(Report.created_at.desc(), Report.id.desc()).limit(limit).all()
+    mids = {r.member_id for r in rows}
+    names = {m.id: m.name for m in db.query(Member).filter(Member.id.in_(mids)).all()} if mids else {}
+    items = [
+        {
+            "id": r.id,
+            "member_id": r.member_id,
+            "member_name": names.get(r.member_id, ""),
+            "original_name": r.original_name or "",
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+    return {"total": int(total), "items": items}
 
 
 @router.post("/preview", response_model=ReportPreviewOut)
@@ -473,11 +598,24 @@ def _finish_checkup_record(db: Session, rec, report=None) -> None:
     when = report.report_date.isoformat() if report.report_date else ""
     hosp = (report.hospital or "").strip()
     base = (report.original_name or "体检").rsplit(".", 1)[0]
-    if _can_backfill_checkup_title(rec):
-        if hosp and when:
-            rec.title = f"{hosp} {when} 体检"
+    # v0.3.7 复查：复查记录（标题锁为「复查」/ 来源 recheck）→ 按报告内容归类命名
+    #   如「血常规复查」「肝功能复查」「泌尿系统复查」；两类都多时「血常规 · 肝功能 复查」
+    is_recheck = getattr(rec, "source", "") == "recheck" or (rec.title or "").strip() == "复查"
+    if is_recheck:
+        try:
+            from ..services.recheck_title import recheck_title_for
+            rec.title = recheck_title_for(db, report)
+        except Exception:
+            rec.title = "复查"
+        rec.title_locked = True
+    elif _can_backfill_checkup_title(rec):
+        # v0.3.7：标题规则改为「机构 + 体检」——日期由 start_date 单独字段显示，不再拼进标题
+        if hosp:
+            rec.title = f"{hosp} 体检"
         elif when:
-            rec.title = f"{base} {when}"
+            rec.title = f"{base} 体检"
+        else:
+            rec.title = "体检"
     # 机构 / 日期：系统自动建的记录（快车道，上传时还没识别过日期）允许回填；
     # 用户手工建/改过的记录（title_locked 或 manual 且已填日期）不覆盖。
     auto_rec = getattr(rec, "source", "") == "auto"
@@ -519,6 +657,12 @@ def _finalize_checkup_async(report_id: int) -> None:
             db.commit()
         if report is not None:
             db.refresh(report)
+        # v0.3.7：复查闭环——解析/确认完成后按指标匹配待复查项
+        try:
+            from ..services.reminder_match import match_reminder_by_report
+            match_reminder_by_report(db, report_id)
+        except Exception:
+            db.rollback()
     finally:
         db.close()
 
@@ -528,6 +672,7 @@ def upload_checkup_async(
     background: BackgroundTasks,
     member_id: int = Form(...),
     file: UploadFile = File(...),
+    mode: str = Form("checkup"),
     db: Session = Depends(get_db),
 ):
     """「＋ 常规体检」异步快车道：立即建报告并返回 report_id，解析在后台跑。
@@ -542,6 +687,13 @@ def upload_checkup_async(
     from ..models import HealthRecord
     rid = getattr(report, "record_id", None)
     rec = db.get(HealthRecord, rid) if rid else None
+    if (mode or "").strip() == "recheck" and rec is not None:
+        # 复查：标题先占位、解析完成按内容归类；title_locked 防止体检标题回填覆盖
+        rec.title = "复查"
+        rec.title_locked = True
+        rec.source = "recheck"
+        db.add(rec)
+        db.commit()
     background.add_task(_background_checkup_flow, report_id)
     return {
         "report_id": report_id,
@@ -571,6 +723,7 @@ def upload_checkup_report(
     background: BackgroundTasks,
     member_id: int = Form(...),
     file: UploadFile = File(...),
+    mode: str = Form("checkup"),
     db: Session = Depends(get_db),
 ):
     """「＋ 常规体检」快车道：上传体检报告 → 直接在服务端解析并自动确认入库（跳过人工校对）。
@@ -582,6 +735,17 @@ def upload_checkup_report(
                            hospital="", report_date="", record_id=None, kind="", file=file, db=db)
     report_id = report.id
     warnings: list[str] = []
+    if (mode or "").strip() == "recheck":
+        _r0 = db.get(Report, report_id)
+        rid0 = getattr(_r0, "record_id", None) if _r0 is not None else None
+        from ..models import HealthRecord as _HR
+        rec0 = db.get(_HR, rid0) if rid0 else None
+        if rec0 is not None:
+            rec0.title = "复查"
+            rec0.title_locked = True
+            rec0.source = "recheck"
+            db.add(rec0)
+            db.commit()
 
     # 1) 同步解析（后台任务在这里直接跑，不排队等前端）
     #    注意：upload_report 已建好 queued 的 ParseJob，这里把状态置为 running 才能真正执行
@@ -627,6 +791,7 @@ def upload_checkup_report(
 
     # 4) 缺检查日期 → 不确认，提示去校对补日期
     if report.report_date is None:
+        _apply_recheck_title_for_record(db, report)
         warnings.append("报告里没识别到检查日期，未自动入库；请到「报告与校对」补上日期后确认。")
         return CheckupUploadResult(
             report=ReportOut.model_validate(report), record=_record_out(db, rec),
@@ -671,6 +836,15 @@ def upload_checkup_report(
     if report.parse_status != "indexed" and not warnings:
         warnings.append("报告未能自动确认入库，请到「报告与校对」查看。")
 
+    # v0.3.7：复查标题按报告内容归类；并跑一次待复查项匹配
+    _apply_recheck_title_for_record(db, report)
+    if not warnings and report.parse_status == "indexed":
+        try:
+            from ..services.reminder_match import match_reminder_by_report
+            match_reminder_by_report(db, report_id)
+        except Exception:
+            db.rollback()
+
     return CheckupUploadResult(
         report=ReportOut.model_validate(report),
         record=_record_out(db, rec),
@@ -679,6 +853,27 @@ def upload_checkup_report(
         measured_at=getattr(result, "measured_at", None),
         warnings=warnings,
     )
+
+
+def _apply_recheck_title_for_record(db: Session, report: Report) -> None:
+    """v0.3.7：若报告所属记录是复查（source=recheck / 标题「复查」），按报告内容归类改名。"""
+    try:
+        rid = getattr(report, "record_id", None)
+        if not rid:
+            return
+        from ..models import HealthRecord
+        rec = db.get(HealthRecord, rid)
+        if rec is None:
+            return
+        if (getattr(rec, "source", "") or "") != "recheck" and (rec.title or "").strip() != "复查":
+            return
+        # 以 db 里已确认的指标为准（confirm_report 之后才会走到这里）
+        from ..services.recheck_title import recheck_title_for
+        rec.title = recheck_title_for(db, report)
+        rec.title_locked = True
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 def _record_out(db: Session, rec) -> "HealthRecordOut | None":
@@ -934,6 +1129,12 @@ def confirm_report(report_id: int, payload: ConfirmPayload, db: Session = Depend
     report.parse_status = "indexed"
     db.commit()
     db.refresh(report)
+    # v0.3.7：报告入库后，按指标自动匹配待复查项（复查闭环）
+    try:
+        from ..services.reminder_match import match_reminder_by_report
+        match_reminder_by_report(db, report.id)
+    except Exception:
+        db.rollback()
     # FR-03-4：返回即时反馈数据
     return ConfirmResult(
         report_id=report.id,

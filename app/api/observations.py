@@ -1,12 +1,20 @@
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete
+from sqlalchemy import case, delete, or_
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Insight, Member, Observation, ObservationEditLog, ReferenceRange, Report
-from ..schemas import MeasureBatch, ObservationCreate, ObservationOut, ObservationUpdate
+from ..schemas import (
+    AttentionSummaryOut,
+    LatestMetricsOut,
+    MeasureBatch,
+    ObservationCreate,
+    ObservationOut,
+    ObservationUpdate,
+)
+from ..services.attention import list_attention
 from ..services.timeline import ensure_report_node
 from ..services.units import normalize_observation
 
@@ -68,6 +76,153 @@ def list_observations(
     if item_code:
         query = query.filter(Observation.item_code == item_code)
     return query.order_by(Observation.measured_at.desc(), Observation.id.desc()).limit(limit).all()
+
+
+@router.get("/attention", response_model=AttentionSummaryOut)
+def attention_summary(
+    member_id: int | None = None,
+    limit: int = 5,
+    db: Session = Depends(get_db),
+):
+    """「需要关注」摘要（家庭总览 / 成员主页卡片共用）。
+
+    不传 member_id = 全家；传 member_id = 只看该成员。前端要显示几条，SQL 就 LIMIT 几条，
+    total 单独 COUNT，前端不计数、不截断。
+    """
+    return list_attention(db, member_id=member_id, limit=limit)
+
+
+@router.get("/attention/member-counts")
+def attention_member_counts(db: Session = Depends(get_db)):
+    """按成员统计「需要关注」项数 + 最严重的一条 + 最新报告日期（家庭总览成员卡用）。
+
+    口径与 /observations/attention 一致：flag ∈ {high, low}、按 (member, item_code) 去重取最新；
+    排序：明显异常在前，同级别按 measured_at 倒序、id 倒序。最严重一条 = 该成员排序后的第一条。
+    返回 {"<member_id>": {"count": N, "top_item": "...", "latest_report_date": "YYYY-MM-DD"}}。
+    所有成员都会出现（没有异常时 count=0），方便前端直接取值而不用兜底判断。
+    """
+    from sqlalchemy import func as _func
+
+    from ..models import Observation as _Obs
+    from ..models import Report as _Report
+    from ..services.attention import _latest_abnormal_per_item, _severity_rank_expr
+
+    # 先给每个成员建槽（count=0 / top_item="" / latest_report_date=""）
+    out: dict[str, dict] = {
+        str(m.id): {"count": 0, "top_item": "", "latest_report_date": ""}
+        for m in db.query(Member).all()
+    }
+
+    # 最新报告日期（按成员取 report_date 最大值，SQL GROUP BY）
+    latest_rows = (
+        db.query(_Report.member_id, _func.max(_Report.report_date))
+        .filter(_Report.report_date.isnot(None))
+        .group_by(_Report.member_id)
+        .all()
+    )
+    for mid, d in latest_rows:
+        if str(mid) in out and d is not None:
+            out[str(mid)]["latest_report_date"] = d.isoformat()
+
+    ranked = _latest_abnormal_per_item(
+        db.query(_Obs).filter(_Obs.superseded_by_id.is_(None), _Obs.flag.in_(("high", "low")))
+    )
+    sev = _severity_rank_expr(ranked)
+    rows = (
+        db.query(ranked)
+        .filter(ranked.c.rn == 1)
+        .order_by(
+            ranked.c.member_id.asc(),
+            sev.asc(),
+            ranked.c.measured_at.desc(),
+            ranked.c.id.desc(),
+        )
+        .all()
+    )
+    for r in rows:
+        mid = str(r.member_id)
+        slot = out.setdefault(mid, {"count": 0, "top_item": "", "latest_report_date": ""})
+        if slot["count"] == 0:
+            slot["top_item"] = f"{r.item_name} {r.value_raw}{r.unit or ''}"
+        slot["count"] += 1
+    return out
+
+
+@router.get("/latest-summary", response_model=LatestMetricsOut)
+def latest_metrics_summary(
+    member_id: int,
+    tab: str = "all",
+    q: str = "",
+    limit: int = 8,
+    db: Session = Depends(get_db),
+):
+    """成员主页「关键指标」卡片：最近一次体检的全部指标 → 后端排序 / 筛选 / 搜索 / 截断。
+
+    - measured_at：该成员最新一次测量日期（max(measured_at)）
+    - total / abnormal：最近一次体检的全部 / 异常指标数（SQL 聚合，Tab 上的数字直接显示）
+    - items：当前 tab（all/abn）+ q（搜指标名/参考区间）命中的前 limit 条（异常优先，再按 id 升序）
+    - total_filtered：当前 tab + q 命中的总数（不受 limit 截断），供「展开全部 N 项」
+    """
+    from sqlalchemy import func as _func
+
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    if tab not in ("all", "abn"):
+        raise HTTPException(status_code=422, detail="tab: 必须是 all 或 abn")
+    limit = max(1, min(200, limit or 8))
+
+    base = db.query(Observation).filter(
+        Observation.member_id == member_id,
+        Observation.superseded_by_id.is_(None),
+    )
+    latest = (
+        db.query(_func.max(Observation.measured_at))
+        .filter(Observation.member_id == member_id, Observation.superseded_by_id.is_(None))
+        .scalar()
+    )
+    if latest is None:
+        return LatestMetricsOut(measured_at="", total=0, abnormal=0, counts={"all": 0, "abn": 0}, total_filtered=0, items=[])
+
+    day_q = base.filter(Observation.measured_at == latest)
+    total = day_q.count()
+    abnormal = day_q.filter(Observation.flag.in_(("high", "low"))).count()
+
+    # 异常优先（high/low 在前），同组按 id 升序 —— 与前端原排序口径一致
+    abn_first = case((Observation.flag.in_(("high", "low")), 0), else_=1)
+    ordered = day_q.order_by(abn_first.asc(), Observation.id.asc())
+    if tab == "abn":
+        ordered = ordered.filter(Observation.flag.in_(("high", "low")))
+    qs = (q or "").strip()
+    if qs:
+        like = f"%{qs}%"
+        ordered = ordered.filter(or_(Observation.item_name.ilike(like), Observation.ref_text.ilike(like)))
+    total_filtered = ordered.count()
+    rows = ordered.limit(limit).all()
+
+    items = [
+        {
+            "id": o.id,
+            "item_code": o.item_code or "",
+            "item_name": o.item_name or "",
+            "value_raw": o.value_raw or "",
+            "value_num": o.value_num,
+            "unit": o.unit or "",
+            "ref_low": o.ref_low,
+            "ref_high": o.ref_high,
+            "ref_text": o.ref_text or "",
+            "flag": o.flag or "",
+            "measured_at": o.measured_at.isoformat() if o.measured_at else "",
+        }
+        for o in rows
+    ]
+    return LatestMetricsOut(
+        measured_at=latest.isoformat(),
+        total=total,
+        abnormal=abnormal,
+        counts={"all": total, "abn": abnormal},
+        total_filtered=total_filtered,
+        items=items,
+    )
 
 
 @router.post("", response_model=ObservationOut, status_code=201)

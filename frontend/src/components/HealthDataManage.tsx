@@ -24,6 +24,7 @@ import {
   type HealthRecordDetail,
 } from '../api'
 import MeasurementsCard, { type MeasureSubmitData } from './MeasurementsCard'
+import ConfirmModal, { type SystemModalSpec } from './ConfirmModal'
 
 type Kind = 'sick' | 'checkup' | 'chronic'
 
@@ -100,6 +101,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   const [addingProc, setAddingProc] = useState(false)
   const [procNew, setProcNew] = useState({ name: '', procedure_date: new Date().toISOString().slice(0, 10), hospital: '', approach: '', doctor: '', note: '' })
   const [busy, setBusy] = useState(false)
+  const [sysModal, setSysModal] = useState<SystemModalSpec | null>(null)
   // FR-MED-5：用药出处照片预览
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
   const photoExit = useExit(!!photoUrl)
@@ -310,7 +312,14 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
 
   async function removeRecord(id: number) {
-    if (!confirm('确认删除这条健康记录？\n它的用药/手术会一并删除；报告会保留在「报告与校对」但解绑；这条记录下的体检测量也会一并删除。此操作不可恢复。')) return
+    setSysModal({
+      kind: 'confirm', title: '删除健康记录', danger: true, confirmText: '删除',
+      message: '确认删除这条健康记录？\n它的用药/手术会一并删除；报告会保留在「报告校对」但解绑；这条记录下的体检测量也会一并删除。此操作不可恢复。',
+      onConfirm: () => { void removeRecordConfirmed(id) },
+    })
+  }
+
+  async function removeRecordConfirmed(id: number) {
     setBusy(true); setErr('')
     try {
       await deleteHealthRecord(id)
@@ -383,7 +392,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
       setReportProgress(100)
       // 解析（并自动确认默认可信字段）后，把报告挂到这条健康记录下
       await attachReportToRecord(detail.id, started.report_id)
-      setNotice('报告已上传并归到这条健康记录（可到「报告与校对」查看或校对）')
+      setNotice('报告已上传并归到这条健康记录（可到「报告校对」查看或校对）')
       setReportFile(null); setReportProgress(0); setReportStageLabel('上传文件')
       await reload()
       onChanged()
@@ -395,7 +404,14 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
 
   async function delMed(id: number) {
-    if (!confirm('确认删除这条用药记录？')) return
+    setSysModal({
+      kind: 'confirm', title: '删除用药记录', danger: true, confirmText: '删除',
+      message: '确认删除这条用药记录？',
+      onConfirm: () => { void delMedConfirmed(id) },
+    })
+  }
+
+  async function delMedConfirmed(id: number) {
     setBusy(true); setErr('')
     try { await deleteMedication(id); setNotice('用药已删除'); await reload() }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -439,7 +455,15 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   }
   async function delProc(id: number) {
     if (!detail) return
-    if (!confirm('确认删除这条手术记录？')) return
+    setSysModal({
+      kind: 'confirm', title: '删除手术记录', danger: true, confirmText: '删除',
+      message: '确认删除这条手术记录？',
+      onConfirm: () => { void delProcConfirmed(id) },
+    })
+  }
+
+  async function delProcConfirmed(id: number) {
+    if (!detail) return
     setBusy(true); setErr('')
     try { await deleteProcedure(detail.id, id); setNotice('手术记录已删除'); await reload() }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
@@ -455,9 +479,17 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
   // ── 报告：只查看/解绑，不在这里删 ──
   async function detach(repId: number) {
     if (!detail) return
-    if (!confirm('把这份报告从这条健康记录移出？\n报告本身仍保留在「报告与校对」，可以再挂到其它记录。')) return
+    setSysModal({
+      kind: 'confirm', title: '移出报告',
+      message: '把这份报告从这条健康记录移出？\n报告本身仍保留在「报告校对」，可以再挂到其它记录。',
+      onConfirm: () => { void detachConfirmed(repId) },
+    })
+  }
+
+  async function detachConfirmed(repId: number) {
+    if (!detail) return
     setBusy(true); setErr('')
-    try { await detachReportFromRecord(detail.id, repId); setNotice('报告已解绑，仍保留在报告与校对'); await reload() }
+    try { await detachReportFromRecord(detail.id, repId); setNotice('报告已解绑，仍保留在报告校对'); await reload() }
     catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -468,7 +500,7 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
 
   return <>
     <div className="page-head">
-      <div><h1 className="page-title">健康记录管理</h1><p className="page-sub">集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术），可新增、修改、删除</p></div>
+      <div><h1 className="page-title">健康记录</h1><p className="page-sub">集中查看和管理每次生病、体检的资料（报告 / 用药 / 手术），可新增、修改、删除</p></div>
       <span className="spacer" />
       <button className="btn sm accent" onClick={() => {
         resetNewForm(); setNewKind('sick'); setNewMember(filterMember || members[0]?.id || 0)
@@ -595,9 +627,9 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
               <span className="grow"><span className="row-title">{r.report_type} · {r.original_name}</span><span className="row-sub">{r.report_date || '日期待确认'} · {r.hospital || '机构未填'}</span></span>
               <button className="btn sm" onClick={() => onViewReport(r.id)}>查看原件</button>
               {r.parse_status !== 'indexed' && <button className="btn sm accent" onClick={() => onGoProof(r.id)}>去校对</button>}
-              <button className="btn sm" disabled={busy} onClick={() => void detach(r.id)} title="移出这条记录，报告仍保留在报告与校对">解绑</button>
+              <button className="btn sm" disabled={busy} onClick={() => void detach(r.id)} title="移出这条记录，报告仍保留在报告校对">解绑</button>
             </div>)}
-            <p className="hr-mini" style={{ margin: '8px 0 0' }}>报告若不需再算这条记录，可「解绑」；删单份报告请到「报告与校对」。</p>
+            <p className="hr-mini" style={{ margin: '8px 0 0' }}>报告若不需再算这条记录，可「解绑」；删单份报告请到「报告校对」。</p>
           </div>
 
           {(detail.kind === 'checkup' || detail.kind === 'sick') && <MeasurementsCard
@@ -739,5 +771,6 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
         </div>
       </div>
     </div>}
+    <ConfirmModal spec={sysModal} onClose={() => setSysModal(null)} />
   </>
 }

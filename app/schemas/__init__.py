@@ -65,6 +65,24 @@ class ReportOut(ORMModel):
     pending_confirm: int = 0
 
 
+class ReportListOut(ReportOut):
+    """报告表格行：在 ReportOut 上补充列表展示字段（全部由后端 SQL 聚合，前端不计数）。"""
+
+    member_name: str = ""
+    # 指标数：该报告下未被修订作废（superseded_by_id IS NULL）的 observation 条数
+    metrics_count: int = 0
+
+
+class ReportPageOut(BaseModel):
+    """报告校对列表（服务端筛选 + 排序 + 分页；排序 created_at DESC, id DESC）。"""
+
+    items: list[ReportListOut] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 8
+    pages: int = 1
+
+
 class ReportPatch(BaseModel):
     member_id: int
     report_type: str | None = None
@@ -438,6 +456,161 @@ class ReminderOut(ORMModel):
     content: str
     status: str
     source_message_id: int | None = None
+    source_kind: str = "manual"
+    source_observation_id: int | None = None
+    source_report_id: int | None = None
+    baseline_value: str = ""
+    recheck_observation_id: int | None = None
+    recheck_report_id: int | None = None
+    recheck_value: str = ""
+    closed_at: datetime | None = None
+
+
+class ReminderSourceOut(BaseModel):
+    kind: str = "manual"
+    report_id: int | None = None
+    observation_id: int | None = None
+    message_id: int | None = None
+    item_code: str = ""
+    baseline_value: str = ""
+    # v0.3.7 来源依据展示：来源报告日期/类型 + 来源指标（项目名/数值/单位/参考区间/异常箭头）
+    report_date: str = ""
+    report_type: str = ""
+    item_name: str = ""
+    value_raw: str = ""
+    unit: str = ""
+    ref_text: str = ""
+    flag: str = ""
+
+
+class ReminderRecheckOut(BaseModel):
+    report_id: int | None = None
+    observation_id: int | None = None
+    value: str = ""
+    baseline: str = ""
+
+
+class ReminderRowOut(ReminderOut):
+    """复查管理表格行：在提醒字段上补充展示用的派生字段（全部由后端算好）。"""
+
+    member_name: str = ""
+    due_state: str = "normal"   # overdue / soon / normal / done / cancelled
+    days_left: int | None = None
+    overdue_days: int = 0
+    # 到期展示（后端按同一个「今天」算好，前端直接显示，不再用 new Date() 重算）：
+    due_class: str = "accent"        # 圆点颜色类：neg / warn / accent / done / muted
+    due_text: str = ""               # 文案：已逾期 N 天 / 今天到期 / 还有 N 天
+    due_class_text: str = "due-normal"   # 文字颜色类：due-neg / due-warn / due-normal / due-done / due-muted
+    source: ReminderSourceOut | None = None
+    recheck: ReminderRecheckOut | None = None
+
+
+class ReminderSummaryOut(BaseModel):
+    """复查提醒摘要（家庭总览 / 成员主页卡片用）：后端 SQL 统计 + 排序取前 N 条。"""
+
+    total: int = 0
+    overdue: int = 0
+    soon: int = 0
+    items: list[ReminderRowOut] = Field(default_factory=list)
+
+
+class ReminderPageOut(BaseModel):
+    items: list[ReminderRowOut] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 8
+    pages: int = 1
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class ReminderAutoSkipped(BaseModel):
+    item_name: str = ""
+    reason: str = ""
+
+
+class ReminderAutoOut(BaseModel):
+    created: list[ReminderOut] = Field(default_factory=list)
+    skipped: list[ReminderAutoSkipped] = Field(default_factory=list)
+
+
+class ReminderRecheckMatchOut(BaseModel):
+    matched: list[dict[str, Any]] = Field(default_factory=list)
+    unmatched: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AttentionItemOut(BaseModel):
+    """「需要关注」条目（家庭总览 / 成员主页卡片用，由后端 SQL 汇总）。"""
+
+    member_id: int
+    member_name: str = ""
+    item_code: str = ""
+    item_name: str = ""
+    value_raw: str = ""
+    unit: str = ""
+    flag: str = ""              # high / low
+    flag_text: str = ""         # 偏高 / 偏低
+    arrow: str = ""             # ↑ / ↓
+    ref_text: str = ""
+    measured_at: str = ""
+    severity: str = "mild"      # high（明显异常）/ mild（轻微偏离）
+    severity_text: str = ""     # 明显异常 / 轻微偏离
+
+
+class AttentionSummaryOut(BaseModel):
+    """需要关注摘要：total = 全部需关注项数（不受 limit 影响）；items 为按严重度排序的前 limit 条。"""
+
+    total: int = 0
+    items: list[AttentionItemOut] = Field(default_factory=list)
+
+
+class AttentionMemberCountOut(BaseModel):
+    """成员卡用：某成员需关注项数 + 最严重的一条（供「最重要：xxx」展示）。"""
+
+    count: int = 0
+    top_item: str = ""   # 如「血清尿酸 473μmol/L」；无异常为空串
+    latest_report_date: str = ""   # 该成员最新一份报告的日期（YYYY-MM-DD），无报告为空串
+
+
+class LatestMetricItemOut(BaseModel):
+    """成员主页「关键指标」行（最近一次体检的指标）。"""
+
+    id: int
+    item_code: str = ""
+    item_name: str = ""
+    value_raw: str = ""
+    value_num: float | None = None
+    unit: str = ""
+    ref_low: float | None = None
+    ref_high: float | None = None
+    ref_text: str = ""
+    flag: str = ""
+    measured_at: str = ""
+
+
+class LatestMetricsOut(BaseModel):
+    """成员主页「关键指标」摘要：后端 SQL 取最近一次体检 + 筛选/搜索/分页，前端不再 filter/slice。"""
+
+    measured_at: str = ""
+    total: int = 0              # 最近一次体检全部指标数（= counts.all）
+    abnormal: int = 0           # 其中异常数（= counts.abn）
+    counts: dict[str, int] = Field(default_factory=dict)   # {"all": N, "abn": M}
+    total_filtered: int = 0     # 当前 tab + q 命中的总数（不受 limit 截断）
+    items: list[LatestMetricItemOut] = Field(default_factory=list)
+
+
+class PendingReportOut(BaseModel):
+    """待校对报告（家庭总览「待校对」待办条目用）。"""
+
+    id: int
+    member_id: int
+    member_name: str = ""
+    original_name: str = ""
+    created_at: datetime | None = None
+
+
+class PendingReportSummaryOut(BaseModel):
+    total: int = 0
+    items: list[PendingReportOut] = Field(default_factory=list)
 
 
 class GrowthPoint(BaseModel):
@@ -740,6 +913,29 @@ class MedicationOut(ORMModel):
     course_title: str = ""
     symptoms: str = ""
     episode_id: int | None = None
+
+
+class MedicationEventItemOut(BaseModel):
+    """一组同病程的用药（「最近用药」卡片一行 = 一次事件 / 一组独立用药）。"""
+
+    record_id: int | None = None      # 所属健康记录（病程）；None = 独立用药（没挂病程）
+    kind: str = ""                    # sick / checkup / chronic（病程类型；独立用药为空）
+    kind_label: str = ""              # 日常生病 / 常规体检 / 长期疾病
+    title: str = ""                   # 病程标题（如「肠胃炎」）；独立用药为空（前端显示「独立用药」）
+    start_date: str | None = None     # 病程开始日期
+    end_date: str | None = None       # 病程结束日期（空 = 未结束）
+    course_count: int = 0             # 该病程的总用药条数（不受 limit 截断；前端「+N 种」用）
+    meds: list[MedicationOut] = Field(default_factory=list)   # 该病程下最多 limit 种药
+    med_names: list[str] = Field(default_factory=list)
+
+
+class MedicationSummaryOut(BaseModel):
+    """用药摘要（成员主页「最近用药」卡片用）：按病程（健康记录）分组，后端 SQL 统计 + 排序取前 N 组。"""
+
+    total: int = 0          # 该成员用药总条数
+    ongoing: int = 0        # 在吃（status 推导为 ongoing）条数
+    events: list[MedicationEventItemOut] = Field(default_factory=list)   # 前 N 组（一组 = 一次病程 / 独立用药）
+    event_total: int = 0    # 分组总数（不受 limit 截断）
 
 
 class MedicationParseResult(BaseModel):

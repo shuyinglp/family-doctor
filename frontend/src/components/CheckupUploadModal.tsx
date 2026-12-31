@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useExit } from '../hooks/useExit'
-import { fetchCheckupResult, getParseJob, uploadCheckupAsync, type CheckupUploadResult } from '../api'
+import { fetchCheckupResult, getParseJob, uploadCheckupAsync, uploadRecheckAsync, type CheckupUploadResult } from '../api'
 
 /** 「＋ 常规体检」快车道弹窗（v0.3.0）：
  *  选成员 → 拖入/选择体检报告 → 上传后服务端直接解析并自动确认入库（跳过人工校对）
@@ -12,13 +12,17 @@ export default function CheckupUploadModal({
   members,
   onClose,
   onDone,
+  mode = 'checkup',
 }: {
   open: boolean
   defaultMemberId: number
   members: { id: number; name: string }[]
   onClose: () => void
   onDone: () => void
+  /** v0.3.7：'recheck' = 复查管理上传复查报告（同一条体检快车道，标题按内容归类 + 解析后自动匹配待复查项） */
+  mode?: 'checkup' | 'recheck'
 }) {
+  const isRecheck = mode === 'recheck'
   const [memberId, setMemberId] = useState(defaultMemberId)
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -92,7 +96,7 @@ export default function CheckupUploadModal({
     setErr(''); setResult(null); setUploading(true); setProgress(6); setStageLabel('上传文件')
     try {
       // ① 异步上传：立即拿到 report_id，解析在后台跑
-      const started = await uploadCheckupAsync(memberId, file)
+      const started = isRecheck ? await uploadRecheckAsync(memberId, file) : await uploadCheckupAsync(memberId, file)
       // ② 轮询真实 stage（读取文本 → 识别指标 → 摘要 → 确认入库）
       await startPolling(started.report_id)
       // ③ 解析完成，读取最终结果
@@ -115,9 +119,9 @@ export default function CheckupUploadModal({
       <div className="hr-modal ck-modal" role="dialog" aria-modal="true" aria-label="常规体检">
         <div className="hr-head">
           <div style={{ flex: 1 }}>
-            <h2>常规体检<span className="hr-member">一键记录 · 跳过校对</span></h2>
+            <h2>{isRecheck ? '上传复查报告' : '常规体检'}<span className="hr-member">一键记录 · 跳过校对</span></h2>
             <p className="hr-hint" style={{ margin: '6px 0 0' }}>
-              用于<b>非生病</b>的常规体检：上传体检报告 → 自动识别日期、机构与检查结果 → 直接记入健康时间线。
+              {isRecheck ? '上传复查报告 → 生成一条「常规体检」记录（标题按报告内容归类，如「血常规复查」）并挂上报告；解析入库后自动匹配待复查项。' : <>用于<b>非生病</b>的常规体检：上传体检报告 → 自动识别日期、机构与检查结果 → 直接记入健康记录。</>}
             </p>
           </div>
           <button className="hr-close" onClick={() => { if (!uploading) onClose() }} disabled={uploading} aria-label="关闭" title={uploading ? '正在识别并入库，请稍候' : '关闭'}>×</button>
@@ -134,7 +138,7 @@ export default function CheckupUploadModal({
           <label className={`hr-drop ck-drop ${uploading ? 'busy' : ''}`}>
             {uploading
               ? <><b>{stageLabel || '上传文件'}… {Math.round(progress)}%</b><i>解析完成前请稍候，请勿关闭弹窗</i></>
-              : <><b>{file ? `已选择：${file.name}` : '拖入体检报告，或点击选择文件'}</b><i>{file ? 'PDF / 照片 · 选择后点右侧 ✓ 确认上传并解析' : '支持 PDF、JPG、PNG（体检报告 / 体检中心的报告单）'}</i></>}
+              : <><b>{file ? `已选择：${file.name}` : (isRecheck ? '拖入复查报告，或点击选择文件' : '拖入体检报告，或点击选择文件')}</b><i>{file ? 'PDF / 照片 · 选择后点右侧 ✓ 确认上传并解析' : '支持 PDF、JPG、PNG'}</i></>}
             <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }}
               disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; onPick(f) }} />
           </label>
@@ -159,7 +163,7 @@ export default function CheckupUploadModal({
                 </>
               ) : (
                 <>
-                  <b>已记入健康时间线 ✅</b>
+                  <b>{isRecheck ? '复查报告已入库 ✅' : '已记入健康记录 ✅'}</b>
                   <ul className="ck-info">
                     {rec && <li>健康记录：<b>{rec.title}</b></li>}
                     {rec?.start_date && <li>日期：{rec.start_date}{rec.hospital ? ` · 机构：${rec.hospital}` : ''}</li>}
@@ -181,12 +185,14 @@ export default function CheckupUploadModal({
                 <span className="ck-progress-pct num">{Math.round(progress)}%</span>
               </div>
               <div className="ck-progress-track"><i style={{ width: `${progress}%` }} /></div>
-              <p className="hr-mini" style={{ margin: '6px 0 0' }}>解析完成后会自动记入健康时间线，请勿关闭弹窗</p>
+              <p className="hr-mini" style={{ margin: '6px 0 0' }}>解析完成后会自动记入健康记录，请勿关闭弹窗</p>
             </div>
           )}
           {!result && !uploading && (
             <p className="ck-tip">
-              生病/住院期间的报告（出院小结、检验单、门诊病历等）请走「<b>＋ 增加健康记录 → 生病 → 报告</b>」，不要记成常规体检。
+              {isRecheck
+                ? <>同一次复查有多份报告？上传第一份后，到这条记录的「＋ 添加报告」里继续上传即可；解析入库后系统会用里面的指标自动匹配待复查项。</>
+                : <>生病/住院期间的报告（出院小结、检验单、门诊病历等）请走「<b>＋ 增加健康记录 → 生病 → 报告</b>」，不要记成常规体检。</>}
             </p>
           )}
         </div>

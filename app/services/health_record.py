@@ -196,13 +196,16 @@ def update_record(db: Session, rec: HealthRecord, payload) -> HealthRecord:
 
 
 def delete_record(db: Session, rec: HealthRecord) -> None:
-    """删除健康记录：保留子记录数据但解除关联？——按“删记录=删整条”处理（子记录级联）。
+    """删除健康记录：按「删记录=删整条」处理（子记录级联）。
 
-    DB-06/07：体检测量按「同成员 + 日期」归属健康记录（observations 无 record_id 字段）——
-    删记录时把这部分手动测量一并删掉，避免它们变成没人管的孤儿数据。
+    用药不单独存在（必须归属一条健康记录，record_id 非空）——删记录时用药必须一起删掉，
+    否则会出现 record_id 为空的「独立用药」脏数据（v0.3.7 曾用 update(record_id=None) 保留，
+    已确认这会造出无归属的药，改为级联删除）。
+    报告同样级联删除（Report 是这条记录的一部分；列表里已无归属记录可见）。
+    手术/手动体检测量同样级联删除。
     """
-    db.query(Medication).filter(Medication.record_id == rec.id).update({"record_id": None})
-    db.query(Report).filter(Report.record_id == rec.id).update({"record_id": None})
+    db.query(Medication).filter(Medication.record_id == rec.id).delete()
+    db.query(Report).filter(Report.record_id == rec.id).delete()
     db.query(Procedure).filter(Procedure.record_id == rec.id).delete()
     # 归属这条记录的手动测量（report_id 为空）：checkup = 同一天；sick = start_date~end_date 区间（空 end = 至今）
     if rec.kind == "checkup" and rec.start_date is not None:

@@ -27,6 +27,31 @@ export interface Report {
   created_at: string
 }
 
+/** 报告校对表格行（/reports/page 返回）：在后端补齐成员名与指标数，前端不计数、不排序、不截断 */
+export interface ReportListRow extends Report {
+  member_name: string
+  /** 指标数 = 该报告下未被修订作废（superseded_by_id IS NULL）的 observation 条数 */
+  metrics_count: number
+}
+
+export interface ReportPage {
+  items: ReportListRow[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+}
+
+/** 报告校对列表（后端分页 + 搜索 + 成员筛选；按 created_at DESC, id DESC 排序） */
+export async function listReportsPage(params: { member_id?: number; q?: string; page?: number; page_size?: number } = {}): Promise<ReportPage> {
+  const qs = new URLSearchParams()
+  if (params.member_id) qs.set('member_id', String(params.member_id))
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim())
+  qs.set('page', String(params.page ?? 1))
+  qs.set('page_size', String(params.page_size ?? 8))
+  return api<ReportPage>(`/reports/page?${qs.toString()}`)
+}
+
 export interface ReportSummary {
   id: number
   report_id: number
@@ -292,6 +317,206 @@ export interface Reminder {
   content: string
   status: string
   source_message_id?: number | null
+  /** v0.3.7 复查管理：来源与复查闭环字段 */
+  source_kind?: string
+  source_observation_id?: number | null
+  source_report_id?: number | null
+  baseline_value?: string
+  recheck_observation_id?: number | null
+  recheck_report_id?: number | null
+  recheck_value?: string
+  closed_at?: string | null
+}
+
+/** v0.3.7 复查管理表格行（后端算好的展示字段） */
+export interface ReminderRow extends Reminder {
+  member_name: string
+  due_state: 'overdue' | 'soon' | 'normal' | 'done' | 'cancelled'
+  days_left: number | null
+  overdue_days: number
+  /** 到期展示（后端按同一个「今天」算好，前端直接显示，不再用 new Date() 重算） */
+  due_class: 'neg' | 'warn' | 'accent' | 'done' | 'muted' | string
+  due_text: string
+  due_class_text: string
+  source?: {
+    kind: string
+    report_id: number | null
+    observation_id: number | null
+    message_id: number | null
+    item_code: string
+    baseline_value: string
+    /** 来源依据展示：来源报告日期/类型 + 来源指标（项目名/数值/单位/参考区间/异常箭头） */
+    report_date?: string
+    report_type?: string
+    item_name?: string
+    value_raw?: string
+    unit?: string
+    ref_text?: string
+    flag?: string
+  } | null
+  recheck?: {
+    report_id: number | null
+    observation_id: number | null
+    value: string
+    baseline: string
+  } | null
+}
+
+export type ReminderTab = 'all' | 'overdue' | 'soon' | 'open' | 'done' | 'cancelled'
+
+export interface ReminderPage {
+  items: ReminderRow[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+  counts: Record<string, number>
+}
+
+/** 成员主页「关键指标」摘要：后端 SQL 取最近一次体检 + 筛选/搜索/截断，前端不 filter/sort/slice */
+export interface LatestMetricItem {
+  id: number
+  item_code: string
+  item_name: string
+  value_raw: string
+  value_num: number | null
+  unit: string
+  ref_low: number | null
+  ref_high: number | null
+  ref_text: string
+  flag: string
+  measured_at: string
+}
+
+export interface LatestMetrics {
+  measured_at: string
+  total: number
+  abnormal: number
+  counts: Record<string, number>
+  total_filtered: number
+  items: LatestMetricItem[]
+}
+
+export async function latestMetricsSummary(params: { member_id: number; tab?: 'all' | 'abn'; q?: string; limit?: number }): Promise<LatestMetrics> {
+  const qs = new URLSearchParams()
+  qs.set('member_id', String(params.member_id))
+  if (params.tab) qs.set('tab', params.tab)
+  if (params.q) qs.set('q', params.q)
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<LatestMetrics>(`/observations/latest-summary?${qs.toString()}`)
+}
+
+/** 待校对报告摘要（家庭总览「待校对」待办用）：后端 SQL 统计 + 取前 N 份，前端不截取 */
+export interface PendingReportItem {
+  id: number
+  member_id: number
+  member_name: string
+  original_name: string
+  created_at: string | null
+}
+
+export interface PendingReportSummary {
+  total: number
+  items: PendingReportItem[]
+}
+
+export async function pendingReportSummary(params: { member_id?: number; limit?: number } = {}): Promise<PendingReportSummary> {
+  const qs = new URLSearchParams()
+  if (params.member_id) qs.set('member_id', String(params.member_id))
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<PendingReportSummary>(`/reports/pending-summary?${qs.toString()}`)
+}
+
+/** 需要关注条目（家庭总览 / 成员主页卡片用）：后端 SQL 汇总，前端不计数、不截断 */
+export interface AttentionItem {
+  member_id: number
+  member_name: string
+  item_code: string
+  item_name: string
+  value_raw: string
+  unit: string
+  flag: string
+  flag_text: string
+  arrow: string
+  ref_text: string
+  measured_at: string
+  severity: 'high' | 'mild'
+  severity_text: string
+}
+
+export interface AttentionSummary {
+  total: number
+  items: AttentionItem[]
+}
+
+/** 需要关注摘要：不传 member_id = 全家（家庭总览）；传 member_id = 只看该成员（成员主页） */
+export async function attentionSummary(params: { member_id?: number; limit?: number } = {}): Promise<AttentionSummary> {
+  const qs = new URLSearchParams()
+  if (params.member_id) qs.set('member_id', String(params.member_id))
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<AttentionSummary>(`/observations/attention?${qs.toString()}`)
+}
+
+/** 按成员统计需要关注项数 + 最严重一条（家庭总览成员卡「N 项需关注 / 最重要：xxx」用） */
+export interface AttentionMemberCount {
+  count: number
+  top_item: string
+  latest_report_date: string
+}
+
+export async function attentionMemberCounts(): Promise<Record<string, AttentionMemberCount>> {
+  return api<Record<string, AttentionMemberCount>>('/observations/attention/member-counts')
+}
+
+/** 复查提醒摘要（家庭总览 / 成员主页卡片用）：后端 SQL 统计 + 排序取前 N 条，前端不计数、不截断 */
+export interface ReminderSummary {
+  total: number
+  overdue: number
+  soon: number
+  items: ReminderRow[]
+}
+
+export async function reminderSummary(params: { member_id?: number; limit?: number } = {}): Promise<ReminderSummary> {
+  const qs = new URLSearchParams()
+  if (params.member_id) qs.set('member_id', String(params.member_id))
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<ReminderSummary>(`/reminders/summary?${qs.toString()}`)
+}
+
+/** 按成员统计提醒条数（成员管理「条复查」用，避免受分页 50 条截断） */
+export async function reminderMemberCounts(): Promise<Record<string, number>> {
+  return api<Record<string, number>>('/reminders/member-counts')
+}
+
+/** 复查管理列表（服务端筛选 + 排序 + 分页） */
+export async function listReminderPage(params: {
+  tab?: ReminderTab
+  member_id?: number
+  q?: string
+  page?: number
+  page_size?: number
+}): Promise<ReminderPage> {
+  const qs = new URLSearchParams()
+  if (params.tab) qs.set('tab', params.tab)
+  if (params.member_id) qs.set('member_id', String(params.member_id))
+  if (params.q) qs.set('q', params.q)
+  if (params.page) qs.set('page', String(params.page))
+  if (params.page_size) qs.set('page_size', String(params.page_size))
+  return api<ReminderPage>(`/reminders?${qs.toString()}`)
+}
+
+/** 按异常生成复查提醒（后端返回 created + skipped） */
+export async function autoRemindersFor(memberId: number): Promise<{ created: Reminder[]; skipped: { item_name: string; reason: string }[] }> {
+  return api<{ created: Reminder[]; skipped: { item_name: string; reason: string }[] }>(`/reminders/auto?member_id=${memberId}`, { method: 'POST' })
+}
+
+/** 上传复查报告（与「常规体检」同一条异步快车道，只是 mode=recheck：标题按内容归类 + 解析后自动匹配待复查项） */
+export async function uploadRecheckAsync(memberId: number, file: File): Promise<{ report_id: number; record: HealthRecord | null; job_stage: string }> {
+  const fd = new FormData()
+  fd.append('member_id', String(memberId))
+  fd.append('file', file)
+  fd.append('mode', 'recheck')
+  return api<{ report_id: number; record: HealthRecord | null; job_stage: string }>('/reports/checkup-async', { method: 'POST', body: fd })
 }
 
 export interface GrowthPoint {
@@ -415,6 +640,14 @@ export async function listTimeline(params: {
   return api<import('./components/timeline/types').TimelineList>(`/timeline${suffix}`)
 }
 
+/** 成员主页「健康历程」卡片：后端 SQL 取最近 limit 条 + 总数（前端不截取） */
+export async function listTimelineRecent(params: { member_id: number; limit?: number }): Promise<import('./components/timeline/types').TimelineList> {
+  const qs = new URLSearchParams()
+  qs.set('member_id', String(params.member_id))
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<import('./components/timeline/types').TimelineList>(`/timeline/recent?${qs.toString()}`)
+}
+
 // ── v0.3.0 用药记录（FR-MED）──────────────────────────────
 export interface Medication {
   id: number
@@ -438,6 +671,34 @@ export interface Medication {
   course_title: string
   symptoms: string
   episode_id: number | null
+}
+
+/** 用药摘要（成员主页「最近用药」卡片用）：后端统计 total / 在吃条数 + 排序取前 N 条 */
+/** 「最近用药」卡片的一组：一次病程（或一组独立用药）下用的药 */
+export interface MedicationEventItem {
+  record_id: number | null
+  kind: string
+  kind_label: string
+  title: string
+  start_date: string | null
+  end_date: string | null
+  course_count: number          // 该病程总用药条数（不受 limit 截断）
+  meds: Medication[]            // 最多 limit 个药
+  med_names: string[]
+}
+
+export interface MedicationSummary {
+  total: number
+  ongoing: number
+  events: MedicationEventItem[]   // 按病程分组的前 N 组
+  event_total: number             // 分组总数（不受 limit 截断）
+}
+
+export async function medicationSummary(params: { member_id: number; limit?: number }): Promise<MedicationSummary> {
+  const qs = new URLSearchParams()
+  qs.set('member_id', String(params.member_id))
+  if (params.limit) qs.set('limit', String(params.limit))
+  return api<MedicationSummary>(`/medications/summary?${qs.toString()}`)
 }
 
 export interface MedicationParseResult {

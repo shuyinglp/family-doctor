@@ -19,6 +19,7 @@ from ..schemas import (
     MedicationOut,
     MedicationParseResult,
     MedicationStop,
+    MedicationSummaryOut,
     MedicationUpdate,
 )
 from ..services import medication as med_svc
@@ -72,6 +73,92 @@ async def parse_photo(member_id: int = Form(...), file: UploadFile = File(...), 
 
 
 # ─────────────────────────── 用药 CRUD ───────────────────────────
+
+@router.get("/summary", response_model=MedicationSummaryOut)
+def medication_summary(
+    member_id: int,
+    limit: int = 5,
+    db: Session = Depends(get_db),
+):
+    """成员主页「最近用药」卡片：按病程（健康记录）分组，后端统计 + 排序取前 limit 组。
+
+    - 分组：record_id 相同的药归一组（一次生病/慢病）；record_id 为空的药归「独立用药」组。
+    - 组内：药按 ongoing 优先、start_date 倒序、id 倒序；每组最多返回 limit 个药（meds），
+      course_count = 该组总用药数（不受 limit 截断，前端「+N 种」用）。
+    - 组间排序：进行中（任一种药 ongoing）在前 → 组起始日期（病程 start_date 或组内最早用药 start_date）倒序 → record_id 倒序。
+    - total = 用药总条数；ongoing = 在吃条数；event_total = 分组总数（不受 limit 截断）。
+    """
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    limit = max(1, min(50, limit or 5))
+    all_rows = db.query(Medication).filter(Medication.member_id == member_id).all()
+    status_of = {m.id: med_svc.effective_status(m) for m in all_rows}
+    total = len(all_rows)
+    ongoing = sum(1 for s in status_of.values() if s == "ongoing")
+
+    # 按 record_id 分组（None = 独立用药组）
+    groups: dict[int | None, list[Medication]] = {}
+    for m in all_rows:
+        groups.setdefault(m.record_id, []).append(m)
+
+    records: dict[int, HealthRecord] = {}
+    rec_ids = [rid for rid in groups if rid is not None]
+    if rec_ids:
+        records = {r.id: r for r in db.query(HealthRecord).filter(HealthRecord.id.in_(rec_ids)).all()}
+
+    _KIND_LABEL = {"sick": "日常生病", "checkup": "常规体检", "chronic": "长期疾病"}
+
+    def _med_sort_key(m: Medication):
+        return (
+            0 if status_of[m.id] == "ongoing" else 1,
+            -(m.start_date.toordinal() if m.start_date else 0),
+            -m.id,
+        )
+
+    def _group_start(rid: int | None, meds: list[Medication]) -> date:
+        """组起始日期：优先病程 start_date，其次组内最早用药 start_date。"""
+        rec = records.get(rid) if rid is not None else None
+        if rec is not None and rec.start_date:
+            return rec.start_date
+        ds = [m.start_date for m in meds if m.start_date]
+        return min(ds) if ds else date.min
+
+    def _group_ongoing(meds: list[Medication]) -> bool:
+        return any(status_of[m.id] == "ongoing" for m in meds)
+
+    ordered_groups = sorted(
+        groups.items(),
+        key=lambda kv: (
+            0 if _group_ongoing(kv[1]) else 1,
+            -_group_start(kv[0], kv[1]).toordinal(),
+            -(kv[0] or 0),
+        ),
+    )
+    event_total = len(ordered_groups)
+
+    events: list[dict] = []
+    for rid, meds in ordered_groups[:limit]:
+        meds_sorted = sorted(meds, key=_med_sort_key)
+        rec = records.get(rid) if rid is not None else None
+        events.append({
+            "record_id": rid,
+            "kind": rec.kind if rec else "",
+            "kind_label": _KIND_LABEL.get(rec.kind, "") if rec else "",
+            "title": (rec.title if rec else "") or "",
+            "start_date": rec.start_date.isoformat() if (rec and rec.start_date) else None,
+            "end_date": rec.end_date.isoformat() if (rec and rec.end_date) else None,
+            "course_count": len(meds_sorted),
+            "meds": [_med_out(db, m) for m in meds_sorted[:limit]],
+            "med_names": [m.name for m in meds_sorted[:limit]],
+        })
+
+    return MedicationSummaryOut(
+        total=total,
+        ongoing=ongoing,
+        events=events,
+        event_total=event_total,
+    )
+
 
 @router.get("", response_model=list[MedicationOut])
 def list_medications(

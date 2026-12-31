@@ -18,9 +18,31 @@ from ..schemas import (
 from ..services.timeline import (
     episode_candidates,
     query_nodes,
+    query_total,
 )
 
 router = APIRouter(prefix="/timeline", tags=["timeline"])
+
+
+@router.get("/recent", response_model=TimelineListOut)
+def recent_timeline(
+    member_id: int | None = None,
+    limit: int = 5,
+    db: Session = Depends(get_db),
+):
+    """成员主页「健康历程」卡片：后端 SQL 取最近 limit 条 + 总数（前端不截取）。
+
+    与 /timeline 同口径（HealthRecord 为唯一数据源、按日期倒序），只是把 limit 下推到 SQL 并单独返回 total。
+    """
+    if member_id is None:
+        raise HTTPException(status_code=422, detail="member_id 必填")
+    if db.get(Member, member_id) is None:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    if limit < 1 or limit > 50:
+        raise HTTPException(status_code=422, detail="limit: 取值范围 1~50")
+    total = query_total(db, {"member_id": member_id})
+    nodes = query_nodes(db, {"member_id": member_id, "limit": limit})
+    return TimelineListOut(total=total, nodes=nodes)
 
 
 @router.get("", response_model=TimelineListOut)
@@ -74,7 +96,18 @@ def list_events(
         },
     )
     # view 由前端消费（grouped/flat），仅改变展示，不改变本接口返回的数据。
-    return TimelineListOut(total=len(nodes), nodes=nodes)
+    # total = 符合过滤条件的节点总数（不受 limit 截断），前端「共 N 条」直接用
+    total = query_total(
+        db,
+        {
+            "member_id": member_id,
+            "record_kind": record_kind,
+            "node_id": None,
+            "date_from": date_from,
+            "date_to": date_to,
+        },
+    )
+    return TimelineListOut(total=total, nodes=nodes)
 
 
 @router.get("/episode-candidates")

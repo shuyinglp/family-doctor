@@ -354,6 +354,108 @@ def _approx_equal(a: float | None, b: float | None) -> bool:
     return abs(a - b) < 1e-9
 
 
+def _abnormal_item_row(code: str, items: list[Observation], dates: list[date], report_date: dict[int, date],
+                      label: str, dim: str) -> dict[str, Any] | None:
+    """单个异常指标（不在 _KEY_ITEMS 白名单里）→ 组装成和 KeyRow 同结构的一行（带完整历史 cell）。"""
+    per_date: dict[date, list[Observation]] = {}
+    for o in items:
+        if o.report_id is None:
+            if o.measured_at is not None:
+                per_date.setdefault(o.measured_at, []).append(o)
+            continue
+        d = report_date.get(o.report_id)
+        if d is None:
+            continue
+        per_date.setdefault(d, []).append(o)
+    if not per_date:
+        return None
+
+    # 同一天多次（例如手动测量 + 报告各一条）→ 取最后一条（最近录入），不判「不可比」：
+    # 不能因为同一天多条就漏掉其中一个异常值（总览/成员主页只认「最新一次」）。
+    cells: list[dict] = []
+    incomparable_reason = ""
+    values_by_date: dict[date, tuple[float | None, str, str]] = {}
+    for d in dates:
+        day_items = per_date.get(d, [])
+        if not day_items:
+            cells.append({"date": d.isoformat(), "value": None, "unit": "", "flag": "", "multiple": False, "raw_flag": ""})
+            continue
+        day_items = sorted(day_items, key=lambda x: (x.id or 0))
+        it = day_items[-1]
+        unit = it.unit or ""
+        value = it.analysis_value if it.analysis_value is not None else it.value_num
+        u = it.analysis_unit if it.analysis_unit else unit
+        raw_flag = it.flag or "unknown"
+        if raw_flag in ("", "unknown"):
+            backfilled = _resolve_flag_from_ref(it)
+            if backfilled:
+                raw_flag = backfilled
+        cells.append({"date": d.isoformat(), "value": round(value, 4) if value is not None else None,
+                      "unit": u, "flag": raw_flag, "multiple": False, "raw_flag": it.flag or "unknown"})
+        values_by_date[d] = (value, u, it.flag or "")
+
+    units = {c["unit"] for c in cells if c["value"] is not None}
+    if len(units) > 1 and not incomparable_reason:
+        incomparable_reason = f"单位不一致（{' / '.join(sorted(units))}）"
+
+    valued = [(d, values_by_date[d][0]) for d in dates if d in values_by_date]
+    direction, delta = "", None
+    if len(valued) >= 2 and not incomparable_reason:
+        a, b = valued[0][1], valued[-1][1]
+        if a is not None and b is not None:
+            delta = round(b - a, 4)
+            direction = "up" if delta > 0 else "down" if delta < 0 else "flat"
+
+    abn = any(c["flag"] in ("high", "low") for c in cells)
+    if not abn:
+        return None
+    latest_items = per_date[max(per_date.keys())]
+    latest_item = latest_items[0]
+    return {
+        "code": code, "label": label, "item_name": latest_item.item_name or label,
+        "dim": dim, "category": latest_item.category or "",
+        "unit": latest_item.analysis_unit or latest_item.unit or "",
+        "cells": cells,
+        "direction": direction, "delta": delta,
+        "abnormal": True,
+        "kind": "incomparable" if incomparable_reason else "comparable",
+        "reason": incomparable_reason,
+        "reference": latest_item.ref_text or "",
+        "ref_low": _to_ref(latest_item.ref_low, latest_item, latest_item.analysis_unit),
+        "ref_high": _to_ref(latest_item.ref_high, latest_item, latest_item.analysis_unit),
+    }
+
+
+def _build_abnormal_rows(obs: list[Observation], dates: list[date], report_date: dict[int, date],
+                         key_rows: list[dict]) -> list[dict]:
+    """综合报告「异常指标提醒」：白名单内（沿用关键指标行）+ 白名单外（全部异常指标）合并。
+
+    口径与总览/成员主页的「需要关注」一致：只认 flag ∈ {high, low}、按 item_code 去重；
+    但这里是「该成员所有异常指标」的完整历史列表（每项带全部历史 cell），不受 _KEY_ITEMS 限制。
+    """
+    out: list[dict] = [r for r in key_rows if r["abnormal"]]
+    # 已经被白名单覆盖的 code（沿用关键指标行，不重复）
+    covered = {r["code"] for r in key_rows}
+    by_code: dict[str, list[Observation]] = {}
+    for o in obs:
+        by_code.setdefault(o.item_code or "", []).append(o)
+    for code, items in by_code.items():
+        if not code or code in covered:
+            continue
+        # 同名异码/杂质规则：UREA 剔除呼气试验（与关键指标表同口径）
+        if code == "UREA":
+            items = [it for it in items if "呼气" not in (it.item_name or "") and "DOB" not in (it.unit or "").upper()]
+        labels = [it.item_name for it in items if it.item_name]
+        label = labels[0] if labels else code
+        dim = items[0].category or "其他"
+        row = _abnormal_item_row(code, items, dates, report_date, label, dim)
+        if row is not None:
+            out.append(row)
+    # 排序：最近的异常在前（按最后一个 cell 的 flag 是否异常，再按 code）
+    out.sort(key=lambda r: (0 if (r["cells"] and r["cells"][-1]["flag"] in ("high", "low")) else 1, r["code"]))
+    return out
+
+
 def build_key_metrics_changes(db: Session, member_id: int, *, include_manual: bool = True) -> dict[str, Any]:
     """关键指标在各次体检里的变化（综合对比表数据源）。
 
@@ -518,8 +620,10 @@ def build_key_metrics_changes(db: Session, member_id: int, *, include_manual: bo
         ))
 
     rows.sort(key=lambda r: r["code"])
-    # 异常指标（任一期 flag 为 high/low）——每项都带完整历史 cell，供前端「异常指标历史」提醒
-    abnormal_rows = [r for r in rows if r["abnormal"]]
+    # 异常指标（任一期 flag 为 high/low）——每项都带完整历史 cell，供前端「异常指标历史」提醒。
+    # v0.3.7：不再受 _KEY_ITEMS 白名单限制 —— 白名单外的异常指标（如 NEUT_PCT 等）也要能出现在
+    #         综合报告的「异常指标提醒」里，口径与总览/成员主页的「需要关注」保持一致。
+    abnormal_rows = _build_abnormal_rows(obs, dates, report_date, rows)
     return {
         "dates": [d.isoformat() for d in dates],
         "rows": rows,

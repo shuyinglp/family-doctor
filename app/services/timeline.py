@@ -349,6 +349,33 @@ def _episode_type_of(rec: HealthRecord) -> str:
     return "illness"
 
 
+def _records_query(db: Session, filters: dict[str, Any]):
+    """按过滤条件取 HealthRecord 查询对象（query_nodes / query_total 共用，保证口径一致）。"""
+    q_stmt = db.query(HealthRecord)
+    member_id = filters.get("member_id")
+    if member_id is not None:
+        q_stmt = q_stmt.filter(HealthRecord.member_id == member_id)
+    node_id = filters.get("node_id")
+    if node_id is not None:
+        q_stmt = q_stmt.filter(HealthRecord.id == node_id)
+    date_from = filters.get("date_from")
+    if date_from is not None:
+        q_stmt = q_stmt.filter(HealthRecord.start_date >= date_from)
+    date_to = filters.get("date_to")
+    if date_to is not None:
+        q_stmt = q_stmt.filter(HealthRecord.start_date <= date_to)
+    record_kind = filters.get("record_kind")
+    if record_kind in ("sick", "checkup", "chronic"):
+        q_stmt = q_stmt.filter(HealthRecord.kind == record_kind)
+    return q_stmt
+
+
+def query_total(db: Session, filters: dict[str, Any] | None = None) -> int:
+    """时间线节点总数（与 query_nodes 同口径，不受 limit 截断）。"""
+    filters = filters or {}
+    return int(_records_query(db, filters).count())
+
+
 def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[TimelineNodeOut]:
     """健康时间线（DB-06 阶段 A）：**以 HealthRecord 为唯一数据源**。
 
@@ -359,26 +386,15 @@ def query_nodes(db: Session, filters: dict[str, Any] | None = None) -> list[Time
     """
     filters = filters or {}
 
-    q_stmt = db.query(HealthRecord)
-    member_id = filters.get("member_id")
-    if member_id is not None:
-        q_stmt = q_stmt.filter(HealthRecord.member_id == member_id)
+    # 过滤条件统一走 _records_query（与 query_total 同口径）：member_id / node_id / date_from / date_to / record_kind
+    q_stmt = _records_query(db, filters)
     record_kind = filters.get("record_kind")
-    node_id = filters.get("node_id")
-    if node_id is not None:
-        q_stmt = q_stmt.filter(HealthRecord.id == node_id)
-    date_from = filters.get("date_from")
-    if date_from is not None:
-        q_stmt = q_stmt.filter(HealthRecord.start_date >= date_from)
-    date_to = filters.get("date_to")
-    if date_to is not None:
-        q_stmt = q_stmt.filter(HealthRecord.start_date <= date_to)
     limit = int(filters.get("limit") or 200)
     records = list(
         q_stmt.order_by(
             func.coalesce(HealthRecord.start_date, HealthRecord.created_at).desc(),
             HealthRecord.id.desc(),
-        ).all()
+        ).limit(limit).all()
     )
 
     rec_ids = [r.id for r in records]

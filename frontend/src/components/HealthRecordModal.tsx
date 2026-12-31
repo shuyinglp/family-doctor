@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useExit } from '../hooks/useExit'
+import ConfirmModal, { type SystemModalSpec } from './ConfirmModal'
 import {
   attachReportToRecord,
   createHealthRecord,
@@ -78,6 +79,7 @@ export default function HealthRecordModal({
   const [subType, setSubType] = useState<SubType>('medication')
   const [savedTip, setSavedTip] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sysModal, setSysModal] = useState<SystemModalSpec | null>(null)
   const [err, setErr] = useState('')
   const [createdRecord, setCreatedRecord] = useState<HealthRecord | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -369,7 +371,7 @@ export default function HealthRecordModal({
     setErr('')
     // 选了报告但未点 ✓ 确认上传 → 提示用户先确认上传，不创建记录、不保存
     if (hasUnconfirmedReport()) {
-      window.alert('已选择的报告未确认上传，请先点 ✓ 确认上传')
+      setSysModal({ kind: 'alert', title: '报告尚未确认上传', message: '已选择的报告未确认上传，请先点 ✓ 确认上传。' })
       return null
     }
     setBusy(true)
@@ -517,7 +519,7 @@ export default function HealthRecordModal({
             <button className={`hr-bigcard ${kind === 'chronic' ? 'on' : ''}`} onClick={() => pickKind('chronic')}>
               <span className="hr-big-ic">💊</span>
               <span className="hr-big-t">长期性疾病</span>
-              <span className="hr-big-d">慢性病，一直跟着人走，不设结束日期：长期吃的药都挂在它下面。时间线顶部固定展示。</span>
+              <span className="hr-big-d">慢性病，一直跟着人走，不设结束日期：长期吃的药都挂在它下面。健康记录顶部固定展示。</span>
               <span className="hr-big-ex">例：高血压 · 糖尿病 · 高血脂 · 甲减</span>
             </button>
           </div>
@@ -546,7 +548,7 @@ export default function HealthRecordModal({
           {!recordId && <div className="hr-newblock">
             <div className="hr-newblock-head">
               <span className="hr-big-t">新建一条{kind === 'sick' ? '日常生病' : kind === 'checkup' ? '常规体检' : '长期性疾病'}</span>
-              <span className="hr-mini">字段与下方「健康记录管理 → 编辑」完全一致，一次填完整</span>
+              <span className="hr-mini">字段与下方「健康记录 → 编辑」完全一致，一次填完整</span>
             </div>
             <div className="hr-form-grid2">
               <div className="hr-field"><label>{kind === 'sick' ? '生病名称' : kind === 'checkup' ? '体检名称' : '长期性疾病名称'}</label>
@@ -775,5 +777,6 @@ export default function HealthRecordModal({
               : <button className="hr-btn hr-btn-accent" disabled={locked} onClick={() => { onDone(); onClose() }}>完成</button>))}
       </div>
     </div>
+    <ConfirmModal spec={sysModal} onClose={() => setSysModal(null)} />
   </div>
 }

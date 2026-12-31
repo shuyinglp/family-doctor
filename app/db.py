@@ -36,6 +36,15 @@ _ADDED_COLUMNS = (
     # v0.3.1：住院起止日期（一次生病可只住院其中一段时间）
     ("health_records", "hospital_start_date", "DATE"),
     ("health_records", "hospital_end_date", "DATE"),
+    # v0.3.7 复查管理：提醒来源与复查闭环字段
+    ("reminders", "source_kind", "VARCHAR(16) NOT NULL DEFAULT 'manual'"),
+    ("reminders", "source_observation_id", "INTEGER"),
+    ("reminders", "source_report_id", "INTEGER"),
+    ("reminders", "baseline_value", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("reminders", "recheck_observation_id", "INTEGER"),
+    ("reminders", "recheck_report_id", "INTEGER"),
+    ("reminders", "recheck_value", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("reminders", "closed_at", "DATETIME"),
 )
 
 

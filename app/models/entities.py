@@ -216,9 +216,20 @@ class Reminder(Base):
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # open / done / cancelled
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
     # v5.1：来源聊天消息（由医生建议一键转成）；同一消息重复点击时幂等去重
     source_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # v0.3.7 复查管理：来源（manual / auto / chat / report）与依据（来源指标 / 来源报告 / 基线值）
+    source_kind: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    source_observation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_report_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    baseline_value: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # v0.3.7 复查闭环：复查结果（新报告的指标 / 复查报告 / 复查值）
+    recheck_observation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recheck_report_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recheck_value: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ModelConfig(Base):
