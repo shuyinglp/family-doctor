@@ -280,9 +280,8 @@ a:hover{text-decoration:underline}
 .trend-search .icon{width:16px;height:16px;color:var(--muted);flex:none}
 .trend-search .field{flex:1;min-width:0}
 .trend-item-list{max-height:340px;overflow:auto}
-.tl-search{display:flex;align-items:center;gap:6px;position:relative}
-.tl-search .icon{width:15px;height:15px;color:var(--muted);flex:none}
-.tl-search .field{width:190px;padding-right:24px}
+.tl-search{flex:0 0 240px;min-width:240px}
+.tl-search .field{width:100%;min-width:0}
 .tl-search-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);font-size:15px;cursor:pointer;line-height:1}
 
 /* ── Upload ──────────────────────────────────────────────────────── */

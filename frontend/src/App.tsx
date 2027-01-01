@@ -3082,7 +3082,11 @@ export default function App() {
         <button className="btn sm accent hr-add-btn" onClick={() => { setHrPreselect(null); setHrEditId(null); setHrModalOpen(true) }}><Icon name="plus" />增加健康记录</button>
       </div>
       <div className="tl-viewbar">
-        <div className="tl-search"><input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标、药名" aria-label="搜索健康历程" />{tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}</div>
+        <div className="fm-search tl-search" style={{ minWidth: 240 }}>
+          <span className="ic"><Icon name="search" /></span>
+          <input className="field" value={tlQuery} onChange={(e) => setTlQuery(e.target.value)} placeholder="搜索事件、医院、指标、药名" aria-label="搜索健康历程" />
+          {tlQuery && <button className="tl-search-clear" onClick={() => setTlQuery('')} title="清除搜索">×</button>}
+        </div>
         <select className="field" aria-label="健康历程类型" value={tlKind} onChange={(e) => setTlKind(e.target.value as '' | 'sick' | 'checkup' | 'chronic')}>
           <option value="">全部健康历程</option>
           <option value="sick">日常生病</option>
