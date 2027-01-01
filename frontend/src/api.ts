@@ -302,6 +302,53 @@ export interface VisitPlan {
   sick_medications?: { id: number; name: string; dose: string; freq: string; days: number | null; start: string | null; kind: string; course: string }[]
 }
 
+/** v0.3.8：就诊资料单确定性聚合（报告 = 唯一事实源，零 LLM） */
+export interface VisitPack {
+  member: {
+    id: number
+    name: string
+    relation: string
+    gender: string
+    age: number | null
+    birth_date: string | null
+    allergies: string
+    chronic: string[]
+    surgery: string[]
+  }
+  default_date: string
+  purpose_candidates: string[]
+  purpose_basis: {
+    latest_report_date: string
+    latest_report_id: number | null
+    abnormal: { name: string; val: string; unit: string; date: string; report_id: number | null }[]
+    reminders: { text: string; due: string }[]
+    findings: string[]
+  }
+  due: {
+    id: number; text: string; due: string; src: string; baseline: string
+    /** 依据标签（后端按档案事实确定性推导，如「对应 473 μmol/L ↑」「与「血清尿酸偏高复查」同指标重复」） */
+    reason: string
+    dup: boolean
+    firstText: string
+  }[]
+  metrics: {
+    id: string; name: string; val: string; unit: string; flag: string; ref: string
+    pos: number; trend: string; shortTrend: string; date: string
+    /** 偏差幅度：超上限 / 低于下限多少（如「超上限 45」）；无参考区间时为空串 */
+    size?: string
+    report_id: number | null; page_no: number | null
+  }[]
+  findings: {
+    id: number; name: string; kind: string; organ: string; src: string
+    date: string; report_id: number; page_no: number | null
+    /** 依据标签（与指标同义 / 复查到期月份）；无则为空串，前端不显示标签 */
+    reason?: string
+  }[]
+  reports: { id: number; name: string; date: string; hospital: string; pages: number }[]
+  meds: { id: number; name: string; dose: string; freq: string; start: string; kind: string; course: string }[]
+  questions: { id: string; text: string; on: boolean; from: string }[]
+}
+
 /** v5.1：从对话整理出的就诊摘要（就诊准备页可编辑/打印） */
 export interface VisitDigest {
   member_name: string

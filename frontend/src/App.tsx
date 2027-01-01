@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import ReportViewer from './components/ReportViewer'
@@ -49,7 +49,7 @@ import {
   type SummaryContent,
   type TrendPoint,
   type VisitDigest,
-  type VisitPlan,
+  type VisitPack,
   type WearableReading,
   type UpdateStatus,
   checkUpdate,
@@ -940,6 +940,84 @@ function MetricChangeGrid({ km, dates, onPick }: { km: KeyMetrics; dates: string
   </div>
 }
 
+// ── v0.3.8 就诊资料单：本地草稿（只存选择与意图，不存健康结论） ─────────
+const VP_DRAFT_KEY = 'visit-pack-draft-b1-r3'
+interface VpDraft {
+  memberId: number
+  date: string
+  hosp: string
+  dept: string
+  purpose: string
+  purposeEdited: boolean
+  purposeCandidateIdx: number
+  on: {
+    due: Record<string, boolean>
+    metrics: Record<string, boolean>
+    findings: Record<string, boolean>
+    reports: Record<string, boolean>
+    meds: Record<string, boolean>
+  }
+  questions: { id: string; text: string; on: boolean; from: string }[]
+}
+
+/** 复查提醒是否同指标重复（后端已算好；老数据） */
+const dueIsDup = (d: VisitPack['due'][number]) => d.dup === true
+
+/** 非数值发现默认勾选：排除与指标同义及解析残缺项，优先影像/胆囊/脂肪肝类 */
+function vpFindingPick(pack: VisitPack) {
+  const eligible = (name: string) => !/血脂异常|尿酸偏高|屈光不正/.test(name)
+  const priority = (name: string) => (/肺结节|脂肪肝|胆囊|息肉/.test(name) ? 0 : 1)
+  let picked = 0
+  const map = new Map<number, boolean>()
+  pack.findings.forEach((f) => {
+    const pick = eligible(f.name) && priority(f.name) === 0 && picked < 3
+    if (pick) picked += 1
+    map.set(f.id, pick)
+  })
+  return map
+}
+
+function buildVpDraft(pack: VisitPack): VpDraft {
+  const on: VpDraft['on'] = { due: {}, metrics: {}, findings: {}, reports: {}, meds: {} }
+  // 默认取最近到期 2 条 + 影像随访类；同指标重复的不选
+  let normalIdx = 0
+  pack.due.forEach((d) => {
+    const dup = dueIsDup(d)
+    const pick = !dup && (/肺结节|CT|影像/.test(d.text) || normalIdx < 2)
+    if (!dup) normalIdx += 1
+    on.due[String(d.id)] = pick
+  })
+  pack.metrics.forEach((m, i) => { on.metrics[m.id] = i < 4 })
+  const fPick = vpFindingPick(pack)
+  pack.findings.forEach((f) => { on.findings[String(f.id)] = fPick.get(f.id) === true })
+  pack.reports.forEach((r, i) => { on.reports[String(r.id)] = i === 0 })
+  pack.meds.forEach((m) => { on.meds[String(m.id)] = true })
+  return {
+    memberId: pack.member.id,
+    date: pack.default_date,
+    hosp: '',
+    dept: '',
+    purpose: pack.purpose_candidates[0] || '',
+    purposeEdited: false,
+    purposeCandidateIdx: 0,
+    on,
+    questions: pack.questions.map((q, i) => ({ ...q, on: i < 3 })),
+  }
+}
+
+function loadVpDraft(pack: VisitPack): VpDraft {
+  try {
+    const raw = localStorage.getItem(VP_DRAFT_KEY)
+    if (raw) {
+      const d = JSON.parse(raw) as VpDraft
+      if (d && d.memberId === pack.member.id && d.on && Array.isArray(d.questions)) return d
+    }
+  } catch {
+    // 草稿损坏时按档案事实重建
+  }
+  return buildVpDraft(pack)
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>('dashboard')
   // 左侧菜单伸缩（收起后只剩 logo 与菜单图标，悬停显示菜单名）；状态记在 localStorage
@@ -1038,7 +1116,6 @@ export default function App() {
   const [activePGroup, setActivePGroup] = useState<'need' | 'done' | 'ok' | 'desc'>('need')
   const [descOpen, setDescOpen] = useState(false)
   const [proofFocusId, setProofFocusId] = useState<number | null>(null)
-  const [printSheet, setPrintSheet] = useState(false)
   const [previewDoc, setPreviewDoc] = useState<ViewDoc | null>(null)
   const [insights, setInsights] = useState<Insight[]>([])
   const [summary, setSummary] = useState<Insight | null>(null)
@@ -1086,11 +1163,15 @@ export default function App() {
   // v5.2：历史对话搜索（≥2 个字符时在会话列表上方显示命中的会话）
   const [chatQuery, setChatQuery] = useState('')
   const [chatSearchHits, setChatSearchHits] = useState<{ session_id: number | null; title: string; snippet: string; role: string }[]>([])
-  const [visitPlan, setVisitPlan] = useState<VisitPlan | null>(null)
-  const [visitDate, setVisitDate] = useState('')
-  const [department, setDepartment] = useState('')
-  const [visitChecked, setVisitChecked] = useState<number[]>([])
-  const [questionEditing, setQuestionEditing] = useState<number | null>(null)
+  // v0.3.8：就诊资料单（档案确定性聚合 + 本地草稿，进页不调 LLM）
+  const [visitPack, setVisitPack] = useState<VisitPack | null>(null)
+  const [vpDraft, setVpDraft] = useState<VpDraft | null>(null)
+  const [vpMode, setVpMode] = useState(false)
+  const [vpPurposeEditing, setVpPurposeEditing] = useState(false)
+  const [vpBasisOpen, setVpBasisOpen] = useState(false)
+  const [vpQEditing, setVpQEditing] = useState<string | null>(null)
+  const [vpPages, setVpPages] = useState<number[][]>([[]])
+  const vpMeasureRef = useRef<HTMLDivElement | null>(null)
   const [reminders, setReminders] = useState<Reminder[]>([])
   // v0.3.7 复查提醒摘要（总览 / 成员主页卡片）：后端 SQL 统计 + 排序取前 5 条，前端不计数/不截断
   const [remSummary, setRemSummary] = useState<ReminderSummary>({ total: 0, overdue: 0, soon: 0, items: [] })
@@ -1401,7 +1482,18 @@ export default function App() {
     return () => clearTimeout(t)
   }, [page, selectedMember, tlKind, tlTags.join(','), tlYear, tlQuery])
 
-  useEffect(() => { if (page === 'visit' && selectedMember) void prepareVisit() }, [page, selectedMember])
+  useEffect(() => {
+    if (page !== 'visit' || !selectedMember) return
+    let cancelled = false
+    setVisitPack(null)
+    setVpDraft(null)
+    void api<VisitPack>(`/visit/pack?member_id=${selectedMember}`).then((pack) => {
+      if (cancelled) return
+      setVisitPack(pack)
+      setVpDraft(loadVpDraft(pack))
+    }).catch((err: Error) => { if (!cancelled) setError(err.message) })
+    return () => { cancelled = true }
+  }, [page, selectedMember])
 
   // ── 家庭总览：年份 / 每日聚合 / 折线图（全部放组件顶层；renderDashboard 是普通函数，内部不能调用 hooks）──
   const dashDate = (n: TimelineNode) => (n.event_date || n.start_date || '').slice(0, 10)
@@ -1503,6 +1595,34 @@ export default function App() {
     if (visitDigest && m && visitDigest.member_name !== m.name) setVisitDigest(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMember])
+  // v0.3.8：就诊资料单全屏模式（切页或卸载时自动还原页头页尾）
+  useEffect(() => {
+    if (page === 'visit' && vpMode) document.body.classList.add('card-mode')
+    else document.body.classList.remove('card-mode')
+    return () => document.body.classList.remove('card-mode')
+  }, [page, vpMode])
+  // v0.3.8：按真实 A4 内容高度逐块测量装页，屏幕分页与打印共用同一套页边界
+  useLayoutEffect(() => {
+    if (page !== 'visit' || !visitPack || !vpDraft || !vpMeasureRef.current) return
+    const items = Array.from(vpMeasureRef.current.querySelectorAll('.m-item')) as HTMLElement[]
+    if (items.length < 2) return
+    const headH = items[0].getBoundingClientRect().height
+    const footH = items[items.length - 1].getBoundingClientRect().height
+    const secHs = items.slice(1, -1).map((el) => el.getBoundingClientRect().height)
+    const PAGE_H = 1000
+    const pages: number[][] = [[0]]
+    const used = [headH]
+    secHs.forEach((sh, i) => {
+      const last = pages.length - 1
+      if (used[last] + sh + footH > PAGE_H && pages[last].length > 1) {
+        pages.push([i + 1]); used.push(sh)
+      } else {
+        pages[last].push(i + 1); used[last] += sh
+      }
+    })
+    pages[pages.length - 1].push(secHs.length + 1)
+    setVpPages(pages)
+  }, [page, visitPack, vpDraft])
 
   async function loadHealthProfile() {
     if (!selectedMember) { setHealthProfile(null); return }
@@ -2033,58 +2153,25 @@ export default function App() {
     } catch (e) { setError((e as Error).message) }
   }
 
-  // v5.1：在就诊准备页直接「从对话生成摘要」（不跳页）
-  async function refreshDigestFromChat() {
-    if (!selectedMember) { setError('请先选择成员'); return }
-    setBusy('digest'); setError('')
+  function saveVpDraft(d: VpDraft) {
+    setVpDraft(d)
     try {
-      setVisitDigest(await api<VisitDigest>('/visit/digest', jsonInit('POST', { member_id: selectedMember })))
-      setNotice('已根据最近一次问医生对话生成就诊摘要')
-    } catch (err) { setError((err as Error).message) }
-    finally { setBusy('') }
+      localStorage.setItem(VP_DRAFT_KEY, JSON.stringify(d))
+    } catch (err) {
+      console.warn('就诊资料单草稿写入本机失败', err)
+    }
   }
 
-  // v5.1：把医生对话整理成就诊摘要，带到「就诊准备」页（可编辑、可打印）
+  // v0.3.8：问医生页显式「整理成就诊摘要」只调一次 digest，不再串调 /visit/prepare（避免进页/连调 LLM）
   async function digestToVisit() {
     if (!selectedMember) { setError('请先选择成员'); return }
     setBusy('digest'); setError('')
     try {
-      const dig = await api<VisitDigest>('/visit/digest', jsonInit('POST', { member_id: selectedMember }))
-      setVisitDigest(dig)
-      const body: { member_id: number; department?: string; extra_questions?: string[]; ignore_extra?: boolean } = { member_id: selectedMember, extra_questions: dig.questions, ignore_extra: false }
-      if (dig.department) body.department = dig.department
-      const plan = await api<VisitPlan>('/visit/prepare', jsonInit('POST', body))
-      setVisitPlan(plan); setVisitChecked(plan.reports.map((r) => r.id))
+      setVisitDigest(await api<VisitDigest>('/visit/digest', jsonInit('POST', { member_id: selectedMember })))
       setPage('visit')
-      setNotice('已从对话整理成就诊摘要，带入就诊准备')
+      setNotice('已整理对话要点，就诊资料单内容均来自健康档案')
     } catch (err) { setError((err as Error).message) }
     finally { setBusy('') }
-  }
-
-  async function prepareVisit() {
-    if (!selectedMember) { setError('请先选择成员'); return }
-    setBusy('visit')
-    try {
-      // v5.1：成员切换后刷新用 ignore_extra（保留来自对话的摘要展示，但问题清单以档案为准）
-      const body: { member_id: number; department?: string; visit_date?: string; extra_questions?: string[]; ignore_extra?: boolean } = { member_id: selectedMember, ignore_extra: true }
-      if (department) body.department = department
-      if (visitDate) body.visit_date = visitDate
-      const plan = await api<VisitPlan>('/visit/prepare', jsonInit('POST', body))
-      setVisitPlan(plan)
-      setVisitChecked(plan.reports.map((r) => r.id))
-    } catch (err) { setError((err as Error).message) }
-    finally { setBusy('') }
-  }
-
-  function addVisitQuestion() {
-    if (!visitPlan) return
-    setVisitPlan({ ...visitPlan, questions: [...visitPlan.questions, '请在此输入问题'] })
-    setQuestionEditing(visitPlan.questions.length)
-  }
-
-  function updateVisitQuestion(index: number, text: string) {
-    if (!visitPlan) return
-    setVisitPlan({ ...visitPlan, questions: visitPlan.questions.map((q, i) => i === index ? text : q) })
   }
 
   async function addReminder(e: FormEvent) {
@@ -3533,7 +3620,7 @@ export default function App() {
           <div className="success-jump">
             <button className="btn sm" onClick={() => { setSelectedMember(proofReport.member_id); setPage('trend') }}>查看指标记录</button>
             <button className="btn sm" onClick={() => { setSelectedMember(proofReport.member_id); setPage('timeline') }}>查看健康记录</button>
-            <button className="btn sm accent" onClick={() => { setSelectedMember(proofReport.member_id); setPrintSheet(false); setPage('visit') }}>生成就诊清单</button>
+            <button className="btn sm accent" onClick={() => { setSelectedMember(proofReport.member_id); setPage('visit') }}>生成就诊清单</button>
           </div>
         </div>
         <div className="card read-card">
@@ -3897,99 +3984,237 @@ export default function App() {
     </>
   }
 
-  // ── 8. 就诊准备（严格对齐原型 §924-971）────────────────────────
+  // ── 8. 就诊准备（v0.3.8 就诊资料单：主体严格按原型，全局样式以系统为准）──
   function renderVisit() {
-    const flagText = (flag: string) => flag === 'high' ? '偏高' : flag === 'low' ? '偏低' : ''
-    const changeRows = visitPlan ? visitPlan.changes.map((c) => {
-      const code = FIELD_CODES[c.item] || c.item
-      const rows = observations.filter((o) => o.item_code === code || o.item_name === c.item).sort((a, b) => a.measured_at.localeCompare(b.measured_at))
-      const first = rows[0]
-      const last = rows[rows.length - 1]
-      const firstVal = Number(first?.value_num ?? first?.value_raw)
-      const lastVal = Number(last?.value_num ?? last?.value_raw)
-      const diff = first && last && !Number.isNaN(firstVal) && !Number.isNaN(lastVal) ? lastVal - firstVal : null
-      const months = first && last ? Math.max(1, Math.round((new Date(`${last.measured_at}T00:00:00`).getTime() - new Date(`${first.measured_at}T00:00:00`).getTime()) / (1000 * 60 * 60 * 24 * 30))) : 0
-      return { c, first, last, direction: diff === null ? '平稳' : diff < 0 ? '下降' : diff > 0 ? '上升' : '平稳', months }
-    }) : []
+    if (!visitPack || !vpDraft) return <div className="card muted">正在按健康档案汇总就诊资料单…</div>
+    const pack = visitPack, draft = vpDraft, m = pack.member
+    const isOn = (k: keyof VpDraft['on'], id: number | string) => draft.on[k][String(id)] === true
+    const toggleOn = (k: keyof VpDraft['on'], id: number | string) => {
+      saveVpDraft({ ...draft, on: { ...draft.on, [k]: { ...draft.on[k], [String(id)]: !isOn(k, id) } } })
+    }
+    const patchDraft = (p: Partial<VpDraft>) => saveVpDraft({ ...draft, ...p })
+    const dueSel = pack.due.filter((x) => isOn('due', x.id))
+    const metSel = pack.metrics.filter((x) => isOn('metrics', x.id))
+    const finSel = pack.findings.filter((x) => isOn('findings', x.id))
+    const repSel = pack.reports.filter((x) => isOn('reports', x.id))
+    const medSel = pack.meds.filter((x) => isOn('meds', x.id))
+    const qsSel = draft.questions.filter((x) => x.on && x.text.trim())
+    const cnt = (n: number, tot: number) => <span className={`cnt-badge ${n > 0 ? 'on' : ''}`}>已选 {n}/{tot}</span>
+    const h = (n: string, t: string) => <h4><span className="n">{n}</span>{t}</h4>
+    const viewReport = (id: number | null) => {
+      const r = reports.find((x) => x.id === id)
+      if (r) openViewer(r)
+      else setNotice('原件未在当前档案列表中，请到报告管理查看')
+    }
+    /** 打开原件并定位到指定页（非数值发现的溯源入口） */
+    const viewReportAt = (id: number | null, page: number | null) => {
+      const r = reports.find((x) => x.id === id)
+      if (r) openViewer(r, page ?? null)
+      else setNotice('原件未在当前档案列表中，请到报告管理查看')
+    }
+
+    // A4 就诊资料单的区块（与隐藏测量容器共用同一份节点，保证屏幕分页与打印一致）
+    const head = <>
+      <div className="a4-head"><div><div className="a4-title">就诊资料单</div><div className="a4-sub">由本人健康档案生成 · 仅供就诊参考</div></div></div>
+      <div className="a4-who">
+        <span><b>{m.name}</b> · {m.gender}{m.age !== null ? ` · ${m.age} 岁` : ''}</span>
+        <span>就诊：<b>{draft.date || '未填'}</b></span>
+        <span>医院：<b>{draft.hosp || '未填'}</b></span>
+        <span>科室：<b>{draft.dept || '未填'}</b></span>
+        <span>过敏史：{m.allergies}</span>
+        <span>慢病：{m.chronic.length ? m.chronic.join('、') : '档案中无记录'}</span>
+        <span>既往手术：{m.surgery.length ? m.surgery.join('、') : '档案中无记录'}</span>
+      </div>
+      <div className="a4-sec">{h('01', '本次就诊目的')}<div className="a4-purpose">{draft.purpose || '（未填写）'}</div></div>
+    </>
+    const secs: ReactNode[] = []
+    if (dueSel.length) secs.push(<div className="a4-sec" key="due">{h('02', '本次复查待办')}<ul className="a4-list">{dueSel.map((x) => <li key={x.id}>{x.text} <span className="muted">（到期 {x.due}）</span></li>)}</ul></div>)
+    if (metSel.length || finSel.length) secs.push(<div className="a4-sec" key="metrics">{h('03', '需关注指标与发现')}
+      {metSel.length > 0 && <table className="a4-table"><thead><tr><th>项目</th><th>最近结果</th><th>参考区间</th><th>变化</th></tr></thead><tbody>{metSel.map((x) => <tr key={x.id}><td>{x.name}</td><td className={`v ${x.flag === 'low' ? 'low' : ''}`}>{x.val} {x.unit} {x.flag === 'high' ? '↑' : '↓'}</td><td className="ref">{x.ref}</td><td className="muted">{x.shortTrend || x.date}</td></tr>)}</tbody></table>}
+      {finSel.length > 0 && <div style={{ marginTop: 6 }}><b style={{ fontSize: 10.5 }}>影像 / 检查发现：</b>{finSel.map((x) => x.name).join('、')} <span className="muted">（{finSel[0].src.split(' · ')[0]} 等）</span></div>}
+    </div>)
+    if (repSel.length) secs.push(<div className="a4-sec" key="reports">{h('04', '随带报告原件')}<ul className="a4-list">{repSel.map((x) => <li key={x.id}>{x.name} · {x.date || '日期未知'} · {x.hospital}</li>)}</ul></div>)
+    if (medSel.length) {
+      const lg = medSel.filter((x) => x.kind === 'chronic'), sk = medSel.filter((x) => x.kind !== 'chronic')
+      secs.push(<div className="a4-sec" key="meds">{h('05', '当前用药（请医生核对）')}<table className="a4-table"><thead><tr><th>药名</th><th>用法</th><th>起始</th><th>归属</th></tr></thead><tbody>
+        {lg.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.dose} · {x.freq}</td><td className="ref">{x.start}</td><td>长期 · {x.course}</td></tr>)}
+        {sk.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.dose} · {x.freq}</td><td className="ref">{x.start}</td><td>生病期间 · {x.course}</td></tr>)}
+      </tbody></table></div>)
+    }
+    if (qsSel.length) secs.push(<div className="a4-sec" key="questions">{h('06', '想向医生提出的问题')}<ol className="a4-list">{qsSel.map((x) => <li key={x.id}>{x.text}</li>)}</ol></div>)
+    const foot = <div className="a4-foot"><span>数据来源：本人健康档案（报告原件唯一事实源）</span><span>不构成诊断或治疗建议</span></div>
+    const renderPiece = (idx: number) => idx === 0 ? head : idx === secs.length + 1 ? foot : secs[idx - 1]
+    const pages = vpPages.length && vpPages[0].length ? vpPages : [[0, secs.length + 1]]
+
+    const addExtraQuestions = () => {
+      const picks: string[] = []
+      const unFin = pack.findings.find((f) => !isOn('findings', f.id) && !/屈光不正/.test(f.name))
+      if (unFin) picks.push(`${unFin.name} 是否需要本次一并检查或定期随访，间隔多久？`)
+      const unDue = pack.due.find((d) => !isOn('due', d.id) && !dueIsDup(d))
+      if (unDue) picks.push(`${unDue.text} 的复查项目是否需要提前或合并到本次就诊？`)
+      const next = [...draft.questions]
+      picks.forEach((t) => { if (!next.some((q) => q.text === t)) next.push({ id: `q-extra-${Date.now()}-${next.length}`, text: t, on: true, from: '档案补充' }) })
+      patchDraft({ questions: next })
+      setNotice('已按档案未覆盖项补充提问（不调用模型）')
+    }
+
     return <>
       <div className="page-head">
-        <div><h1 className="page-title">就诊准备</h1><p className="page-sub">{visitPlan ? `${visitPlan.member_name} · ${visitPlan.department || '科室未填'} · ${visitPlan.visit_date}` : '选择成员后自动生成清单'}</p></div>
+        <div><h1 className="page-title">就诊准备<button className="fu-help" aria-label="就诊准备提示" title="就诊准备提示" onClick={() => setSysModal({ kind: 'alert', title: '就诊准备提示', message: '草稿仅保存在本机浏览器，不改动健康档案；就诊日期、医院、科室、目的与勾选均为就诊意图，指标/报告/用药/提醒始终实时取自档案。仅供就诊参考，不构成诊断或治疗建议。' })}><Icon name="help" /></button></h1><p className="page-sub">一次就诊的就诊资料单 · 所有内容取自本人健康档案，勾选与编辑即时反映在右侧资料单</p></div>
         <span className="spacer" />
-        <button className="btn" onClick={() => { setPrintSheet((v) => !v) }}><Icon name="download" />一页 A4 打印稿</button>
-        <button className="btn accent" onClick={() => void refreshDigestFromChat()} disabled={busy === 'digest'}><Icon name="message" />{busy === 'digest' ? '整理中…' : '从对话生成摘要'}</button>
+        <button className="btn" onClick={() => {
+          const fresh = buildVpDraft(pack)
+          saveVpDraft(fresh)
+          setVpPurposeEditing(false); setVpBasisOpen(false); setVpQEditing(null)
+          setNotice('已按档案事实重新汇总并重置勾选')
+        }}><svg className="icon" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 0 1-14.5 6" /><path d="M3.5 12A8.5 8.5 0 0 1 18 6" /><path d="M18 2.5V6h-3.5" /><path d="M6 21.5V18h3.5" /></svg>重新汇总</button>
       </div>
-      {/* v5.1：来自问医生对话的就诊摘要（可编辑、可加入打印稿） */}
-      {visitDigest && visitDigest.member_name === visitPlan?.member_name && <div className="card digest-card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><h2 className="card-title">来自问医生的就诊摘要</h2><span className="muted" style={{ fontSize: 12 }}>{visitDigest.member_name} · 可修改后打印给医生看</span><span className="spacer" />
-          <button className="btn sm" onClick={() => { setVisitDigest(null) }}>收起</button></div>
-        <textarea className="field digest-text" value={visitDigest.digest} onChange={(e) => setVisitDigest({ ...visitDigest, digest: e.target.value })} rows={Math.min(14, Math.max(6, visitDigest.digest.split('\n').length + 1))} />
-        <div className="digest-actions"><span className="muted" style={{ fontSize: 11 }}>内容由对话与档案生成，仅作就诊参考；不会改动档案数据</span><span className="spacer" /><button className="btn sm" onClick={() => setPage('ai')}>回到问医生</button></div>
-      </div>}
-      {printSheet && visitPlan && <div className="card print-sheet" style={{ marginBottom: 16 }}>
-        <div className="print-head"><h3>就诊准备单 · {visitPlan.member_name}</h3><div>{visitPlan.department || '科室未填'} · {visitPlan.visit_date} · 共 {visitPlan.changes.length} 项需关注指标 · 数据来源：本人健康档案</div></div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-          {(visitPlan.medications || []).length > 0 && <div style={{ gridColumn: '1 / -1' }}><h4 style={{ fontSize: 13, fontWeight: 500, margin: '0 0 8px' }}>当前用药（请医生核对）</h4><table className="table"><thead><tr><th>药名</th><th>剂量 / 频次</th><th>起止</th><th>类别 / 归属</th></tr></thead><tbody>
-            {(visitPlan.medications || []).map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''}</td><td>{m.start || '—'} ~ {m.kind === 'chronic' ? '至今' : '进行中'}</td><td>{m.kind === 'chronic' ? `长期 · ${m.course || '慢病'}` : (m.course || '生病期间')}</td></tr>)}
-          </tbody></table></div>}
-          <div><h4 style={{ fontSize: 13, fontWeight: 500, margin: '0 0 8px' }}>需关注指标</h4><table className="table"><thead><tr><th>项目</th><th>结果</th><th>参考区间</th></tr></thead><tbody>{changeRows.map(({ c }, i) => {
-            const code = FIELD_CODES[c.item] || c.item
-            const ref = observations.find((o) => o.item_code === code || o.item_name === c.item)?.ref_text || '—'
-            return <tr key={i}><td>{c.item}</td><td className="num">{c.value} {c.unit} {flagText(c.flag)}</td><td className="muted num">{ref}</td></tr>
-          })}</tbody></table></div>
-          <div><h4 style={{ fontSize: 13, fontWeight: 500, margin: '0 0 8px' }}>携带报告 · 建议问题</h4><ul className="ul-reset" style={{ fontSize: 12 }}>
-            {visitPlan.reports.filter((r) => visitChecked.includes(r.id)).map((r) => <li className="list-row" key={r.id}>{r.name} · {r.date || '日期未知'}</li>)}
-            {visitPlan.questions.map((q, i) => <li className="list-row" key={`q${i}`}>{String(i + 1).padStart(2, '0')} {q}</li>)}
-          </ul></div>
+
+      <section className="visit-meta">
+        <div className="visit-meta-grid">
+          <div className="vm-field"><label>就诊日期</label><input className="field" type="date" value={draft.date} onChange={(e) => patchDraft({ date: e.target.value })} /></div>
+          <div className="vm-field"><label>医院</label><input className="field" value={draft.hosp} placeholder="如：武汉市第一医院" onChange={(e) => patchDraft({ hosp: e.target.value })} /></div>
+          <div className="vm-field"><label>科室</label><input className="field" value={draft.dept} placeholder="如：内科 / 内分泌科" onChange={(e) => patchDraft({ dept: e.target.value })} /></div>
+          <button className="btn sm" style={{ marginBottom: 3 }} onClick={() => {
+            const idx = (draft.purposeCandidateIdx + 1) % Math.max(1, pack.purpose_candidates.length)
+            patchDraft({ purposeCandidateIdx: idx, purpose: pack.purpose_candidates[idx] || '', purposeEdited: false })
+            setVpPurposeEditing(false)
+            setNotice('已根据最近体检与复查提醒重新拟句')
+          }}>重新拟句</button>
         </div>
-        {visitDigest && visitDigest.member_name === visitPlan.member_name && <div className="print-digest"><h4 style={{ fontSize: 13, fontWeight: 500, margin: '14px 0 6px' }}>就诊摘要（来自问医生）</h4><div className="print-digest-text">{visitDigest.digest}</div></div>}
-        <p className="muted" style={{ fontSize: 11, margin: '16px 0 0', borderTop: '1px solid var(--line)', paddingTop: 8 }}>本打印稿由健康档案生成，仅供就诊参考，不构成诊断 · 可在浏览器打印对话框中选择“另存为 PDF”</p>
-        <div className="no-print" style={{ marginTop: 12 }}><button className="btn accent sm" onClick={() => window.print()}>打印 / 另存为 PDF</button></div>
-      </div>}
-      {visitPlan && <div className="two-col">
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">需携带的报告</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>已选 {visitChecked.length} / {visitPlan.reports.length}</span></div>
-            <ul className="ul-reset">{visitPlan.reports.map((r) => <li className="list-row" key={r.id}><input type="checkbox" className="cb" checked={visitChecked.includes(r.id)} onChange={(e) => setVisitChecked((ids) => e.target.checked ? [...ids, r.id] : ids.filter((id) => id !== r.id))} /><span className="grow"><span className="row-title">{r.name}</span><span className="row-sub">{r.type} · {r.date || '日期未知'}</span></span><a className="link-view" onClick={() => { const rep = reports.find((x) => x.id === r.id); if (rep) openViewer(rep) }}>查看原件</a></li>)}
-              {visitPlan.reports.length === 0 && <li className="list-row muted">该成员暂无归档报告</li>}
+        <div className="purpose-box">
+          <div className="purpose-top">
+            <span className="purpose-label">本次就诊目的</span>
+            <span className="purpose-src">{draft.purposeEdited ? '已手动修改 · 可重新拟句' : '自动拟句 · 来自最近体检与复查提醒'}</span>
+            <span className="spacer" />
+            <button className="btn sm ghost" onClick={() => setVpBasisOpen((v) => !v)}>{vpBasisOpen ? '收起依据' : '依据'}</button>
+            <button className="btn sm ghost" onClick={() => setVpPurposeEditing((v) => !v)}>{vpPurposeEditing ? '完成' : '编辑'}</button>
+          </div>
+          {vpPurposeEditing ? <textarea className="purpose-edit" rows={3} value={draft.purpose} onChange={(e) => patchDraft({ purpose: e.target.value, purposeEdited: true })} />
+            : <div className="purpose-text">{draft.purpose}</div>}
+          {vpBasisOpen && <div className="basis-box">
+            <b>这句目的是怎么拟出来的（点开可核对原件）：</b>
+            <ul>
+              {pack.purpose_basis.abnormal.length > 0 && <li>{pack.purpose_basis.latest_report_date} 体检异常：{pack.purpose_basis.abnormal.map((a) => `${a.name} ${a.val} ${a.unit}`).join('、')}
+                {pack.purpose_basis.latest_report_id && <button className="link-view" style={{ marginLeft: 6 }} onClick={() => viewReport(pack.purpose_basis.latest_report_id)}>查看原件</button>}</li>}
+              {pack.purpose_basis.reminders.length > 0 && <li>复查提醒（open）：{pack.purpose_basis.reminders.map((r) => r.text).join('、')} <button className="link-view" onClick={() => setPage('followup')}>去复查管理</button></li>}
+              {pack.purpose_basis.findings.length > 0 && <li>非数值发现（需关注）：{pack.purpose_basis.findings.join('、')}</li>}
             </ul>
-          </div>
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">建议向医生提出的问题</h2><span className="spacer" /><button className="btn sm" onClick={addVisitQuestion}><Icon name="plus" />添加</button></div>
-            <ul className="ul-reset">{visitPlan.questions.map((q, i) => <li className="list-row" key={i}><span className="num muted">{String(i + 1).padStart(2, '0')}</span>{questionEditing === i ? <input className="field" style={{ flex: 1 }} autoFocus value={q} onChange={(e) => updateVisitQuestion(i, e.target.value)} onBlur={() => setQuestionEditing(null)} onKeyDown={(e) => { if (e.key === 'Enter') setQuestionEditing(null) }} /> : <span className="grow">{q}</span>}<button className="btn sm" onClick={() => setQuestionEditing(i)}><Icon name="edit" /></button></li>)}</ul>
-          </div>
-        </div>
-        <div className="stack">
-          {(visitPlan.medications || []).length > 0 && <div className="card">
-            <div className="card-head"><h2 className="card-title">当前用药（请医生核对）</h2><span className="spacer" /><span className="muted" style={{ fontSize: 12 }}>{visitPlan.medications!.length} 种</span></div>
-            {(visitPlan.long_term_medications || []).length > 0 && <div className="vmed-group">
-              <div className="vmed-group-title">长期用药（慢病，请医生核对是否继续）</div>
-              <ul className="ul-reset">
-                {(visitPlan.long_term_medications || []).map((m) => <li className="list-row" key={m.id}>
-                  <span className="dot pos" />
-                  <span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · 长期 · {m.course || '慢病'} · 自 {m.start || '—'}</span></span>
-                </li>)}
-              </ul>
-            </div>}
-            {(visitPlan.sick_medications || []).length > 0 && <div className="vmed-group">
-              <div className="vmed-group-title">进行中的生病用药</div>
-              <ul className="ul-reset">
-                {(visitPlan.sick_medications || []).map((m) => <li className="list-row" key={m.id}>
-                  <span className="dot warn" />
-                  <span className="grow"><span className="row-title">{m.name}</span><span className="row-sub">{m.dose || '—'} · {m.freq || '—'}{m.days ? ` · ${m.days} 天` : ''} · {m.course || '生病期间'}{m.start ? ` · 自 ${m.start}` : ''}</span></span>
-                </li>)}
-              </ul>
-            </div>}
           </div>}
-          <div className="card">
-            <div className="card-head"><h2 className="card-title">近期指标变化</h2></div>
-            <ul className="ul-reset">{changeRows.map(({ c, first, last, direction, months }, i) => <li className="list-row" key={i}><span className="grow"><span className="row-title">{c.item}</span><span className="row-sub">{first && last ? `${first.value_raw} → ${last.value_raw} ${c.unit || last.unit} · 近 ${months} 个月` : `${c.value} ${c.unit} · ${c.date}`}</span></span><span className={`tag ${direction === '上升' ? 'warn' : ''}`}>{direction}</span></li>)}
-              {changeRows.length === 0 && <li className="list-row muted">暂无偏高或偏低的指标</li>}
-            </ul>
-          </div>
-          <div className="disclaimer">问题清单由报告数据生成，可自行修改；内容不替代医生判断</div>
         </div>
-      </div>}
-      {!visitPlan && <div className="disclaimer" style={{ marginTop: 16 }}>{busy === 'visit' ? '正在生成就诊清单…' : '清单仅基于档案内真实数据生成，问题可编辑。请结合医生面诊判断，不构成诊断或治疗建议。'}</div>}
+      </section>
+
+      <div className="vp-layout">
+        <div className="prep-col">
+          <section className="card">
+            <div className="card-head"><h2 className="card-title"><span className="idx">01</span>本次复查待办</h2><span className="card-sub">来自复查管理 open 提醒</span><span className="spacer" />{cnt(dueSel.length, pack.due.length)}</div>
+            <ul className="ul-reset">{pack.due.map((x) => {
+              const dup = dueIsDup(x)
+              return <li className="row" key={x.id} style={dup ? { opacity: .72 } : undefined}>
+                <input type="checkbox" className="cb" checked={isOn('due', x.id)} onChange={() => toggleOn('due', x.id)} />
+                <span className="grow"><span className="row-title">{x.text} {dup && <span className="dup-tag">同指标重复</span>}</span>
+                  <span className="row-sub">到期 {x.due} · {x.src}{x.reason && <> · <span className="reason">{x.reason}</span></>}</span></span>
+                <span className={`tag ${x.due < draft.date ? 'neg' : ''}`}>{x.due < draft.date ? '已逾期' : '待复查'}</span>
+              </li>
+            })}</ul>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2 className="card-title"><span className="idx">02</span>需关注指标与发现</h2><span className="card-sub">异常按项目去重取最新 · 含非数值发现</span><span className="spacer" />{cnt(metSel.length + finSel.length, pack.metrics.length + pack.findings.length)}</div>
+            <div className="section-sub"><i className="dot neg" />异常指标（最近一次体检）</div>
+            <ul className="ul-reset">{pack.metrics.map((x) => <li className="row" key={x.id}>
+              <input type="checkbox" className="cb" checked={isOn('metrics', x.id)} onChange={() => toggleOn('metrics', x.id)} />
+              <span className="grow"><span className="row-title">{x.name} {x.size && <span className="reason">{x.size}</span>}</span>
+                <span className="metric-line"><span className={`metric-val ${x.flag === 'low' ? 'low' : ''}`}>{x.val} {x.unit} {x.flag === 'high' ? '↑' : '↓'}</span>
+                  <span className="metric-ref">参考 {x.ref}</span><span className="scale"><i style={{ left: `${x.pos}%` }} /></span>
+                  {x.trend && <span className="metric-delta">{x.trend}</span>}</span></span>
+              <button className="link-view" onClick={() => openTrend()}>趋势</button>
+            </li>)}</ul>
+            <div className="section-sub"><i className="dot warn" />非数值发现（需关注，按名称去重）</div>
+            <ul className="ul-reset">{pack.findings.map((x) => <li className="row" key={x.id}>
+              <input type="checkbox" className="cb" checked={isOn('findings', x.id)} onChange={() => toggleOn('findings', x.id)} />
+              <span className="grow"><span className="finding-title">{x.name} {x.reason && <span className="reason">{x.reason}</span>}</span>
+                <span className="finding-src">{x.organ} · {x.src}</span></span>
+              {x.report_id && <button className="link-view" title={`在原件中定位到第 ${x.page_no ?? 1} 页`} onClick={() => viewReportAt(x.report_id, x.page_no)}>原件</button>}</li>)}</ul>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2 className="card-title"><span className="idx">03</span>携带报告</h2><span className="card-sub">系统内嵌查看原件</span><span className="spacer" />{cnt(repSel.length, pack.reports.length)}</div>
+            <ul className="ul-reset">{pack.reports.map((x, i) => <li className="row" key={x.id}>
+              <input type="checkbox" className="cb" checked={isOn('reports', x.id)} onChange={() => toggleOn('reports', x.id)} />
+              <span className="grow"><span className="row-title">{x.name}</span>
+                <span className="row-sub">{x.date || '日期未知'} · {x.hospital}{x.pages ? ` · ${x.pages} 页` : ''} · <span className="reason">{i === 0 ? '本次异常指标来源' : '历史对照'}</span></span></span>
+              <button className="link-view" onClick={() => viewReport(x.id)}>查看原件</button>
+            </li>)}</ul>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2 className="card-title"><span className="idx">04</span>当前用药（请医生核对）</h2><span className="card-sub">长期 + 生病进行中</span><span className="spacer" />{cnt(medSel.length, pack.meds.length)}</div>
+            {pack.meds.length > 0 && <>
+              <div className="group-label"><i className="dot accent" />长期用药（慢病，请医生核对是否继续）</div>
+              <ul className="ul-reset">{pack.meds.filter((x) => x.kind === 'chronic').map((x) => <li className="row" key={x.id}>
+                <input type="checkbox" className="cb" checked={isOn('meds', x.id)} onChange={() => toggleOn('meds', x.id)} />
+                <span className="grow"><span className="row-title">{x.name}</span><span className="row-sub">{x.dose} · {x.freq} · 自 {x.start} · {x.course}</span></span></li>)}
+                {pack.meds.filter((x) => x.kind === 'chronic').length === 0 && <li className="row muted">无</li>}</ul>
+              <div className="group-label"><i className="dot warn" />进行中的生病用药</div>
+              <ul className="ul-reset">{pack.meds.filter((x) => x.kind !== 'chronic').map((x) => <li className="row" key={x.id}>
+                <input type="checkbox" className="cb" checked={isOn('meds', x.id)} onChange={() => toggleOn('meds', x.id)} />
+                <span className="grow"><span className="row-title">{x.name}</span><span className="row-sub">{x.dose} · {x.freq} · 自 {x.start} · {x.course}</span></span></li>)}
+                {pack.meds.filter((x) => x.kind !== 'chronic').length === 0 && <li className="row muted">无</li>}</ul>
+            </>}
+            {pack.meds.length === 0 && <ul className="ul-reset"><li className="row muted">当前无在吃用药</li></ul>}
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2 className="card-title"><span className="idx">05</span>想问医生的问题</h2><span className="card-sub">默认由档案事实确定性生成</span><span className="spacer" />
+              <button className="btn sm" onClick={addExtraQuestions}>AI 补充提问</button>
+              <button className="btn sm" onClick={() => {
+                const id = `q-user-${Date.now()}`
+                patchDraft({ questions: [...draft.questions, { id, text: '', on: true, from: '手动' }] })
+                setVpQEditing(id)
+              }}>＋ 添加</button>
+            </div>
+            <ul className="ul-reset">{draft.questions.map((q, i) => <li className="row" key={q.id}>
+              <input type="checkbox" className="cb" checked={q.on} onChange={() => patchDraft({ questions: draft.questions.map((x) => x.id === q.id ? { ...x, on: !x.on } : x) })} />
+              <span className="num muted" style={{ fontSize: 11.5, width: 20 }}>{String(i + 1).padStart(2, '0')}</span>
+              {vpQEditing === q.id ? <input className="q-input" autoFocus value={q.text} onChange={(e) => patchDraft({ questions: draft.questions.map((x) => x.id === q.id ? { ...x, text: e.target.value } : x) })}
+                onBlur={() => setVpQEditing(null)} onKeyDown={(e) => { if (e.key === 'Enter') setVpQEditing(null) }} />
+                : <span className="grow" style={{ fontSize: 13 }}>{q.text}</span>}
+              <span className="q-ops">
+                <button title="编辑" onClick={() => setVpQEditing(q.id)}><Icon name="edit" /></button>
+                <button className="del" title="删除" onClick={() => patchDraft({ questions: draft.questions.filter((x) => x.id !== q.id) })}><Icon name="trash" /></button>
+              </span></li>)}
+              {draft.questions.length === 0 && <li className="row muted">暂无问题，可点「＋ 添加」</li>}</ul>
+          </section>
+
+        </div>
+
+        <div className="preview-col">
+          <div className="a4-wrap">
+            <div className="preview-bar">
+              <h2 className="card-title" id="previewTitle">就诊资料单</h2>
+              <span className="spacer" />
+              <button className="btn sm" title="到诊室时切换为全屏就诊资料单，直接递给医生看" onClick={() => setVpMode((v) => !v)}>
+                <svg className="icon" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
+                {vpMode ? '返回准备' : '只看资料单'}
+              </button>
+              <button className="btn accent sm" onClick={() => window.print()}><svg className="icon" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><path d="M6 14h12v8H6z" /></svg>打印 / 另存 PDF</button>
+            </div>
+            <div className="a4-pad"><div className="a4" id="a4">
+              {pages.map((items, pi) => <Fragment key={pi}>
+                <section className="a4-sheet">{items.map((idx) => <Fragment key={idx}>{renderPiece(idx)}</Fragment>)}</section>
+                {pi < pages.length - 1 && <div className="a4-sep"><span>第 {pi + 1} 页结束 · 第 {pi + 2} 页开始</span></div>}
+              </Fragment>)}
+            </div></div>
+          </div>
+        </div>
+      </div>
+
+      <div className="a4-sheet" id="a4Measure" ref={vpMeasureRef} aria-hidden="true">
+        <div className="m-item">{head}</div>
+        {secs.map((s, i) => <div className="m-item" key={i}>{s}</div>)}
+        <div className="m-item">{foot}</div>
+      </div>
     </>
   }
 

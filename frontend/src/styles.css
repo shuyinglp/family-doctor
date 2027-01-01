@@ -1879,3 +1879,128 @@ label.full{flex-basis:100%}
 .fu-ops{display:flex;align-items:center;gap:2px;white-space:nowrap}
 .fu-ops .btn{height:26px;padding:0 8px;font-size:11.5px}
 .fu-table.hdm-table .tag{white-space:nowrap}
+
+/* ============================================================
+   v0.3.8 就诊资料单（主体对齐 prototype/visit-redesign.html；
+   .btn / .card / .field / .tag / .dot / .card-title 等全局类沿用系统定义）
+   ============================================================ */
+.visit-meta{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:16px 20px;margin-bottom:18px}
+.visit-meta-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:12px;align-items:end}
+.vm-field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
+.vm-field .field{width:100%}
+.purpose-box{margin-top:14px;padding-top:13px;border-top:1px dashed var(--line)}
+.purpose-top{display:flex;align-items:center;gap:8px;margin-bottom:7px;flex-wrap:wrap}
+.purpose-label{font-size:12px;font-weight:600;color:var(--text-2)}
+.purpose-src{font-size:11px;color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:2px 7px}
+.purpose-text{font-size:13.5px;color:var(--text);line-height:1.65}
+.purpose-edit{width:100%;min-height:64px;padding:8px 11px;border:1px solid rgba(47,107,90,.45);border-radius:8px;background:#fff;font-size:13px;line-height:1.6;resize:vertical;box-shadow:0 0 0 3px var(--accent-soft);font-family:inherit}
+.basis-box{margin-top:9px;padding:9px 12px;background:var(--raised);border-radius:7px;font-size:11.5px;color:var(--text-2);line-height:1.7}
+.basis-box b{color:var(--text)}
+.basis-box ul{margin:4px 0 0;padding-left:16px}
+
+.vp-layout{display:grid;grid-template-columns:minmax(0,1fr) 520px;gap:20px;align-items:start}
+.prep-col{display:flex;flex-direction:column;gap:14px;min-width:0}
+.preview-col{min-width:0}
+.vp-layout .card-head{margin-bottom:8px}
+/* 原型标题结构：.card-title 内 flex + gap 8px（系统全局 .card-title 无 gap，序号会贴着文字） */
+.vp-layout .card-title{display:inline-flex;align-items:center;gap:8px}
+.vp-layout .card-title .idx,.card-title .idx{font-family:var(--mono);font-size:10.5px;color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:1px 5px;font-weight:600}
+.card-sub{font-size:11.5px;color:var(--muted);font-weight:400}
+.cnt-badge{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--raised);border-radius:999px;padding:1px 7px}
+.cnt-badge.on{background:var(--accent-soft);color:var(--accent-ink)}
+.section-sub{font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.02em;padding:10px 0 4px;display:flex;align-items:center;gap:6px}
+.section-sub:first-of-type{padding-top:0}
+.vp-layout .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);min-height:48px}
+.vp-layout .row:last-child{border-bottom:0}
+.vp-layout .row .grow{flex:1;min-width:0}
+.vp-layout .cb{flex:none;margin:0}
+.vp-layout .btn.ghost{border-color:transparent;background:transparent}
+.vp-layout .btn.ghost:hover{background:var(--raised)}
+.vp-layout .link-view{font-size:11.5px;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+.reason{font-size:10.5px;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.dup-tag{font-size:10.5px;color:var(--muted);background:var(--raised);border-radius:5px;padding:1px 6px;white-space:nowrap}
+.scale{width:84px;height:5px;border-radius:3px;background:linear-gradient(90deg,rgba(177,59,50,.18),rgba(47,107,90,.20),rgba(177,59,50,.18));position:relative;flex:none;margin-left:6px}
+.scale i{position:absolute;top:-3px;width:3px;height:11px;border-radius:2px;background:var(--negative)}
+.metric-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.metric-val{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--negative)}
+.metric-val.low{color:var(--warn)}
+.metric-ref{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.metric-delta{font-size:11px;color:var(--text-2)}
+.finding-title{font-size:13.5px;font-weight:500;display:block}
+.finding-src{font-size:11.5px;color:var(--muted);margin-top:2px;display:block}
+.group-label{font-size:11.5px;color:var(--muted);padding:8px 0 2px;display:flex;align-items:center;gap:5px}
+.group-label:first-child{padding-top:0}
+.q-input{flex:1;min-width:0;height:30px;padding:0 9px;border:1px solid rgba(47,107,90,.4);border-radius:7px;background:#fff;font-size:12.5px;font-family:inherit}
+.q-ops{display:flex;gap:2px;flex:none}
+.q-ops button{width:26px;height:26px;border-radius:6px;color:var(--muted);display:grid;place-items:center}
+.q-ops button:hover{background:var(--raised);color:var(--text)}
+.q-ops button.del:hover{background:rgba(177,59,50,.09);color:var(--negative)}
+.q-ops .icon{width:14px;height:14px}
+.prep-foot{font-size:11.5px;color:var(--muted);padding:2px 2px 4px;line-height:1.7}
+
+/* 右侧 A4 就诊资料单：与左栏卡片同规格外框，顶部基线一致 */
+.a4-wrap{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:0}
+.preview-bar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:6px;margin:0;padding:16px 20px 12px;flex-wrap:wrap;background:var(--card);border-bottom:1px solid var(--line);border-radius:var(--radius-card) var(--radius-card) 0 0}
+/* 与原型同：.spacer 撑开推右（系统全局 .spacer 未定义，只有 .card-head .spacer 等局部） */
+.preview-bar .spacer{flex:1}
+/* 与原型同：资料单栏内是次级按钮，用 28px 高 / 12px 字 / 10px 内边距（系统全局 .btn.sm 是 32px/13px） */
+.preview-bar .btn.sm{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.preview-bar .card-title{font-size:14px}
+.a4-pad{padding:16px}
+.a4-pad .a4-sheet{display:contents}
+.a4-pad .a4-sep{display:none}
+.a4{background:#fff;color:#1f1b16;border:1px solid rgba(31,27,22,.10);box-shadow:0 12px 30px -16px rgba(31,27,22,.32);padding:28px 30px;min-height:300px;font-size:11.5px;line-height:1.6}
+.a4-sheet{background:#fff;color:#1f1b16;width:794px;max-width:100%;min-height:1123px;padding:53px;box-sizing:border-box;font-size:14px;line-height:1.52;border:1px solid rgba(31,27,22,.10);box-shadow:0 12px 30px -16px rgba(31,27,22,.32)}
+.a4-sep{position:relative;text-align:center;margin:20px 0;color:var(--muted);font-family:var(--mono);font-size:10.5px}
+.a4-sep:before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px dashed rgba(31,27,22,.22)}
+.a4-sep span{position:relative;background:var(--bg);padding:0 12px}
+#a4Measure{position:fixed;left:-99999px;top:0;width:794px!important;max-width:none!important;visibility:hidden;pointer-events:none;height:auto!important;min-height:0!important;border:0!important;box-shadow:none!important;display:block!important}
+.m-item{display:flow-root}
+.a4-head{border-bottom:2px solid var(--accent);padding-bottom:12px;margin-bottom:14px;display:flex;align-items:flex-start;gap:10px}
+.a4-title{font-size:20px;font-weight:700;letter-spacing:.02em;line-height:1.2}
+.a4-sub{font-size:10.5px;color:var(--muted);margin-top:4px}
+.a4-who{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11.5px;margin-bottom:12px;padding:9px 11px;background:#f7f8f6;border-radius:6px;border:1px solid rgba(47,107,90,.12)}
+.a4-who b{font-weight:600}
+.a4-sec{margin-bottom:8px;break-inside:avoid}
+.a4-sec h4{font-size:11.5px;font-weight:700;color:var(--accent-ink);margin:0 0 6px;padding-bottom:3px;border-bottom:1px solid rgba(47,107,90,.22);display:flex;align-items:center;gap:6px}
+.a4-sec h4 .n{font-family:var(--mono);font-size:10px;background:var(--accent-soft);border-radius:3px;padding:0 4px}
+.a4-purpose{font-size:11.5px;line-height:1.65;background:#faf9f5;border-left:2px solid var(--accent);padding:7px 10px;border-radius:0 5px 5px 0}
+.a4-table{width:100%;border-collapse:collapse;font-size:10.5px}
+.a4-table th{text-align:left;font-weight:600;color:var(--muted);padding:4px 6px;border-bottom:1px solid rgba(31,27,22,.12);white-space:nowrap;background:#faf9f5}
+.a4-table td{padding:5px 6px;border-bottom:1px solid rgba(31,27,22,.07);vertical-align:top}
+.a4-table tr:last-child td{border-bottom:0}
+.a4-table .v{font-family:var(--mono);font-weight:600;color:var(--negative);white-space:nowrap}
+.a4-table .v.low{color:var(--warn)}
+.a4-table .ref{font-family:var(--mono);color:var(--muted);white-space:nowrap}
+.a4-list{margin:0;padding-left:17px;font-size:11px;line-height:1.6}
+.a4-list li{margin-bottom:2px}
+.a4-foot{border-top:1px solid rgba(31,27,22,.14);padding-top:8px;margin-top:10px;font-size:9.5px;color:var(--muted);display:flex;justify-content:space-between;gap:10px}
+
+/* 只看资料单：全屏递给医生看（常规状态下页头页尾不动） */
+body.card-mode .sidebar,body.card-mode .topbar,body.card-mode .page-head,body.card-mode .visit-meta,body.card-mode .prep-col,body.card-mode .footer-credit{display:none!important}
+body.card-mode .page{padding:14px 20px 40px;max-width:none}
+body.card-mode .vp-layout{grid-template-columns:1fr}
+body.card-mode .preview-bar{max-width:794px;margin:0 auto 12px;padding:6px 0;border:0;border-radius:0;background:var(--bg)}
+body.card-mode #previewTitle{display:none}
+body.card-mode .a4-wrap{background:transparent;border:0;padding:0}
+body.card-mode .a4-pad{padding:0}
+body.card-mode .a4{width:794px;max-width:100%;margin:0 auto;padding:0;font-size:14px;background:transparent;border:0;box-shadow:none}
+body.card-mode .a4-pad .a4-sheet{display:block;margin:0 auto}
+body.card-mode .a4-pad .a4-sep{display:block}
+
+@media (max-width:1280px){
+  .vp-layout{grid-template-columns:1fr}
+  .visit-meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media print{
+  @page{size:A4;margin:14mm}
+  .sidebar,.topbar,.page-head,.visit-meta,.prep-col,.preview-bar,.footer-credit,.mask,.toast,#a4Measure{display:none!important}
+  .app,.main,.page,.vp-layout,.preview-col,.a4-wrap,.a4-pad{display:block!important;padding:0!important;margin:0!important;border:0!important;background:#fff!important;max-width:none!important;position:static!important;overflow:visible!important}
+  .a4,body.card-mode .a4{border:0!important;box-shadow:none!important;padding:0!important;margin:0!important;font-size:10.5pt!important;line-height:1.52!important;background:#fff!important}
+  .a4-pad .a4-sheet{display:block!important;width:auto!important;max-width:none!important;height:auto!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;box-shadow:none!important;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
+  .a4-pad .a4-sheet:last-of-type{break-after:auto;page-break-after:auto}
+  .a4-sec{break-inside:auto}
+  .a4-table tr{break-inside:avoid}
+  .a4-purpose{break-inside:avoid}
+  .a4-sep{display:none!important}
+}

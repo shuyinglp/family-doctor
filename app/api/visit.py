@@ -1,7 +1,7 @@
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -56,6 +56,17 @@ def _normalize_questions(raw) -> list[str]:
         if s and len(s) >= 4 and s not in out:
             out.append(s[:120])
     return out
+
+
+@router.get("/pack")
+def visit_pack(member_id: int = Query(..., ge=1), db: Session = Depends(get_db)):
+    """v0.3.8：就诊资料单确定性聚合（零 LLM、只读、报告为唯一事实源）。"""
+    from ..services.visit_pack import build_visit_pack
+
+    try:
+        return build_visit_pack(db, member_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/prepare")
