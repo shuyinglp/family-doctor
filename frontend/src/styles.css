@@ -1692,6 +1692,10 @@ label.full{flex-basis:100%}
 .fm-search{position:relative;min-width:240px}
 .fm-search .field{width:100%;min-width:0;padding-left:32px}
 .fm-search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);display:flex}
+/* 搜索工具栏统一吸顶：内容多、整页向下滚时搜索框（及同行筛选）始终可见。
+   sticky 相对页面滚动定位；有顶栏的页面（topbar 高 64px）下移 64px 让出顶栏，其余页面贴 0。 */
+.fu-toolbar,.fm-bar{position:sticky;top:0;z-index:4;background:var(--bg);padding:10px 0 8px;margin-bottom:10px}
+.app.has-topbar .fu-toolbar,.app.has-topbar .fm-bar{top:64px}
 .fm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 @media (max-width:1200px){.fm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:800px){.fm-grid{grid-template-columns:1fr}}
@@ -1849,7 +1853,12 @@ label.full{flex-basis:100%}
 /* ── 健康记录（v0.3.7）：左表格 + 右详情 + 后端分页 ── */
 .hdm-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .hdm-layout > *{min-width:0}
-@media (max-width:1000px){.hdm-layout{grid-template-columns:1fr}}
+/* 左表吸顶：右边详情变长、整页向下滚时左表始终可见（右栏不做内部滚动，全页只有一个滚动条） */
+.hdm-layout > .hdm-left{position:sticky;top:16px;align-self:start}
+@media (max-width:1000px){
+  .hdm-layout{grid-template-columns:1fr}
+  .hdm-layout > .hdm-left{position:static;top:auto}
+}
 .fu-toolbar .fm-search{position:relative;flex:0 0 280px}
 .fu-toolbar .fm-search .field{width:100%;min-width:0;padding-left:32px}
 .fu-toolbar .fm-search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);display:flex}

@@ -4468,7 +4468,7 @@ export default function App() {
     members: renderMembers,
   }
 
-  return <div className="app">
+  return <div className={`app${TOP_MEMBER_PAGES.includes(page) ? ' has-topbar' : ''}`}>
     <aside className={`sidebar${sbCollapsed ? ' collapsed' : ''}`}>
       <div className="brand">
         <span className="brand-mark" aria-hidden="true">

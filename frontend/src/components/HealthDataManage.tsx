@@ -576,8 +576,8 @@ export default function HealthDataManage({ members, focusRecordId, onChanged, on
     </div>
 
     <div className="hdm-layout">
-      {/* ── 左：记录表格（后端分页） ── */}
-      <div>
+      {/* ── 左：记录表格（后端分页；整页滚动时吸顶） ── */}
+      <div className="hdm-left">
         <div className="card fu-table-card">
           <div className="table-scroll">
             <table className="fu-table hdm-table" id="hdm-table">
